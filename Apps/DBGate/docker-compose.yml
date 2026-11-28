@@ -1,0 +1,271 @@
+name: dbgate
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  dbgate:
+    image: ghcr.io/nsl-sh/appshield:4.2.0
+    container_name: dbgate
+    # OIDC identity: the AppShield auth-service builds its OIDC redirect URIs from
+    # os.hostname(), and the auth-registrar independently attests this app's name via the
+    # container's PTR record, rejecting any redirect URI that doesn't match. Must equal the
+    # app name, or Docker defaults the hostname to the random container ID and OIDC registration fails.
+    hostname: dbgate
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "dbgate-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO comes from the platform (Maison's system env): the registrar on a
+      # Yundera box, or a provider the user configured. Where there is none (plain
+      # CasaOS) all four are empty and the gate protects the app with PASSWORD.
+      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      # Without a value (a platform that ignores x-compose-app) the gate generates
+      # one and prints it in its log.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      # Empty elsewhere, where the gate falls back to REDIRECT_HOST_SUFFIXES.
+      PUBLIC_URL: "${APP_URLS:-}"
+      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
+    depends_on:
+      - dbgate-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to reach the platform's auth-registrar, and on the app's own
+      # network because that is where the router and the backend live.
+      - pcs
+      - dbgate-internal
+
+  dbgate-backend:
+    # Node.js web app on port 3000. Runs as root (the image's default) and writes
+    # only its own app folder: saved connections, settings, files and archives
+    # live in /root/.dbgate.
+    image: dbgate/dbgate:7.3.6-alpine
+    container_name: dbgate-backend
+    restart: unless-stopped
+    expose:
+      - 3000
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/dbgate/data:/root/.dbgate
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      # App-private: reached only by the gate and the router, so it has no business on the
+      # shared network (it would bypass the gate there). Outbound connections to
+      # database servers on the LAN or the internet still work from here.
+      - dbgate-internal
+
+  # The app's own router: the only routed service. It sends exactly one path,
+  # /manifest.json, straight to the backend, answers two requests the UI makes
+  # that the image cannot serve (/cloud/content-list, /build/keybinding-null.js)
+  # with constants, and sends everything else to the AppShield gate. See rationale.md.
+  dbgate-router:
+    image: nginx:1.31.10-alpine
+    container_name: dbgate-router
+    restart: unless-stopped
+    depends_on:
+      - dbgate
+      - dbgate-backend
+    expose:
+      - 80
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    configs:
+      - source: dbgate-router
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      - pcs
+      - dbgate-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the backend.
+  dbgate-internal:
+    driver: bridge
+
+configs:
+  dbgate-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Imports (CSV, Excel, SQL dumps) and exports of any size, and the
+        # server-sent event stream (/stream) the UI keeps open.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_http_version 1.1;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate dbgate:80;
+        set $$app dbgate-backend:3000;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The PWA manifest, and nothing else, bypasses the gate. nginx matches
+        # the normalised path exactly (dot segments and %-escapes resolved), and
+        # the URI sent on is fixed, so no other path can ride this location.
+        location = /manifest.json {
+          proxy_pass http://$$app/manifest.json;
+        }
+
+        # DbGate's UI always asks for the private-cloud folder list, which the
+        # server refuses (403 and an error toast on every load) because private
+        # cloud is off in the Docker edition. Answer with the empty list the
+        # backend itself returns when cloud is on but nobody signed in. A fixed
+        # constant: it carries no data and reaches nothing behind the gate.
+        location = /cloud/content-list {
+          default_type application/json;
+          return 200 '[]';
+        }
+
+        # With no keybinding chosen yet (every new browser), DbGate's SQL editor
+        # asks Ace for the keyboard module "null", a file the image does not have:
+        # the backend answers 401 and the console logs an error the first time a
+        # query opens. Serve that module as Ace's default keyboard (handler null).
+        location = /build/keybinding-null.js {
+          default_type text/javascript;
+          return 200 'ace.define("ace/keyboard/null",["require","exports","module"],function(r,e,m){e.handler=null;});';
+        }
+
+        # Every other path, including the gate's own /AppShield/ (and legacy
+        # /nhl-auth/) endpoints: through the SSO gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: dbgate-router
+  webui_port: 80
+  index: /
+  category: Developer
+  tags: ["developer", "database", "sql"]
+  developer: DbGate
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: DbGate
+  tagline:
+    en_us: Web based UI for managing and exploring SQL database data
+  description:
+    en_us: |
+      DbGate is a database manager that runs in your browser. Connect it to MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB, Redis, CockroachDB, ClickHouse and more, then browse tables and documents, edit data in a spreadsheet-like grid, run SQL queries with code completion, design queries and diagrams visually, and import or export CSV, Excel, JSON and SQL dumps.
+
+      Saved connections, settings, query files and archives are kept in the app folder on your server, so they survive a reinstall.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** DbGate is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **First connection:** DbGate opens on **New Connection** (later, the **+** above the connection list): pick the database type and enter its server address, port, user and password. DbGate runs in its own private network: reach a database on your LAN or the internet by its IP address or host name, or a database of another app on this server through the port that app publishes on the server's address. Database passwords you save are stored in the app folder.
+
+        Access via: `${APP_URL:-https://dbgate-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: dbgate
+  version: "7.3.6"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: dbgate-router, name: dbgate, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: DbGate
+  tagline:
+    en_us: Web based UI for managing and exploring SQL database data
+  description:
+    en_us: |
+      DbGate is a database manager that runs in your browser. Connect it to MySQL, MariaDB, PostgreSQL, SQL Server, SQLite, MongoDB, Redis, CockroachDB, ClickHouse and more, then browse tables and documents, edit data in a spreadsheet-like grid, run SQL queries with code completion, design queries and diagrams visually, and import or export CSV, Excel, JSON and SQL dumps.
+
+      Saved connections, settings, query files and archives are kept in the app folder on your server, so they survive a reinstall.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: DbGate
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: |
+      **Sign-in:** DbGate is protected by your server account (single sign-on).
+      On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **First connection:** DbGate opens on **New Connection** (later, the **+** above the connection list): pick the database type and enter its server address, port, user and password. DbGate runs in its own private network: reach a database on your LAN or the internet by its IP address or host name, or a database of another app on this server through the port that app publishes on the server's address. Database passwords you save are stored in the app folder.
+
+      Access via: `${APP_URL:-https://dbgate-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
