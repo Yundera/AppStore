@@ -331,8 +331,8 @@ x-compose-app:
     # The file renderer has defaults but no conditionals, so whether OAuth is on is
     # computed here and handed to immich.json.tmpl through $MAISON_OUTPUT: true only
     # when Maison provisioned a client. With no SSO (or a Maison that predates `oidc`)
-    # OIDC_CLIENT_ID is empty or unset and the file says enabled: false. Immich refuses
-    # enabled: true with an empty issuer, so this must not be left to chance.
+    # OIDC_CLIENT_ID is empty or unset and the file says enabled: false: enabled: true
+    # with no client would show a sign-in button on the login page that cannot work.
     # Cannot fail, which matters: a failing setup step keeps the app from starting.
     - name: oauth-enabled
       at: setup
