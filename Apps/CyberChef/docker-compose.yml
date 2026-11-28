@@ -1,0 +1,168 @@
+name: cyberchef
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  cyberchef:
+    image: ghcr.io/nsl-sh/appshield:4.2.0
+    container_name: cyberchef
+    # OIDC identity: the AppShield auth-service builds its OIDC redirect URIs from
+    # os.hostname(), and the auth-registrar independently attests this app's name via the
+    # container's PTR record, rejecting any redirect URI that doesn't match. Must equal the
+    # app name, or Docker defaults the hostname to the random container ID and OIDC registration fails.
+    hostname: cyberchef
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "cyberchef-backend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO comes from the platform (Maison's system env): the registrar on a
+      # Yundera box, or a provider the user configured. Where there is none (plain
+      # CasaOS) all four are empty and the gate protects the app with PASSWORD.
+      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      # Without a value (a platform that ignores x-compose-app) the gate generates
+      # one and prints it in its log.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      # Empty elsewhere, where the gate falls back to REDIRECT_HOST_SUFFIXES.
+      PUBLIC_URL: "${APP_URLS:-}"
+      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
+    depends_on:
+      - cyberchef-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` because it is the route's service and reaches the platform's
+      # auth-registrar; on the app's own network to reach the backend.
+      - pcs
+      - cyberchef-internal
+
+  cyberchef-backend:
+    # Static single-page app served by an unprivileged nginx (uid 101) on port 8080.
+    # No volume: the app keeps no state on the server (see rationale.md).
+    image: ghcr.io/gchq/cyberchef:11.6.0
+    container_name: cyberchef-backend
+    restart: unless-stopped
+    expose:
+      - 8080
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      # App-private: reached only by the gate, so it has no business on the
+      # shared network.
+      - cyberchef-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the backend.
+  cyberchef-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: cyberchef
+  webui_port: 80
+  index: /
+  category: Developer
+  tags: ["developer", "security", "utilities"]
+  developer: GCHQ
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: CyberChef
+  tagline:
+    en_us: The Cyber Swiss Army Knife
+  description:
+    en_us: |
+      CyberChef is a simple, intuitive web app for carrying out all manner of cyber operations within a web browser. These operations include simple encoding like XOR and Base64, more complex encryption like AES, DES and Blowfish, creating binary and hexdumps, compression and decompression of data, calculating hashes and checksums, IPv6 and X.509 parsing, changing character encodings, and much more.
+
+      Drag operations into a recipe, paste or drop your input, and see the output update as you go. Everything runs in your browser: nothing you paste is sent to the server, and the server keeps no data. Saved recipes and options are stored in your browser.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** CyberChef is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **No server data:** every operation runs in your browser. Saved recipes are kept in your browser, not on the server.
+
+        Access via: `${APP_URL:-https://cyberchef-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: cyberchef
+  version: "11.6.0"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: cyberchef, name: cyberchef, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: CyberChef
+  tagline:
+    en_us: The Cyber Swiss Army Knife
+  description:
+    en_us: |
+      CyberChef is a simple, intuitive web app for carrying out all manner of cyber operations within a web browser. These operations include simple encoding like XOR and Base64, more complex encryption like AES, DES and Blowfish, creating binary and hexdumps, compression and decompression of data, calculating hashes and checksums, IPv6 and X.509 parsing, changing character encodings, and much more.
+
+      Drag operations into a recipe, paste or drop your input, and see the output update as you go. Everything runs in your browser: nothing you paste is sent to the server, and the server keeps no data. Saved recipes and options are stored in your browser.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: GCHQ
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: |
+      **Sign-in:** CyberChef is protected by your server account (single sign-on).
+      On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **No server data:** every operation runs in your browser. Saved recipes are kept in your browser, not on the server.
+
+      Access via: `${APP_URL:-https://cyberchef-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
