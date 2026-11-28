@@ -1,0 +1,165 @@
+name: dashy
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  dashy:
+    image: ghcr.io/nsl-sh/appshield:4.2.0
+    container_name: dashy
+    # OIDC identity: the auth-registrar attests this app's name from the container's
+    # PTR record, so the hostname must equal the app name.
+    hostname: dashy
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "dashy-backend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO comes from the platform (Maison's system env). Where there is none
+      # (plain CasaOS) all four are empty and the gate protects the app with PASSWORD.
+      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
+    depends_on:
+      - dashy-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and to reach the platform's auth-registrar; on the
+      # app's own network to reach the backend.
+      - pcs
+      - dashy-internal
+
+  dashy-backend:
+    image: lissy93/dashy:4.10.3
+    container_name: dashy-backend
+    restart: unless-stopped
+    # The image runs as 1000:1000; run it as the box's user so the owner can edit
+    # conf.yml from the Files app too.
+    user: "$PUID:$PGID"
+    environment:
+      NODE_ENV: production
+    expose:
+      - 8080
+    volumes:
+      # conf.yml (the whole dashboard) and config-backups/, written by "Save to disk".
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/user-data:/app/user-data
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - dashy-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  dashy-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: dashy
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["dashboard", "homepage", "utilities"]
+  developer: Alicia Sykes (Lissy93)
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Dashy
+  tagline:
+    en_us: A self-hosted dashboard for all your services
+  description:
+    en_us: |
+      Dashy helps you organize your self-hosted services by making them accessible from a single place. Group your links into sections, give them icons, add status checks that show which services are up, and add widgets (weather, RSS feeds, system info and many more). Choose from dozens of themes, or design your own.
+
+      The whole dashboard is one YAML file, `conf.yml`, which you edit from Dashy itself (the wrench icon, **Config**, **Edit Config**, then **Save to Disk**), or visually with **Edit Mode**. It is kept in the app folder, and Dashy saves a backup of the previous version on every save.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Dashy is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Your dashboard:** it starts with a short Getting Started section. To add your own services, click the wrench icon (top right), then **Config** and **Edit Config**, and save with **Save to Disk**. **Edit Mode** in the same menu edits the dashboard visually. The file is `user-data/conf.yml` in the app folder.
+
+        Access via: `${APP_URL:-https://dashy-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: dashy
+  version: "4.10.3"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: dashy, name: dashy, upstream-port: 80 }
+  # The backend runs as PUID:PGID, so its data folder must exist with that owner.
+  folders:
+    - /DATA/AppData/$AppID/user-data
+  title:
+    en_us: Dashy
+  tagline:
+    en_us: A self-hosted dashboard for all your services
+  description:
+    en_us: |
+      Dashy helps you organize your self-hosted services by making them accessible from a single place. Group your links into sections, give them icons, add status checks that show which services are up, and add widgets (weather, RSS feeds, system info and many more). Choose from dozens of themes, or design your own.
+
+      The whole dashboard is one YAML file, `conf.yml`, which you edit from Dashy itself (the wrench icon, **Config**, **Edit Config**, then **Save to Disk**), or visually with **Edit Mode**. It is kept in the app folder, and Dashy saves a backup of the previous version on every save.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: Alicia Sykes (Lissy93)
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Dashy is protected by your server account (single sign-on).
+      On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Your dashboard:** it starts with a short Getting Started section. To add your own services, click the wrench icon (top right), then **Config** and **Edit Config**, and save with **Save to Disk**. **Edit Mode** in the same menu edits the dashboard visually. The file is `user-data/conf.yml` in the app folder.
+
+      Access via: `${APP_URL:-https://dashy-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24

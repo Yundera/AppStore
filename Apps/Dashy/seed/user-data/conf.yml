@@ -1,0 +1,29 @@
+# Your Dashy dashboard. Edit it from the dashboard itself (wrench icon, Config, Edit Config,
+# Save to Disk), which saves here; Dashy keeps a copy of each previous version in config-backups/.
+# Every option: https://dashy.to/docs/configuring
+pageInfo:
+  title: Dashy
+  description: Welcome to your new dashboard!
+  navLinks:
+    - title: Documentation
+      path: https://dashy.to/docs
+
+appConfig:
+  theme: colorful
+
+sections:
+  - name: Getting Started
+    icon: "🚀"
+    items:
+      - title: Add your services
+        description: Wrench icon, Config, then Edit Config, to add sections and links
+        url: https://dashy.to/docs/configuring
+        icon: "📝"
+      - title: Documentation
+        description: Configuring and using Dashy
+        url: https://dashy.to/docs
+        icon: "📖"
+      - title: Source code
+        description: Dashy on GitHub
+        url: https://github.com/Lissy93/dashy
+        icon: "💻"
