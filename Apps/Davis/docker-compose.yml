@@ -1,0 +1,226 @@
+name: davis
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  davis:
+    image: ghcr.io/tchapi/davis-standalone:5.6.3
+    container_name: davis
+    restart: unless-stopped
+    # Standalone image: supervisord (root) runs Caddy on :9000 and PHP-FPM as
+    # www-data. Davis keeps no state of its own on disk: users, calendars and
+    # address books are all in the database below, and WebDAV file storage is
+    # left off.
+    #
+    # The image does not create its tables. Upstream documents running
+    # `bin/console doctrine:migrations:migrate` once the database is up, so it
+    # is run here before every start: it does nothing when the schema is
+    # current, and brings it up to date after an image update. The console
+    # runs as root, so the Symfony cache it warms is handed back to PHP-FPM.
+    command:
+      - sh
+      - -c
+      - >-
+        bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
+        && chown -R www-data:www-data var
+        && exec /usr/bin/supervisord -c /etc/supervisord.conf
+    environment:
+      APP_ENV: prod
+      # Symfony's secret (CSRF tokens, login throttling, signed URLs).
+      APP_SECRET: "${DAVIS_APP_SECRET}"
+      APP_TIMEZONE: "${TZ:-}"
+      DATABASE_DRIVER: mysql
+      DATABASE_URL: "mysql://davis:${DAVIS_DB_PASSWORD}@davis-db:3306/davis?serverVersion=mariadb-11.8.10&charset=utf8mb4"
+      # The admin dashboard (/dashboard) login. Davis reads it from the
+      # environment on every request; it is not stored in the database.
+      ADMIN_LOGIN: admin
+      ADMIN_PASSWORD: "${DAVIS_ADMIN_PASSWORD}"
+      ADMIN_AUTH_BYPASS: "false"
+      # DAV clients sign in with the users created in the dashboard.
+      AUTH_METHOD: Basic
+      AUTH_REALM: SabreDAV
+      CALDAV_ENABLED: "true"
+      CARDDAV_ENABLED: "true"
+      WEBDAV_ENABLED: "false"
+      # Optional SMTP server for calendar invitations, asked for by Maison
+      # (inputs below). Left empty, mail is discarded (see tips).
+      MAILER_DSN: "${MAILER_DSN:-null://null}"
+      INVITE_FROM_ADDRESS: "davis@${APP_DOMAIN}"
+      # The platform proxy is the only client; trust its X-Forwarded-Proto so
+      # Davis builds https:// links.
+      SYMFONY_TRUSTED_PROXIES: REMOTE_ADDR
+    expose:
+      - 9000
+    depends_on:
+      davis-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+      - davis-internal
+
+  davis-db:
+    image: lscr.io/linuxserver/mariadb:11.8.10
+    container_name: davis-db
+    restart: unless-stopped
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      MYSQL_ROOT_PASSWORD: "${DAVIS_DB_ROOT_PASSWORD}"
+      MYSQL_DATABASE: davis
+      MYSQL_USER: davis
+      MYSQL_PASSWORD: "${DAVIS_DB_PASSWORD}"
+    volumes:
+      # The MariaDB data directory: DAV users, calendars, events, address
+      # books and contacts, shares and delegations. All of Davis's state.
+      - ${DATA_ROOT:-/DATA}/AppData/davis/db:/config
+    healthcheck:
+      # Over TCP, so it only succeeds once the real server (not the first-run
+      # bootstrap) is listening.
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # App-private: only Davis talks to its database.
+      - davis-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  davis-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: davis
+  webui_port: 9000
+  category: Productivity
+  tags: ["caldav", "carddav", "calendar", "contacts"]
+  developer: tchapi
+  store_app_id: davis
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /dashboard
+  title:
+    en_us: Davis
+  tagline:
+    en_us: A CalDAV and CardDAV server with a simple admin dashboard
+  description:
+    en_us: &description |
+      **Self-hosted calendars and contacts**
+
+      Davis is a CalDAV and CardDAV server built on sabre/dav, with a simple, responsive admin
+      interface (light and dark mode, fully translatable), initially inspired by Baïkal.
+
+      **Key features:**
+      - Create DAV users, calendars and address books from the dashboard
+      - Share calendars between users, with read-only or read-write access, and delegation
+      - Optional public calendars and automatic birthday calendars
+      - Works with any CalDAV/CardDAV client: Thunderbird, DAVx⁵, Apple Calendar and Contacts, …
+      - Client auto-discovery through `/.well-known/caldav` and `/.well-known/carddav`
+
+      **Sign-in:** the dashboard opens on a login; use the administrator account Maison shows on
+      first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Dashboard:** the tile opens `/dashboard`. Sign in as `admin` with the password Maison
+        shows on first open (also in the tile menu under **Credentials**). That account only
+        manages Davis; it is not a calendar account.
+
+        **First steps:** in the dashboard, create a user under **Users**, then give it calendars
+        and address books. Those users' names and passwords are what your DAV clients sign in with.
+
+        **Connecting a client:** use the app's address with `/dav/` appended as the server URL.
+        Most clients also find it from the bare address through `/.well-known/caldav` and
+        `/.well-known/carddav`.
+
+        **Email (optional):** unless you give Davis a mail server, calendar invitations are not
+        emailed to attendees. To turn them on, fill the optional **SMTP server** field Maison asks
+        for at install, with a Symfony mailer DSN such as `smtp://user:password@smtp.example.com:587`.
+
+x-compose-app:
+  schema_version: 2
+  version: "5.6.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI, opened at the dashboard.
+  routes:
+    - { service: davis, name: davis, upstream-port: 9000, path: /dashboard }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: davis
+  title:
+    en_us: Davis
+  tagline:
+    en_us: A CalDAV and CardDAV server with a simple admin dashboard
+  description:
+    en_us: *description
+  developer: tchapi
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # What only the user can give: an SMTP server for invitations. Optional, the
+  # app works without it.
+  inputs:
+    - env: MAILER_DSN
+      label:
+        en_us: SMTP server (optional)
+      description:
+        en_us: "Symfony mailer DSN used to email calendar invitations, e.g. smtp://user:password@smtp.example.com:587. Leave empty to send no email."
+      secret: true
+      required: false
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${DAVIS_ADMIN_PASSWORD}
+      note:
+        en_us: The Davis dashboard administrator. DAV clients sign in with the users you create in the dashboard.
+      # Davis reads ADMIN_PASSWORD from its environment on every request.
+      change:
+        apply: env
+  secrets:
+    # The dashboard administrator's password.
+    DAVIS_ADMIN_PASSWORD: alnum:24
+    # Symfony APP_SECRET.
+    DAVIS_APP_SECRET: alnum:32
+    # MariaDB: the app's own user, and root (used only inside the database container).
+    DAVIS_DB_PASSWORD: alnum:32
+    DAVIS_DB_ROOT_PASSWORD: alnum:32
+  # Created and chowned to $PUID:$PGID before every `up`, so the database does
+  # not start on a root-owned directory Compose made. Recursive, so a restored
+  # archive is reclaimed too.
+  folders:
+    - path: /DATA/AppData/davis/db
+      user: $PUID
+      group: $PGID
+      recursive: true
