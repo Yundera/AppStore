@@ -15,7 +15,7 @@ services:
   # the FileBrowser app this replaces, there is nothing to exempt — no anonymous
   # share links — so ALLOWED_PATHS carries only the health endpoint.
   files:
-    image: ghcr.io/nsl-sh/appshield:5.0.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: files
     # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
     # container name is where the provider POSTs back-channel logout
@@ -51,10 +51,13 @@ services:
       CLIENT_MAX_BODY_SIZE: "0"
     expose:
       - 80
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/files/gate:/data
     depends_on:
       - files-backend
     networks:
-      # On `pcs` because the router and auth-registrar must reach it, and on the app's
+      # On `pcs` because the router and the provider's back-channel logout must reach it, and on the app's
       # own network because that is where its backend lives.
       - pcs
       - files-internal
@@ -453,6 +456,9 @@ x-compose-app:
   # would create it itself, root-owned; declaring it here is what makes it
   # PUID:PGID so the user can clear it out without sudo.
   folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
     - path: /DATA/AppData/$AppID
       user: $PUID
       group: $PGID
