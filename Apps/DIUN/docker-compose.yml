@@ -1,0 +1,184 @@
+name: diun
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  diun:
+    image: crazymax/diun:4.34.0
+    container_name: diun
+    # Named in every notification ("triggered by diun host").
+    hostname: diun
+    restart: unless-stopped
+    user: $PUID:$PGID
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    # DIUN takes any DIUN_NOTIF_NTFY_* variable, even an empty one, as "ntfy is
+    # configured", and then refuses to start without a topic. With no topic set, run
+    # the image's own command (`diun serve`) without the ntfy variables.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        [ -n "$$DIUN_NOTIF_NTFY_TOPIC" ] || exec env -u DIUN_NOTIF_NTFY_ENDPOINT -u DIUN_NOTIF_NTFY_TOPIC -u DIUN_NOTIF_NTFY_TOKEN diun serve
+        exec diun serve
+    environment:
+      TZ: $TZ
+      DIUN_DB_PATH: /data/diun.db
+      # Check the image of every container, running or stopped, at start and every 6 hours.
+      DIUN_WATCH_SCHEDULE: "0 */6 * * *"
+      DIUN_WATCH_JITTER: "30s"
+      DIUN_WATCH_WORKERS: "10"
+      DIUN_PROVIDERS_DOCKER: "true"
+      DIUN_PROVIDERS_DOCKER_WATCHBYDEFAULT: "true"
+      DIUN_PROVIDERS_DOCKER_WATCHSTOPPED: "true"
+      # Docker is reached through the read-only proxy below, never the socket itself.
+      DIUN_PROVIDERS_DOCKER_ENDPOINT: tcp://diun-socket-proxy:2375
+      # Where notifications go (x-compose-app.inputs). No topic: DIUN only logs.
+      DIUN_NOTIF_NTFY_ENDPOINT: ${DIUN_NOTIF_NTFY_ENDPOINT:-https://ntfy.sh}
+      DIUN_NOTIF_NTFY_TOPIC: ${DIUN_NOTIF_NTFY_TOPIC:-}
+      DIUN_NOTIF_NTFY_TOKEN: ${DIUN_NOTIF_NTFY_TOKEN:-}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data   # diun.db: the image digests already seen
+    depends_on:
+      - socket-proxy
+    networks:
+      - diun
+
+  # Read-only Docker API for DIUN: it may list containers and inspect images, and every
+  # other call (any POST, exec, networks, volumes...) is refused. See rationale.md.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    container_name: diun-socket-proxy
+    restart: unless-stopped
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      EVENTS: "0"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - 2375
+    networks:
+      - diun
+
+# The app's own network: neither service needs the shared one.
+networks:
+  diun: {}
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  store_app_id: diun
+  category: Utilities
+  tags: ["docker", "updates", "notifications", "monitoring"]
+  developer: CrazyMax
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: DIUN
+  tagline:
+    en_us: &tagline Get notified when a new version of your Docker images is published
+  description:
+    en_us: &description |
+      DIUN (Docker Image Update Notifier) watches the image of every container on this
+      PCS, running or stopped, and tells you when its tag has been republished on its
+      registry (Docker Hub, GHCR, Quay and others). It checks once when it starts, then
+      every 6 hours. It updates nothing itself: it tells you, and you update when you choose.
+
+      **Notifications** go through [ntfy](https://ntfy.sh). The install dialog asks for a
+      topic and, optionally, your own ntfy server and an access token (the Ntfy app of
+      this store works). Subscribe to the same topic in the ntfy phone app or web page to
+      receive them. Without a topic, DIUN only writes what it finds to its log.
+
+      DIUN has no web page of its own: its tile sits among the Services.
+
+      **How it runs here:** DIUN reads the list of containers through a read-only Docker
+      API proxy that holds the Docker socket. It can list containers and inspect images,
+      and cannot start, stop or change anything. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Receiving the notifications.** DIUN posts to an [ntfy](https://ntfy.sh) topic.
+
+        - **Public ntfy.sh (no account):** leave the server empty and pick a long topic
+          nobody can guess, such as `diun-` followed by random letters: anyone who knows a
+          ntfy.sh topic can read it. Subscribe to it in the ntfy app, or open
+          `https://ntfy.sh/<topic>`.
+        - **The Ntfy app of this PCS:** the server is your Ntfy app's address
+          (`https://ntfy-` followed by your PCS domain), any topic, and an access token you
+          create in Ntfy's web page (Account → Access tokens).
+
+        These are asked at install, and can be changed later from the tile menu → **Set up…**.
+
+        **What you are told.** At its first check DIUN records the current version of every
+        image without notifying. After that, each check (every 6 hours) sends one
+        notification per image whose tag has been republished. The tile's log lists each check.
+
+x-compose-app:
+  schema_version: 2
+  version: "4.34.0"
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  # No routes: DIUN has no web UI, so it is a service app.
+  id: diun
+  title:
+    en_us: DIUN
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: CrazyMax
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Given (read-only, filtered) access to the Docker daemon.
+  audience: technical
+  tips:
+    en_us: *tips
+  # DIUN runs as $PUID:$PGID and writes its database here.
+  folders:
+    - /DATA/AppData/$AppID/data
+  # Where the notifications go: only the user knows. All optional; DIUN runs without them.
+  inputs:
+    - env: DIUN_NOTIF_NTFY_TOPIC
+      label:
+        en_us: ntfy topic
+      description:
+        en_us: The topic DIUN posts to. On public ntfy.sh, pick one nobody can guess. Left empty, DIUN only logs.
+      secret: true
+      required: false
+    - env: DIUN_NOTIF_NTFY_ENDPOINT
+      label:
+        en_us: ntfy server
+      description:
+        en_us: Your ntfy server's address, such as https://ntfy-<your PCS domain>. Left empty, https://ntfy.sh is used.
+      required: false
+    - env: DIUN_NOTIF_NTFY_TOKEN
+      label:
+        en_us: ntfy access token
+      description:
+        en_us: Only for a server that requires a login, such as this PCS's Ntfy app (Account → Access tokens).
+      secret: true
+      required: false
