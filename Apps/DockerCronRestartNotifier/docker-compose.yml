@@ -1,0 +1,223 @@
+name: dockercronrestartnotifier
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  notifier:
+    # = deduard/docker-cron-restart-notifier:2.5.1 (same digest), the legacy repository's dated tag.
+    image: deduard/tools:restart-notifier-20261013
+    container_name: dockercronrestartnotifier
+    restart: unless-stopped
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    # The image's cron job appends its output to /var/log/restart-notifier/cron.log. Point that
+    # file at the container's own output, so each scheduled run shows in the tile's log (and is
+    # rotated by the limit above) instead of growing in a volume; then run the image's entrypoint.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        ln -sf /proc/1/fd/1 /var/log/restart-notifier/cron.log
+        exec /bin/sh /entrypoint.sh
+    tmpfs:
+      - /var/log/restart-notifier
+    environment:
+      TZ: $TZ
+      # Which containers to restart, and when (x-compose-app.inputs).
+      RESTART_CONTAINERS: ${RESTART_CONTAINERS:-}
+      CRON_SCHEDULE: "${CRON_SCHEDULE:-0 4 * * FRI}"
+      RUN_ON_STARTUP: "false"
+      # Where to report each restart (x-compose-app.inputs). Empty: no notification, log only.
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      # Names this box in every notification.
+      IDENTIFIER: ${APP_DOMAIN:-PCS}
+      # Docker is reached through the filtering proxy below, never the socket itself.
+      DOCKER_HOST: tcp://dockercronrestartnotifier-socket-proxy:2375
+    depends_on:
+      - socket-proxy
+    networks:
+      - dockercronrestartnotifier
+
+  # Docker API proxy that lets through only what a restart needs: inspect one container
+  # (GET /containers/<name>/json), stop it and start it (POST .../stop, .../start), plus the
+  # daemon's /_ping and /version. Everything else is refused. See rationale.md.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    container_name: dockercronrestartnotifier-socket-proxy
+    restart: unless-stopped
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    configs:
+      # The image renders this template into /tmp/haproxy.cfg at start.
+      - source: dockercronrestartnotifier-socket-proxy
+        target: /usr/local/etc/haproxy/haproxy.cfg.template
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - 2375
+    networks:
+      - dockercronrestartnotifier
+
+configs:
+  dockercronrestartnotifier-socket-proxy:
+    content: |
+      global
+          log stdout format raw daemon info
+          maxconn 100
+
+      defaults
+          mode http
+          log global
+          option httplog
+          option dontlognull
+          option http-server-close
+          timeout http-request 10s
+          timeout connect 10s
+          timeout client 5m
+          # A stop waits up to 60 s for the container to exit.
+          timeout server 5m
+
+      frontend dockerfrontend
+          bind :2375
+          http-request allow if METH_GET { path,url_dec -m reg -i ^(/v[0-9.]+)?/(_ping|version)$$ }
+          http-request allow if METH_GET { path,url_dec -m reg -i ^(/v[0-9.]+)?/containers/[a-zA-Z0-9_.-]+/json$$ }
+          http-request allow if METH_POST { path,url_dec -m reg -i ^(/v[0-9.]+)?/containers/[a-zA-Z0-9_.-]+/(start|stop)$$ }
+          http-request deny
+          default_backend dockerbackend
+
+      backend dockerbackend
+          server dockersocket /var/run/docker.sock
+
+# The app's own network: neither service needs the shared one.
+networks:
+  dockercronrestartnotifier: {}
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  store_app_id: dockercronrestartnotifier
+  category: Utilities
+  tags: ["docker", "cron", "restart", "notifications", "discord", "slack"]
+  developer: activecs
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Docker Cron Restart Notifier
+  tagline:
+    en_us: &tagline Restart chosen containers on a schedule and report each restart to Discord or Slack
+  description:
+    en_us: &description |
+      Docker Cron Restart Notifier restarts the containers you name on a schedule you choose
+      (by default every Friday at 04:00), one after the other, and posts a message to a
+      Discord and/or Slack channel for each one: restarted, or failed and why. When it starts
+      it also announces the next scheduled run and whether each named container exists. It
+      suits long-running services that are better for a periodic refresh.
+
+      **Setup.** The install dialog asks for the container names to restart (comma-separated,
+      such as `jellyfin,qbittorrent`), the schedule (a cron expression), and optionally a
+      Discord webhook URL and a Slack webhook URL. Without a webhook it still restarts on
+      schedule and only writes to its log. All of these can be changed later from the tile
+      menu → **Set up…**.
+
+      It has no web page of its own: its tile sits among the Services, and the tile's log
+      shows every run.
+
+      **How it runs here:** it reaches Docker through a filtering proxy that holds the Docker
+      socket and lets through only three calls: inspect a container, stop it and start it. It
+      cannot create, remove, exec into or change any container, image, network or volume. For
+      technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Container names.** Use the container name of each app, which on this PCS is usually
+        the app's name in lower case (`jellyfin`, `uptimekuma`); an app with several services
+        has one container per service (for example `immich` and `immich-postgres`). Separate
+        names with commas, no spaces. Restarting an app's container briefly takes the app
+        offline.
+
+        **Schedule.** Five cron fields, minute hour day-of-month month day-of-week, in the
+        PCS's time zone: `0 4 * * FRI` is every Friday at 04:00, `30 3 * * *` every day at
+        03:30. Containers are restarted one at a time, 10 s apart.
+
+        **Notifications.** Discord: channel settings → Integrations → Webhooks → New Webhook
+        → Copy Webhook URL (it starts with `https://discord.com/api/webhooks/`). Slack: create
+        an Incoming Webhook for your channel (`https://hooks.slack.com/services/…`).
+
+        These are asked at install and can be changed later from the tile menu → **Set up…**.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.5.1"
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  # No routes: the app has no web UI, so it is a service app.
+  id: dockercronrestartnotifier
+  title:
+    en_us: Docker Cron Restart Notifier
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: activecs
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  # Given (filtered) control over the box's containers through the Docker socket.
+  audience: technical
+  tips:
+    en_us: *tips
+  # Where the notifications go; both optional.
+  accounts:
+    - provider: Discord (webhook)
+      url: https://discord.com/
+    - provider: Slack (incoming webhook)
+      url: https://slack.com/
+  inputs:
+    - env: RESTART_CONTAINERS
+      label:
+        en_us: Containers to restart
+      description:
+        en_us: Container names, comma-separated with no spaces, such as jellyfin,qbittorrent.
+      required: true
+    - env: CRON_SCHEDULE
+      label:
+        en_us: Schedule (cron)
+      description:
+        en_us: "minute hour day month weekday, in the PCS's time zone. Left empty: 0 4 * * FRI (every Friday at 04:00)."
+      required: false
+    - env: DISCORD_WEBHOOK_URL
+      label:
+        en_us: Discord webhook URL
+      description:
+        en_us: https://discord.com/api/webhooks/… from the channel's Integrations → Webhooks. Left empty, no Discord message.
+      secret: true
+      required: false
+    - env: SLACK_WEBHOOK_URL
+      label:
+        en_us: Slack webhook URL
+      description:
+        en_us: An Incoming Webhook URL, https://hooks.slack.com/services/…. Left empty, no Slack message.
+      secret: true
+      required: false
