@@ -1,0 +1,122 @@
+name: dockge
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  dockge:
+    image: louislam/dockge:1.5.0
+    container_name: dockge
+    restart: unless-stopped
+    # Root (the image sets no USER) with the Docker socket: Dockge runs
+    # `docker compose` for the stacks it manages. See rationale.md.
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    expose:
+      - 5001
+    environment:
+      # The stacks folder is mounted at the same path as on the host: Dockge hands
+      # each stack's compose.yaml to the host's Docker daemon, which resolves the
+      # stack's relative bind mounts (./data) against the host's filesystem.
+      DOCKGE_STACKS_DIR: ${DATA_ROOT:-/DATA}/AppData/$AppID/stacks
+      # Upstream's default, stated: no shell on the Dockge container from the UI.
+      DOCKGE_ENABLE_CONSOLE: "false"
+      TZ: $TZ
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock                    # runs docker compose for the stacks
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data            # database: the admin account, settings
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/stacks:${DATA_ROOT:-/DATA}/AppData/$AppID/stacks  # one folder per stack: compose.yaml, .env, its data
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: dockge
+  webui_port: 5001
+  index: /
+  store_app_id: dockge
+  category: Developer
+  tags: ["developer", "docker"]
+  developer: louislam
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Dockge
+  tagline:
+    en_us: &tagline Manage docker compose stacks from your browser
+  description:
+    en_us: &description |
+      Dockge is a reactive, stack-oriented manager for Docker Compose. Create a stack
+      by writing or pasting a `compose.yaml` in its editor (or convert a `docker run`
+      command), then start, stop, restart, update and delete it with one click and
+      watch its progress and logs live. Each stack is a plain folder holding its
+      `compose.yaml` and `.env`, so nothing is locked inside Dockge.
+
+      **How it runs here:** Dockge is given the Docker socket, which lets it create and
+      control containers on this PCS: that is how it runs your stacks, and it amounts to
+      full control of the box's Docker. Your stacks live in
+      `/DATA/AppData/dockge/stacks`, one folder per stack. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First visit creates the admin account.** Open Dockge right after it installs
+        and choose a username and password: that account is the only one, and the setup
+        page closes for good once it exists.
+
+        **Where stacks live.** Each stack is a folder under
+        `/DATA/AppData/dockge/stacks/<stack>/`. A relative bind mount such as `./data`
+        in a stack's compose file lands in that folder, so it is kept with Dockge's
+        archive. The stacks' containers are not managed by this dashboard: a port a stack
+        publishes is open on this PCS with no login in front of it.
+
+        **Stopping and uninstalling.** Your stacks keep running when Dockge stops or is
+        uninstalled. If you are removing Dockge for good, stop and delete your stacks in
+        Dockge first.
+
+        Do not use Dockge to change apps installed from this store: manage those from the
+        dashboard.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.5.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: dockge, name: dockge, upstream-port: 5001 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: dockge
+  title:
+    en_us: Dockge
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: louislam
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
