@@ -99,8 +99,8 @@ container is mounted, so root here is root of an empty sandbox.
   perimeter.** Rejected as currently unbuildable: AppShield proxies a single
   `BACKEND_HOST:BACKEND_PORT`, and this app needs two — ttyd on 8080 for the UI
   and the MCP/auth server on 9090 for `/mcp`. One sidecar cannot serve both, and
-  a second sidecar would need its own `container_name`/`hostname`, which is what
-  `auth-registrar` attests the OIDC client identity against. It also would not
+  a second sidecar would need its own `container_name`/`hostname` and its own OIDC
+  client, which one app's `x-compose-app.oidc` cannot declare. It also would not
   address the leak, which is a UDP responder on the shared network that no HTTP
   proxy sits in front of.
 - **Keep `claude` on `pcs` for Beacon's UDP discovery.** Tried on 2026-10-22

@@ -213,7 +213,7 @@ With an AppShield gate, the router goes where its job is:
   - its config ships inline: top-level `configs: <app>-router: content: |`, with every nginx
     `$` written `$$`;
   - only the router is on the shared network, plus whatever needs it for another reason (a
-    service other apps call, a gate that reaches the auth-registrar, a backend that sends mail
+    service other apps call, a gate that back-channel logout must reach, a backend that sends mail
     through `smtp`); the services behind it are on the app's own network;
   - the config handles what nginx does differently from the platform's proxy (Caddy on a
     PCS), as far as the app needs it:
@@ -399,33 +399,40 @@ With an AppShield gate, the router goes where its job is:
 - **Pass:** all of the following hold:
   - the route's service is the sidecar, and `x-casaos.main` names it — except when the gate
     covers only some paths: then the route and `x-casaos.main` are on the app's router
-    (`in-app-router`), which sends exactly those paths plus `/AppShield/` (and the
-    legacy `/nhl-auth/`) to the sidecar (`Apps/Vaultwarden`);
+    (`in-app-router`), which sends exactly those paths plus `/AppShield/` to the sidecar
+    (`Apps/Vaultwarden`);
   - the backend is no route's service and publishes no HTTP port;
   - the sidecar's `container_name` equals the compose `name`, and `hostname:` equals `container_name`;
-  - SSO comes from the platform, never hardcoded: `OIDC_REGISTRAR_URL`, `OIDC_ISSUER_URL`,
-    `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` are each set as `"${NAME:-}"`. A box with
-    SSO supplies one source through Maison's system env (`.env.app`); a platform with
-    none (plain CasaOS) leaves them empty, and the gate (AppShield 4.1 or later, which
-    never runs open) protects the app with its password instead;
+  - SSO is the app's own OIDC client, never hardcoded: `x-compose-app.oidc` declares the
+    gate's paths (`callbacks: [/AppShield/sso/callback]`, `post_logout: [/AppShield/logged-out]`,
+    `backchannel_logout: /AppShield/sso/backchannel-logout`,
+    `scopes: [openid, profile, email, groups]`), and `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`,
+    `OIDC_CLIENT_SECRET` and `OIDC_INTERNAL_ISSUER_URL` are each set as `"${NAME:-}"`, with
+    `OIDC_SCOPES: "openid,profile,email,groups"`. On a box with SSO, Maison registers the
+    client and writes them into the app's `.env`; on a platform with none (plain CasaOS)
+    they stay empty, and the gate (which never runs open) protects the app with its
+    password instead. `OIDC_REGISTRAR_URL` must not appear: AppShield 5 refuses to boot
+    with it set;
+  - the gate's state is persisted: `/data` is bind-mounted from
+    `${DATA_ROOT:-/DATA}/AppData/<app>/gate`, declared under `x-compose-app.folders` with
+    the gate's user (`65534`, or `0` for a gate run as `user: 0:0`), so a restart does not
+    sign everyone out;
   - `PASSWORD: "${APPSHIELD_PASSWORD:-}"`, with `APPSHIELD_PASSWORD: password:24` in
     `x-compose-app.secrets` and a `credentials` entry for it (`username: admin`,
     `prompt: false`: tile menu only where the box has SSO, shown on first open where it
     has none (Maison 1.1.104+), `change: {apply: env}`). It is the
     break-glass login while SSO is unavailable and the only login without SSO;
-  - `BACKEND_HOST`, `BACKEND_PORT`, `LISTEN_PORT`, `PUBLIC_URL` and
-    `REDIRECT_HOST_SUFFIXES` are set, as `PUBLIC_URL: "${APP_URLS:-}"` and
-    `REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"`. `APP_URLS` is every
-    address Maison serves the app at, primary first: dot and dash names, aliases, and the
-    `http://<ip>:<port>` of a box without a domain. With it, the gate keeps a user on the
-    address they opened, and with the box's own provider (`OIDC_ISSUER_URL`) it builds callbacks
-    the provider can match. Its first entry is the canonical one: the fallback login host, and
-    on a gate's first boot its OAuth issuer (AppShield 4.2 keeps an issuer it has recorded as
-    long as it is still listed). `REDIRECT_HOST_SUFFIXES` is the fallback where `APP_URLS` is
-    unset (CasaOS). Never list the platform's zones by hand (`nip.io`, `sslip.io`): the list
-    goes stale, and one host the registrar no longer allows fails the whole login;
-  - the AppShield image is pinned, at 4.2.0 or later (4.1 gates on one host and different
-    ports sign each other out);
+  - `BACKEND_HOST`, `BACKEND_PORT`, `LISTEN_PORT` and `PUBLIC_URL` are set, as
+    `PUBLIC_URL: "${APP_URLS:-}"`. `APP_URLS` is every address Maison serves the app at,
+    primary first: dot and dash names, aliases, and the `http://<ip>:<port>` of a box
+    without a domain. With it, the gate keeps a user on the address they opened and builds
+    callbacks the provider can match (Maison registers the same set). Its first entry is the
+    canonical one: the fallback login host, and on a gate's first boot its OAuth issuer (a
+    gate keeps an issuer it has recorded as long as it is still listed). Never list the
+    platform's zones by hand (`nip.io`, `sslip.io`), and don't set `REDIRECT_HOST_SUFFIXES`
+    (removed in AppShield 5);
+  - the AppShield image is pinned, at 5.1.1 or later (5.1.1 ends persisted sessions on
+    back-channel logout after a gate restart);
   - no `AUTH_HASH`, `?hash=`, or `CREDENTIAL_VALIDATE_URL` appears;
   - a machine/API path is gated by `OAUTH_RESOURCE`, never opened by `ALLOWED_PATHS`.
 

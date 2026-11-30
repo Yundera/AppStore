@@ -168,8 +168,8 @@ then checked in a browser.
   web vault, i.e. two logins to read a password. Deliberate trade, made with eyes open:
   see the residual risk below.
 - **A separate `vaultwardenadmin-` hostname for the sidecar.** Would need a second
-  AppShield container whose name is not the app name, which `auth-registrar` attests by
-  PTR lookup; and it still requires blocking `/admin` on the main hostname, so it carries
+  AppShield container with an OIDC client of its own, which one app's
+  `x-compose-app.oidc` cannot declare; and it still requires blocking `/admin` on the main hostname, so it carries
   the same failure mode as the split with more moving parts.
 
 ---

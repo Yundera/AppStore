@@ -46,27 +46,24 @@ be delegated to an AppShield sidecar: `HERMES_DASHBOARD_INSECURE` was neutered i
 2026 hardening (the run script accepts it, warns, and ignores it), so fronting the app
 with SSO would leave the user with two consecutive sign-ins for one app.
 
-Instead the app becomes an OIDC client of the server's own identity provider. A step
-asks `auth-registrar` for a client, writes the answer into the agent's config, and
-restarts it so the dashboard registers the provider:
-
-```
-POST http://auth-registrar:9092/register {"callback_path":"/auth/callback"}
-→ {"client_id":"hermes","client_secret":"…","issuer_url":"https://auth-<user>.<server>",
-   "redirect_uris":["https://hermes-<user>.<server>/auth/callback", …ip.<zone>, …sslip.io]}
-```
+Instead the app becomes an OIDC client of the server's own identity provider. The
+manifest declares `x-compose-app.oidc` with the one callback the dashboard uses
+(`/auth/callback`); Maison registers the client on every address of the app and writes
+`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` into the app's `.env`. The
+`oidc-client` step hands those three to the agent (`hermes config set …`) and restarts it
+so the dashboard registers the provider.
 
 Three properties make this safe to run from a step:
 
-- **The client id is attested, not claimed.** The registrar resolves the caller's PTR
-  record and uses the first label as the client id, so the call has to come from a
-  container named `hermes` — which is why the step is `compose exec hermes …` rather than
-  a standalone `docker run`, whose container would attest under its own name.
-- **It is idempotent.** Re-registering the same client returns the *identical* secret
-  (verified), so the step is safe on reinstall and on update.
-- **It cannot brick the app.** The chain ends in `|| true`, and the basic-auth fallback
-  below is configured regardless, so a registrar that is slow or absent costs the user
-  the single-sign-on convenience and nothing else.
+- **The app holds no registration logic.** The client belongs to Maison: it is
+  registered over the provider's standard dynamic-registration endpoint, re-synced on
+  every up, and deleted on uninstall. The step only copies values.
+- **It is idempotent.** The step keeps what it last wrote in `/opt/data/.oidc-client`
+  and restarts the agent only when the client changed (a new secret, SSO switched off
+  for the app), so an ordinary up costs nothing.
+- **It cannot brick the app.** A failing `started` step is logged and does not fail the
+  up, and the basic-auth fallback below is configured regardless, so a provider that is
+  slow or absent costs the user the single-sign-on convenience and nothing else.
 
 The restart is what makes the provider live: `hermes config set` writes the file, but the
 dashboard resolves its providers once, at start.
@@ -79,8 +76,8 @@ widening of the attack surface: whoever knows that value reaches the dashboard w
 passing the server's SSO.
 
 It is accepted because the alternative is worse. The gate fails closed; if the OIDC
-registration cannot complete — registrar down at install time, a PCS whose identity
-provider is not yet up — a dashboard with no provider serves nothing to anybody, and the
+registration cannot complete — a box without SSO, a PCS whose identity provider is
+not yet up — a dashboard with no provider serves nothing to anybody, and the
 app is unreachable with no way in short of editing files on the host. `$HERMESAGENT_ADMIN_PASSWORD`
 is this app's own random secret, never a shipped literal nor shared with other apps.
 

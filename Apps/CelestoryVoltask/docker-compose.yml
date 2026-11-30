@@ -47,9 +47,9 @@ services:
   # checking a licence seat, so its own login alone would let anyone who can
   # reach it sign up.
   celestoryvoltask:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
-    # = the compose name; AppShield derives its OIDC redirect URIs from the
-    # hostname and the auth-registrar attests the app by its PTR record.
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    # = the compose name: the hostname is the gate's APP_NAME, the container
+    # name where back-channel logout is POSTed.
     container_name: celestoryvoltask
     hostname: celestoryvoltask
     restart: unless-stopped
@@ -60,24 +60,31 @@ services:
       BACKEND_HOST: "celestoryvoltask-paths"
       BACKEND_PORT: "80"
       LISTEN_PORT: "80"
-      # SSO comes from the platform (Maison's system env). Where there is none
-      # (plain CasaOS) all four are empty and the gate uses PASSWORD instead.
-      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
       OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
       # Break-glass login while SSO is unavailable; the only login without SSO.
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
       PUBLIC_URL: "${APP_URLS:-}"
-      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
       # Story assets and Voltask files are uploaded through the gate.
       CLIENT_MAX_BODY_SIZE: "512m"
       # No ALLOWED_PATHS: nothing is meant to be reachable without a session.
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/celestoryvoltask/gate:/data
     depends_on:
       - celestoryvoltask-paths
     networks:
-      # On the shared network to reach the platform's auth-registrar, and on
+      # On the shared network to be routed and reached by back-channel logout, and on
       # the app's own network, where the router and the dispatcher live.
       - pcs
       - celestoryvoltask-net
@@ -655,6 +662,14 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
   version: "1.1.2"
   id: celestoryvoltask
   routes:
@@ -715,4 +730,9 @@ x-compose-app:
       prompt: false
       change:
         apply: env
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
 

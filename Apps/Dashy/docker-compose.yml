@@ -9,10 +9,11 @@ x-logging: &logging
 
 services:
   dashy:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: dashy
-    # OIDC identity: the auth-registrar attests this app's name from the container's
-    # PTR record, so the hostname must equal the app name.
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
     hostname: dashy
     restart: unless-stopped
     expose:
@@ -21,17 +22,24 @@ services:
       BACKEND_HOST: "dashy-backend"
       BACKEND_PORT: "8080"
       LISTEN_PORT: "80"
-      # SSO comes from the platform (Maison's system env). Where there is none
-      # (plain CasaOS) all four are empty and the gate protects the app with PASSWORD.
-      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
       OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
       # Break-glass login while SSO is unavailable; the only login without SSO.
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
       PUBLIC_URL: "${APP_URLS:-}"
-      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/dashy/gate:/data
     depends_on:
       - dashy-backend
     cpu_shares: 80
@@ -41,7 +49,7 @@ services:
         limits:
           memory: 128M
     networks:
-      # On `pcs` to be routed and to reach the platform's auth-registrar; on the
+      # On `pcs` to be routed and reached by back-channel logout; on the
       # app's own network to reach the backend.
       - pcs
       - dashy-internal
@@ -113,6 +121,14 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
   id: dashy
   version: "4.10.3"
   credentials:
@@ -132,6 +148,9 @@ x-compose-app:
     - { service: dashy, name: dashy, upstream-port: 80 }
   # The backend runs as PUID:PGID, so its data folder must exist with that owner.
   folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
     - /DATA/AppData/$AppID/user-data
   title:
     en_us: Dashy

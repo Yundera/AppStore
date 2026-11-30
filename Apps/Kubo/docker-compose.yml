@@ -16,13 +16,11 @@ services:
   # own network only. The public read side is a separate hostname on the node's gateway
   # port; see kubo-router below and rationale.md.
   kubo:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: kubo
-    # OIDC identity: AppShield builds its redirect URIs from os.hostname(), and the
-    # auth-registrar attests this app's name via the container's PTR record -- both
-    # container_name and hostname must equal the app name, or Docker names the
-    # container after its random ID and Dex rejects the authorize call with
-    # 400 'Unregistered redirect_uri'.
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
     hostname: kubo
     restart: unless-stopped
     expose:
@@ -31,30 +29,35 @@ services:
       BACKEND_HOST: "kubo-backend"
       BACKEND_PORT: "5001"
       LISTEN_PORT: "80"
-      # SSO comes from the platform (Maison's system env): the registrar on a
-      # Yundera box, or a provider the user configured. Where there is none (plain
-      # CasaOS) all four are empty and the gate protects the app with PASSWORD.
-      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
       OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
       # Break-glass login while SSO is unavailable; the only login without SSO.
       # Without a value (a platform that ignores x-compose-app) the gate generates
       # one and prints it in its log.
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
-      # Empty elsewhere, where the gate falls back to REDIRECT_HOST_SUFFIXES.
       PUBLIC_URL: "${APP_URLS:-}"
-      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
       # Adding a file is a POST of that whole file to /api/v0/add. Any cap here is a
       # cap on what the user can put in their own node, so there is none.
       CLIENT_MAX_BODY_SIZE: "0"
       # No ALLOWED_PATHS: nothing behind this gate is meant to be reachable without a
       # session. The public read path is a different hostname on a different port.
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/kubo/gate:/data
     depends_on:
       - kubo-backend
     networks:
-      # `pcs` for the proxy and the auth-registrar, kubo-internal for the node.
+      # `pcs` for the proxy and back-channel logout, kubo-internal for the node.
       - pcs
       - kubo-internal
     cpu_shares: 80
@@ -375,6 +378,14 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24
@@ -489,6 +500,9 @@ x-compose-app:
     # The fs-repo: keys, config, block store, pins. Kubo drops to the container's own
     # uid when started as root, but `user:` above pins it to $PUID:$PGID, so the repo
     # directory has to be owned by the same pair or `ipfs init` cannot write it.
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
     - path: /DATA/AppData/$AppID/data
       user: $PUID
       group: $PGID

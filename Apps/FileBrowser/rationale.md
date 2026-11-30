@@ -56,7 +56,7 @@ API — `/api/resources`, `/api/users`, `/api/settings` — stays behind the gat
   the access on the install screen — including that a share link hands its recipient
   access to the file behind it.
 - **Authentication is on, and it is the PCS's own SSO.** The AppShield sidecar
-  self-registers with `auth-registrar` and gates every request through Dex, which is
+  uses the OIDC client Maison registers for it and gates every request through Dex, which is
   owner-only. There is no anonymous access to the file manager and no app-specific
   password to leak or leave at its default.
 - **The unauthenticated backend is not reachable.** Because the backend has no auth of

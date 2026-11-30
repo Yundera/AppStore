@@ -31,10 +31,10 @@ confusing the picture.
 Quantum *does* have native OIDC (`auth.methods.oidc` with `issuerUrl` / `clientId` /
 `clientSecret`, auto-creating users on login and mapping an `adminGroup`), and it can
 point straight at the PCS's Dex — no AppShield needed. The wiring is not trivial and
-is left for a follow-up: `auth-registrar` issues client credentials only to a caller
-it can attest by PTR on the `pcs` network, so it must be called *from inside this
-container* at startup (an init container has a different container name and would be
-rejected), which needs a small wrapper image. Registering with
+is left for a follow-up: declaring `x-compose-app.oidc` gets the app a client from
+Maison (`OIDC_ISSUER_URL` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` in its `.env`), but
+Quantum reads them from its config file, so a `files` entry has to render that config on
+every up. Registering with
 `callback_path: /api/auth/oidc/callback` is the contract.
 
 Until then, this app's login page is the only thing between the internet and all of

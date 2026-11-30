@@ -47,7 +47,7 @@ then refuses on the half of it that matters, which is worse than not shipping it
 
 ## Security mitigations in place
 - **Authentication is the PCS's own SSO and it is not optional.** The AppShield sidecar
-  self-registers with `auth-registrar` and gates every request through Dex, which is
+  uses the OIDC client Maison registers for it and gates every request through Dex, which is
   owner-only. There is no anonymous access and no app-specific password to leak or leave
   at its default.
 - **The unauthenticated backend is not reachable.** `filebrowserroot-backend` carries no

@@ -88,9 +88,9 @@ The shield proxies to `odysseus-router` (nginx, on `odysseus-internal` only), wh
 proxies everything to `odysseus-backend:7000` — see the next section for the two
 requests it answers itself.
 
-`hostname: odysseus` is required: AppShield derives its OIDC redirect URIs from
-`os.hostname()` and the auth-registrar attests the app name via the container's PTR
-record, so a default random-container-ID hostname fails registration.
+`hostname: odysseus` is required: it is the gate's `APP_NAME` (its session cookie and
+the audience of its identity assertions), and the container name is where the provider
+POSTs back-channel logout.
 
 ## Capabilities: no `privileged`, no `SYS_ADMIN`/`NET_ADMIN`
 

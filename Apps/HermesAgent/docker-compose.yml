@@ -42,13 +42,13 @@ services:
       # Used verbatim as the OAuth redirect_uri base, in preference to
       # reconstructing it from proxy headers. Pinning it to the canonical
       # hostname means a login started on an ip.<zone> or sslip.io alias
-      # finishes on this one; every route is registered with the identity
-      # provider by the register-oidc-client step below, so any entry point works.
+      # finishes on this one; Maison registers the callback on every route
+      # (x-compose-app.oidc), so any entry point works.
       HERMES_DASHBOARD_PUBLIC_URL: ${APP_URL:-https://hermes-${APP_DOMAIN}}
       # Fallback sign-in, second to the server account. The dashboard's auth
       # gate is mandatory on a non-loopback bind and fails closed with no
-      # provider, so this is what keeps the app reachable if the OIDC
-      # registration below cannot complete. No signing secret is set, so these
+      # provider, so this is what keeps the app reachable on a box without
+      # SSO or while the identity provider is down. No signing secret is set, so these
       # sessions are deliberately dropped on restart.
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: admin
       HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: $HERMESAGENT_ADMIN_PASSWORD
@@ -280,6 +280,12 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
+  # The dashboard's OIDC client: Maison registers it on every address of the app
+  # and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into the
+  # app's .env, which the oidc-client step below hands to the agent. Nothing is
+  # written on a box without SSO.
+  oidc:
+    callbacks: [/auth/callback]
   version: "2026.9.24"
   # 2: the agent's state moved from the app folder itself into its data/
   # subfolder, so that the agent no longer sees Maison's compose and .env.
@@ -550,16 +556,26 @@ x-compose-app:
       user: $PUID
       group: $PGID
   steps:
-    # Runs once the container is up. It asks the server's identity provider for
-    # an OIDC client of its own, writes the result into the agent's config, and
-    # restarts it so the dashboard picks the provider up. Re-registering returns
-    # the same credentials, so this is safe to repeat. A failure does not fail the
-    # install — Maison logs and swallows a failing `started` step, retries it on the
-    # next up, and the basic-auth fallback still gets the user in — so there is no
-    # `|| true`: it would only hide the failure from that log.
-    - name: register-oidc-client
+    # Hands the dashboard the OIDC client Maison registered for this app from
+    # `oidc` above (OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET in the
+    # app's .env, which a step sees). It runs on every up because the secret can
+    # change; the agent is restarted only when what it holds differs. With no
+    # client (a box without SSO, or SSO switched off for this app) the provider is
+    # cleared, so the basic-auth account is the way in. A failure does not fail the
+    # up: Maison logs a failing `started` step and the basic-auth account still
+    # gets the user in, so there is no `|| true` to hide it from that log.
+    - name: oidc-client
       at: started
-      run: once
+      run: always
       script: |
-        compose exec hermes sh -c 'curl -fsS --retry 90 --retry-delay 2 --retry-connrefused -X POST http://auth-registrar:9092/register -H "content-type: application/json" -d "{\"callback_path\":\"/auth/callback\"}" -o /opt/data/.oidc.json' && compose exec hermes sh -c 'ISS=$(python3 -c "import json;print(json.load(open(\"/opt/data/.oidc.json\"))[\"issuer_url\"])"); CID=$(python3 -c "import json;print(json.load(open(\"/opt/data/.oidc.json\"))[\"client_id\"])"); SEC=$(python3 -c "import json;print(json.load(open(\"/opt/data/.oidc.json\"))[\"client_secret\"])"); hermes config set --force dashboard.oauth.self_hosted.issuer "$ISS"; hermes config set --force dashboard.oauth.self_hosted.client_id "$CID"; hermes config set --force dashboard.oauth.self_hosted.client_secret "$SEC"; rm -f /opt/data/.oidc.json' && compose restart hermes
-
+        changed=$(compose exec -e ISS="${OIDC_ISSUER_URL:-}" -e CID="${OIDC_CLIENT_ID:-}" -e SEC="${OIDC_CLIENT_SECRET:-}" hermes sh -c '
+          [ -n "$CID" ] || { ISS=; SEC=; }
+          want="$ISS|$CID|$SEC"
+          [ "$(cat /opt/data/.oidc-client 2>/dev/null)" = "$want" ] && { echo same; exit 0; }
+          [ -n "$CID" ] || [ -e /opt/data/.oidc-client ] || { echo same; exit 0; }
+          hermes config set --force dashboard.oauth.self_hosted.issuer "$ISS" >&2
+          hermes config set --force dashboard.oauth.self_hosted.client_id "$CID" >&2
+          hermes config set --force dashboard.oauth.self_hosted.client_secret "$SEC" >&2
+          (umask 077; printf "%s" "$want" > /opt/data/.oidc-client)
+          echo changed')
+        if [ "$changed" = changed ]; then compose restart hermes; fi

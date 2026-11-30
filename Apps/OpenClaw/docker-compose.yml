@@ -9,16 +9,15 @@ x-logging: &logging
 
 services:
   # AppShield sidecar — the only publicly reachable service. It fronts the OpenClaw
-  # gateway with the PCS's built-in Authelia SSO (OIDC) and self-registers with
-  # auth-registrar on first login: no client id, no secret, no issuer to configure.
+  # gateway with the box's SSO (OIDC), through the client Maison registers for it
+  # from x-compose-app.oidc: no client id, no secret, no issuer to configure.
   # No AUTH_HASH anywhere — Maison injects no such variable, so it would be empty.
   openclaw:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: openclaw
-    # OIDC identity: AppShield's auth-service builds its OIDC redirect URIs from
-    # os.hostname(), and auth-registrar independently attests this app's name via the
-    # container's PTR record, rejecting any redirect URI that doesn't match. Must equal
-    # container_name, or Docker defaults the hostname to the random container ID.
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
     hostname: openclaw
     restart: unless-stopped
     cpu_shares: 50
@@ -29,21 +28,23 @@ services:
       BACKEND_HOST: "openclaw-backend"
       BACKEND_PORT: "8080"
       LISTEN_PORT: "80"
-      # SSO comes from the platform (Maison's system env): the registrar on a
-      # Yundera box, or a provider the user configured. Where there is none (plain
-      # CasaOS) all four are empty and the gate protects the app with PASSWORD.
-      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
       OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
       # Break-glass login while SSO is unavailable; the only login without SSO.
       # Without a value (a platform that ignores x-compose-app) the gate generates
       # one and prints it in its log.
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
-      # Empty elsewhere, where the gate falls back to REDIRECT_HOST_SUFFIXES.
       PUBLIC_URL: "${APP_URLS:-}"
-      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
       # The web app manifest only (static JSON, no data). The Control UI links it
       # without crossorigin="use-credentials", so Chrome fetches it with no cookie;
       # behind the gate that 302s to the SSO login, which the UI's own CSP
@@ -51,6 +52,9 @@ services:
       # error on first boot and no manifest. Matching is per-segment, so this exempts
       # /manifest.webmanifest and nothing else. Not a machine/API path.
       ALLOWED_PATHS: "manifest.webmanifest"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/openclaw/gate:/data
     depends_on:
       - openclaw-backend
     deploy:
@@ -407,6 +411,14 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
   version: "2026.6.9"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
@@ -758,6 +770,9 @@ x-compose-app:
   # mkdir runs inside the Maison container and lands root-owned, which is exactly
   # what leaves the gateway unable to write its own config volume.
   folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
     - path: /DATA/AppData/openclaw
       user: $PUID
       group: $PGID

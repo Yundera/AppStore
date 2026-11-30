@@ -522,9 +522,11 @@ A public website with no login also needs a `rationale.md`.
 ### AppShield
 
 Put the `ghcr.io/nsl-sh/appshield` container in front of the app. Make the sidecar the route's
-service and keep the backend off the routes. The sidecar registers itself as an
-OIDC client with the PCS's `auth-registrar` on first login, so there are no client IDs,
-secrets or issuer URLs to configure.
+service and keep the backend off the routes. Declare the gate's OIDC paths under
+`x-compose-app.oidc`: on a box with SSO, Maison registers a client of the app's own at the
+box's provider and writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` into
+the app's `.env`, so there are no client IDs, secrets or issuer URLs to configure. Where
+there is no SSO they stay empty and the gate falls back to its password.
 
 References: `Apps/Spliit` (plain web UI), `Apps/Beacon` and `Apps/BrowserMCP` (MCP servers
 with OAuth for machine clients).
@@ -533,16 +535,23 @@ with OAuth for machine clients).
 name: myapp
 services:
   myapp-proxy:
-    image: ghcr.io/nsl-sh/appshield:4.1.0
-    container_name: myapp        # = the compose name; the OIDC client id derives from it
-    hostname: myapp              # = container_name; the registrar names the app from it
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: myapp        # = the compose name; back-channel logout is POSTed here
+    hostname: myapp              # = container_name; the gate's APP_NAME
     restart: unless-stopped
     environment:
       BACKEND_HOST: "myapp-backend"
       BACKEND_PORT: "8080"
       LISTEN_PORT: "80"
-      OIDC_REGISTRAR_URL: "http://auth-registrar:9092"
-      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/myapp/gate:/data   # sessions survive a restart
     expose:
       - 80
     depends_on:
@@ -578,8 +587,20 @@ networks:
     driver: bridge
 
 x-compose-app:
+  schema_version: 2
   routes:
     - { service: myapp-proxy, name: myapp, upstream-port: 80 }
+  oidc:                          # the gate's client, registered by Maison
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    APPSHIELD_PASSWORD: password:24
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"              # the gate's user; "0" for a gate run as user: 0:0
+      group: "65534"
 
 x-casaos:
   main: myapp-proxy              # the sidecar, never the backend
@@ -590,8 +611,11 @@ x-casaos:
 |---|---|---|
 | `BACKEND_HOST` / `BACKEND_PORT` | yes | The protected container's name and port. |
 | `LISTEN_PORT` | yes | The port AppShield listens on. Matches `expose` and the route's `upstream-port`. |
-| `OIDC_REGISTRAR_URL` | yes | `http://auth-registrar:9092`. Its presence enables SSO. |
-| `REDIRECT_HOST_SUFFIXES` | yes | The primary domain only, as above. The gate sends the registrar its callback path and adopts the hosts the registrar returns, so it does not need — and must not guess — the platform's other zones. This one names the canonical host: the OAuth issuer, and where a login from an unrecognised host is sent. |
+| `OIDC_ISSUER_URL` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | yes | Each as `"${NAME:-}"`. Written by Maison from `x-compose-app.oidc`; empty where the box has no SSO. |
+| `OIDC_INTERNAL_ISSUER_URL` | yes | `"${OIDC_INTERNAL_ISSUER_URL:-}"`. Set by a deployment that reaches its provider on a private address. |
+| `OIDC_SCOPES` | yes | `openid,profile,email,groups`: AppShield 5 no longer asks for `groups` by default. |
+| `PASSWORD` | yes | `"${APPSHIELD_PASSWORD:-}"`, a `password:24` secret: the login while SSO is unavailable, and the only one without SSO. |
+| `PUBLIC_URL` | yes | `"${APP_URLS:-}"`: every address the app is served at, canonical first (the OAuth issuer, and where a login from an unrecognised host is sent). Never list the platform's zones by hand. |
 | `OAUTH_RESOURCE` | optional | Enables AppShield's OAuth 2.1 broker on exactly the path in the URL (e.g. `${APP_URL:-https://myapp-${APP_DOMAIN}}/mcp`). This is the machine/API path for MCP servers. |
 | `OAUTH_SCOPE` | optional | The scope the resource advertises (default `access`; MCP apps use `mcp`). |
 | `OAUTH_DATA_DIR` | optional | Set to `/data/oauth` and bind-mount `${DATA_ROOT:-/DATA}/AppData/<app>/oauth` there, so registered clients survive redeploys. |
@@ -600,9 +624,10 @@ What a review checks for an AppShield app is `appshield-wiring` in
 [CONTRIBUTING.md](CONTRIBUTING.md#appshield-wiring--the-sso-sidecar-is-wired-so-it-cannot-be-bypassed).
 The two that catch people out are `hostname:` and `x-casaos.main`:
 
-- `auth-registrar` identifies the app by its container's PTR record and rejects redirect URIs
-  that don't match it. If `hostname:` is missing, Docker uses the random container ID and
-  registration fails at first login. The service name itself may differ from the container name.
+- `hostname:` is the gate's `APP_NAME` (its session cookie, the audience of its identity
+  assertions), and the container name is where the provider POSTs back-channel logout. If
+  `hostname:` is missing, Docker uses the random container ID. The service name itself may
+  differ from the container name.
 - If `x-casaos.main` names the backend, CasaOS takes the app's health from the backend: the
   tile can show green while the public route returns 502.
 
@@ -613,11 +638,14 @@ The two that catch people out are `hostname:` and `x-casaos.main`:
 - `ALLOWED_PATHS` for machine clients: with no hash, this leaves the path open to anyone. Use
   `OAUTH_RESOURCE`.
 - `CREDENTIAL_VALIDATE_URL`: pointed at a CasaOS bridge that no longer exists.
+- `OIDC_REGISTRAR_URL` / `REDIRECT_HOST_SUFFIXES`: AppShield 4.x registrar mode. AppShield 5
+  refuses to boot with `OIDC_REGISTRAR_URL` set; declare `x-compose-app.oidc` instead.
 - `USER` / `PASSWORD: $APP_DEFAULT_PASSWORD` as an extra basic-auth gate. If you need one, use
   an app [secret](#3-credentials).
 
-On the PCS, `auth-registrar` and the login service run in the mesh template's `auth` stack.
-If they are missing, the sidecar logs `ENOTFOUND auth-registrar` at first login.
+On the PCS the provider (Dex) and the registration endpoint Maison uses run in the mesh
+template's `auth` stack. If SSO is not set up, Maison raises an `app.oidc` incident and the
+gate signs in with its password.
 
 ## Maison and `x-compose-app`
 

@@ -27,8 +27,8 @@ an AI provider key has been entered.
 Authentication is not removed, it is **relocated to the AppShield sidecar**, which is
 the arrangement `CONTRIBUTING.md` recommends first. `openclaw` (the sidecar) is the
 only service on the shared `pcs` network and the only one carrying Caddy labels; it
-fronts the gateway with the PCS's built-in Authelia SSO over OIDC and self-registers
-with `auth-registrar` on first login.
+fronts the gateway with the box's SSO over OIDC, through the client Maison registers
+for it from `x-compose-app.oidc`.
 
 OpenClaw's native gate is a **device-pairing** flow: the browser is enrolled as a
 paired device against the gateway. Left on behind an SSO proxy it produces two
@@ -65,8 +65,8 @@ it has to be a `.tmpl`. The three entries mirror the `caddy_0/1/2` labels.
   gate. This is what makes disabling device auth safe rather than reckless: the
   insecure-auth flags apply to a listener nothing unauthenticated can reach.
 - **The sidecar's OIDC identity is pinned.** `container_name` and `hostname` both
-  equal `openclaw`, which is what `auth-registrar` attests via the container's PTR
-  record; a mismatch fails registration rather than falling open.
+  equal `openclaw`: the hostname is the gate's `APP_NAME`, and the container name is
+  where the provider POSTs back-channel logout.
 - **The gateway still holds a credential of its own.** `OPENCLAW_GATEWAY_TOKEN` is
   its own secret — `OPENCLAW_GATEWAY_TOKEN`, seeded from the old shared password so
   existing installs keep their token, generated per install otherwise — so it

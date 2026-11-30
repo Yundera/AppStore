@@ -12,33 +12,34 @@ services:
   # with the OIDC request, filebrowser/filebrowser#1328, closed unimplemented), so
   # the gate is what puts this app behind SSO.
   filebrowserroot:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: filebrowserroot
-    # OIDC identity: the AppShield auth-service builds its OIDC redirect URIs from
-    # os.hostname(), and the auth-registrar independently attests this app's name via the
-    # container's PTR record, rejecting any redirect URI that doesn't match. Must equal the
-    # app name, or Docker defaults the hostname to the random container ID and OIDC registration fails.
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
     hostname: filebrowserroot
     restart: unless-stopped
     environment:
       BACKEND_HOST: "filebrowserroot-backend"
       BACKEND_PORT: "80"
       LISTEN_PORT: "80"
-      # SSO comes from the platform (Maison's system env): the registrar on a
-      # Yundera box, or a provider the user configured. Where there is none (plain
-      # CasaOS) all four are empty and the gate protects the app with PASSWORD.
-      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
       OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
       # Break-glass login while SSO is unavailable; the only login without SSO.
       # Without a value (a platform that ignores x-compose-app) the gate generates
       # one and prints it in its log.
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
-      # Empty elsewhere, where the gate falls back to REDIRECT_HOST_SUFFIXES.
       PUBLIC_URL: "${APP_URLS:-}"
-      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
       # FileBrowser's share links are anonymous by design — the hash in the URL is
       # the credential, and the share can carry its own password on top. Behind an
       # unqualified gate every one of them would 302 to the SSO login and the
@@ -52,12 +53,15 @@ services:
       # This is a file manager: uploads are the point. 0 = unlimited, which is the
       # image default today — pinned so a future default cannot cap uploads silently.
       CLIENT_MAX_BODY_SIZE: "0"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/filebrowserroot/gate:/data
     expose:
       - 80
     depends_on:
       - filebrowserroot-backend
     networks:
-      # On `pcs` because the router and auth-registrar must reach it, and on the app's
+      # On `pcs` because the router and the provider's back-channel logout must reach it, and on the app's
       # own network because that is where its backend lives.
       - pcs
       - filebrowserroot-internal
@@ -366,6 +370,14 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
   credentials:
     - label:
         en_us: App password
@@ -685,6 +697,9 @@ x-compose-app:
   # have Maison chown the whole filesystem to $PUID:$PGID before every start and
   # destroy the machine. Only the db directory belongs in this block.
   folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
     - path: /DATA/AppData/$AppID/db
       user: $PUID
       group: $PGID

@@ -81,8 +81,8 @@ Why each privilege is needed:
 ## Security mitigations in place
 
 - **Authentication is on by default and is the PCS's own.** The published
-  service is the AppShield gate (`ghcr.io/nsl-sh/appshield`). It registers with
-  the PCS OIDC provider (`auth-registrar`) and refuses every request that does
+  service is the AppShield gate (`ghcr.io/nsl-sh/appshield`). It signs in through
+  the PCS OIDC provider (a client Maison registers for it) and refuses every request that does
   not carry a valid Yundera session. There is no app-local password.
 - **The shell is never published directly.** `terminal-ttyd` has no `ports:` and
   is not on the `pcs` network. It sits on the app-private `terminal-internal`

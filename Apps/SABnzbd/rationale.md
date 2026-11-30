@@ -140,9 +140,9 @@ every `docker compose up`.
 - **Put the backend on an app-private network.** Rejected: Radarr, Sonarr, Lidarr
   and Prowlarr add SABnzbd as a download client by container name, which needs it
   on `pcs`. Same trade as qBittorrent and Prowlarr.
-- **Give the backend the bare name `sabnzbd`.** Not possible: AppShield builds its
-  OIDC redirect URIs from `os.hostname()` and `auth-registrar` attests the app via
-  the container's PTR record, so the gate must own the app name. Docker registers
+- **Give the backend the bare name `sabnzbd`.** Not possible: the gate's
+  container name is where the provider POSTs back-channel logout for the app's
+  client, so the gate must own the app name. Docker registers
   both the service key and the `container_name` in its embedded DNS, so two
   containers claiming `sabnzbd` would round-robin. Hence `sabnzbd-backend`, which
   is the host the tips name for the *arr integrations.

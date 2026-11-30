@@ -8,28 +8,35 @@ x-logging: &logging
 
 services:
   readeck:
-    image: ghcr.io/nsl-sh/appshield:4.2.0
+    image: ghcr.io/nsl-sh/appshield:5.1.1
     container_name: readeck
-    # OIDC identity: the auth-registrar attests this app's name via the container's PTR
-    # record, so the hostname must equal the app name.
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
     hostname: readeck
     restart: unless-stopped
     environment:
       BACKEND_HOST: "readeck-app"
       BACKEND_PORT: "8000"
       LISTEN_PORT: "80"
-      # SSO comes from the platform (Maison's system env). Where there is none (plain
-      # CasaOS) all four are empty and the gate protects the app with PASSWORD.
-      OIDC_REGISTRAR_URL: "${OIDC_REGISTRAR_URL:-}"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
       OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
       # Break-glass login while SSO is unavailable; the only login without SSO.
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
-      # Empty elsewhere, where the gate falls back to REDIRECT_HOST_SUFFIXES.
       PUBLIC_URL: "${APP_URLS:-}"
-      REDIRECT_HOST_SUFFIXES: "${APP_HOST_SUFFIXES:-${APP_DOMAIN}}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/readeck/gate:/data
     expose:
       - 80
     depends_on:
@@ -42,7 +49,7 @@ services:
     cpu_shares: 80
     logging: *logging
     networks:
-      # On `pcs` to reach the platform's auth-registrar, and on the app's own
+      # On `pcs` to be routed and reached by back-channel logout, and on the app's own
       # network because that is where the router and the backend live.
       - pcs
       - readeck-internal
@@ -212,6 +219,14 @@ x-casaos:
         and mobile apps cannot reach this server. Save and read bookmarks from the browser.
 x-compose-app:
   schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
   version: "0.23.5"
   credentials:
     - label:
@@ -269,6 +284,9 @@ x-compose-app:
       and mobile apps cannot reach this server. Save and read bookmarks from the browser.
   # Readeck runs as $PUID:$PGID and writes its whole state here.
   folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
     - path: /DATA/AppData/$AppID/data
       user: $PUID
       group: $PGID

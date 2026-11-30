@@ -165,9 +165,8 @@ checked in a browser.
   password is the PCS-wide shared value it was seeded from, present in every app's
   environment, so it is not much of a second factor anyway.
 - **Give the backend the bare name `qbittorrent` and the gate a different one.**
-  Not possible: AppShield builds its OIDC redirect URIs from `os.hostname()` and
-  the auth-registrar attests the app via the container's PTR record, so the gate
-  must own the app name. Docker registers both the service key and the
+  Not possible: the gate's container name is where the provider POSTs back-channel
+  logout for the app's client, so the gate must own the app name. Docker registers both the service key and the
   `container_name` in its embedded DNS, so two containers claiming `qbittorrent`
   would round-robin and sibling apps would reach the gate at random. The backend
   is therefore `qbittorrent-backend`, and the Radarr/Sonarr/Lidarr/Prowlarr tips
