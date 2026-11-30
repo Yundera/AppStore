@@ -1,0 +1,147 @@
+name: discopanel
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  discopanel:
+    image: nickheyer/discopanel:v2.0.15
+    container_name: discopanel
+    restart: unless-stopped
+    # Root (the image sets no USER) with the Docker socket: DiscoPanel runs every
+    # Minecraft server as a container of its own. See rationale.md.
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    expose:
+      - 8080
+    environment:
+      DISCOPANEL_DATA_DIR: /app/data
+      # The host path of the /app/data bind below. DiscoPanel hands it to the
+      # Minecraft containers it creates, which bind-mount their world from it.
+      DISCOPANEL_HOST_DATA_PATH: ${DATA_ROOT:-/DATA}/AppData/$AppID/data
+      # Upstream's defaults, stated: a login is required, and once the first
+      # visitor has created the admin account nobody else can sign up.
+      DISCOPANEL_AUTH_LOCAL_ENABLED: "true"
+      DISCOPANEL_AUTH_LOCAL_ALLOW_REGISTRATION: "false"
+      DISCOPANEL_AUTH_ANONYMOUS_ACCESS: "false"
+      # Modules (map viewers and the like) are extra containers that publish
+      # their own web ports on the host, outside the platform's router and login.
+      DISCOPANEL_MODULE_ENABLED: "false"
+      TZ: $TZ
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock                  # creates and runs the Minecraft server containers
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data          # database, settings, every server's world
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/backups:/app/backups    # server backups
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/tmp:/app/tmp            # uploads and modpack downloads in progress
+    # Upstream's compose: lets the panel reach the game ports its servers publish on the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: discopanel
+  webui_port: 8080
+  index: /
+  store_app_id: discopanel
+  category: Games
+  tags: ["games", "minecraft", "docker", "needs-public-ip"]
+  developer: nickheyer
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: DiscoPanel
+  tagline:
+    en_us: &tagline Minecraft server manager that runs each server in its own container
+  description:
+    en_us: &description |
+      DiscoPanel is a web panel for creating and managing Minecraft servers. Pick a
+      version and a loader (Vanilla, Paper, Fabric, Forge, NeoForge and more), or install
+      a modpack from Modrinth or CurseForge, and DiscoPanel downloads it and runs it as
+      its own Docker container. It gives you a live console, file editing, per-server
+      settings and memory limits, scheduled backups, and users with admin, editor and
+      viewer roles.
+
+      **How it runs here:** DiscoPanel is given the Docker socket, which lets it create
+      containers on this PCS: that is how each Minecraft server runs, and it amounts to
+      full control of the box's Docker. Every server's world lives in
+      `/DATA/AppData/discopanel/data`. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First visit creates the admin account.** Open DiscoPanel right after it installs
+        and register: the first account becomes the administrator, and sign-up then
+        closes. Invite more people later from **Users**.
+
+        **Letting players in.** Each server you create publishes its game port on this
+        PCS (25565 by default; give each server its own port). Give players the address
+        `${APP_PUBLIC_IPV4:-${APP_PUBLIC_IPV6}}` and that port, not the `localhost`
+        address the panel shows. Your PCS must be reachable from the internet on it:
+        behind CGNAT or without the port forwarded, players outside your network cannot
+        connect.
+
+        **Stopping and uninstalling.** When DiscoPanel stops, it stops its servers (except
+        those in Detached Mode). Their containers stay on this PCS, stopped, so a restore
+        of DiscoPanel's archive finds them again. If you are removing DiscoPanel for good,
+        delete your servers in DiscoPanel first.
+
+        DiscoPanel's add-on modules (map viewers and similar) are turned off in this
+        listing: each would publish its own web port with no login in front.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.0.15"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: discopanel, name: discopanel, upstream-port: 8080 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: discopanel
+  title:
+    en_us: DiscoPanel
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: nickheyer
+  category: Games
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  # Players dial the game ports of the servers DiscoPanel creates.
+  requires: [public-ip]
+  audience: technical
+  # The panel is small; the Minecraft servers it starts are not (1G each by default,
+  # outside this compose).
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: *tips
+  backup:
+    # Uploads and downloads in progress: rebuilt by the app.
+    exclude:
+      - tmp/
