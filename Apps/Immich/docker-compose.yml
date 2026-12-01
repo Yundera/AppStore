@@ -22,15 +22,11 @@ services:
       - ${DATA_ROOT:-/DATA}/AppData/immich/upload/:/data/
       # Read-only access to the gallery directory used to import media files from the host directly (Immich external library)
       - ${DATA_ROOT:-/DATA}/Gallery/:/import/:ro
-      # immich.json, rendered by Maison on every up (x-compose-app.files). Read-only: Immich
-      # only reads it, and the settings page is read-only while it is in use. See rationale.md.
-      - ${DATA_ROOT:-/DATA}/AppData/immich/config/:/config/:ro
     environment:
       DB_DATABASE_NAME: immich
       DB_PASSWORD: $IMMICH_DB_PASSWORD
       DB_USERNAME: postgres
       IMMICH_PORT: 80
-      IMMICH_CONFIG_FILE: /config/immich.json
       PGID: $PGID
       PUID: $PUID
       TZ: Etc/UTC
@@ -192,12 +188,8 @@ x-casaos:
 
         🔐 **First Setup**:
         1. Wait 5 minutes for Immich to fully start
-        2. Open the app and create your admin account on Immich's own sign-up page: the first account is the admin
+        2. Open the app and create your admin account
         3. For large uploads, use one of its direct addresses (below)
-
-        👥 **Signing in**: on a server with single sign-on, the login page offers **Sign in with your server account**. Anyone who uses it gets an Immich account on first sign-in, as a regular user (promote them under **Administration → Users**). Immich's own accounts keep working beside it.
-
-        ⚙️ **Settings are read-only**: the server writes Immich's sign-in configuration to a file, and while that file is in use Immich shows **Administration → Settings** read-only. On an existing install, settings you changed there before are no longer applied.
 
         **Addresses:** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`
 
@@ -218,12 +210,8 @@ x-casaos:
 
         🔐 **Première configuration** :
         1. Attendez 5 minutes le démarrage complet d'Immich
-        2. Ouvrez l'app et créez votre compte admin sur la page d'inscription d'Immich : le premier compte est l'admin
+        2. Ouvrez l'app et créez votre compte admin
         3. Pour les gros uploads, utilisez une de ses adresses directes (ci-dessous)
-
-        👥 **Connexion** : sur un serveur avec authentification unique, la page de connexion propose **Sign in with your server account**. Chaque personne qui l'utilise obtient un compte Immich à sa première connexion, en tant qu'utilisateur standard (promouvez-la dans **Administration → Users**). Les comptes propres à Immich continuent de fonctionner.
-
-        ⚙️ **Réglages en lecture seule** : le serveur écrit la configuration de connexion d'Immich dans un fichier, et tant que ce fichier est utilisé, Immich affiche **Administration → Settings** en lecture seule. Sur une installation existante, les réglages modifiés là auparavant ne sont plus appliqués.
 
         **Adresses :** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`
 
@@ -300,46 +288,13 @@ x-compose-app:
     min: { cpu: 2, memory: 4G }
     recommended: { cpu: 4, memory: 6G }
   tips:
-    en_us: "**Setup Information:**\n\n\U0001F510 **First Setup**:\n1. Wait 5 minutes for Immich to fully start\n2. Open the app and create your admin account on Immich's own sign-up page: the first account is the admin\n3. For large uploads, use one of its direct addresses (below)\n\n\U0001F465 **Signing in**: on a server with single sign-on, the login page offers **Sign in with your server account**. Anyone who uses it gets an Immich account on first sign-in, as a regular user (promote them under **Administration → Users**). Immich's own accounts keep working beside it.\n\n⚙️ **Settings are read-only**: the server writes Immich's sign-in configuration to a file, and while that file is in use Immich shows **Administration → Settings** read-only. On an existing install, settings you changed there before are no longer applied.\n\n**Addresses:** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nBehind a gateway, the first address may cap uploads (100 MB per file on a Yundera server); the others reach the server directly, with no limit.\n\n\U0001F4F1 **Mobile App**: Download the Immich app and connect using one of the direct addresses above for unlimited photo/video backup.\n\n\U0001F50D **OCR (Text Search)**: Immich v2.x includes OCR to search text in your photos. To enable OCR for existing photos, go to Administration > Job Settings and run the OCR job.\n\n\U0001F4C1 **Import Existing Photos**: To import photos already on your PCS:\n1. Place files in `/DATA/Gallery/` using the Files app\n2. In Immich, go to **Administration → External Libraries**\n3. Create a library, add import path: `/import`\n4. Click **Scan Library**\n"
-    fr_fr: "**Informations de configuration :**\n\n\U0001F510 **Première configuration** :\n1. Attendez 5 minutes le démarrage complet d'Immich\n2. Ouvrez l'app et créez votre compte admin sur la page d'inscription d'Immich : le premier compte est l'admin\n3. Pour les gros uploads, utilisez une de ses adresses directes (ci-dessous)\n\n\U0001F465 **Connexion** : sur un serveur avec authentification unique, la page de connexion propose **Sign in with your server account**. Chaque personne qui l'utilise obtient un compte Immich à sa première connexion, en tant qu'utilisateur standard (promouvez-la dans **Administration → Users**). Les comptes propres à Immich continuent de fonctionner.\n\n⚙️ **Réglages en lecture seule** : le serveur écrit la configuration de connexion d'Immich dans un fichier, et tant que ce fichier est utilisé, Immich affiche **Administration → Settings** en lecture seule. Sur une installation existante, les réglages modifiés là auparavant ne sont plus appliqués.\n\n**Adresses :** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nDerrière une passerelle, la première adresse peut limiter les uploads (100 Mo par fichier sur un serveur Yundera) ; les autres joignent le serveur directement, sans limite.\n\n\U0001F4F1 **Application mobile** : Téléchargez l'app Immich et connectez-vous avec une des adresses directes ci-dessus pour une sauvegarde illimitée de vos photos/vidéos.\n\n\U0001F50D **OCR (Recherche de texte)** : Immich v2.x inclut l'OCR pour rechercher du texte dans vos photos. Pour activer l'OCR sur les photos existantes, allez dans Administration > Job Settings et lancez le job OCR.\n\n\U0001F4C1 **Importer des photos existantes** : Pour importer des photos déjà sur votre PCS :\n1. Placez les fichiers dans `/DATA/Gallery/` via l'app Files\n2. Dans Immich, allez dans **Administration → External Libraries**\n3. Créez une bibliothèque, ajoutez le chemin : `/import`\n4. Cliquez sur **Scan Library**\n"
-  # Box SSO. Maison registers a client for this app and writes OIDC_ISSUER_URL,
-  # OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_DISCOVERY_URL into its .env on every up,
-  # before steps, the seed tree and files render. Paths are joined to every address in
-  # APP_URLS. /auth/login and /user-settings are the web redirects; the mobile app comes
-  # back through /api/oauth/mobile-redirect (mobileOverrideEnabled in immich.json).
-  oidc:
-    callbacks:
-      - /auth/login
-      - /user-settings
-      - /api/oauth/mobile-redirect
-    backchannel_logout: /api/oauth/backchannel-logout
-    scopes: [openid, email, profile]
-  # Immich has no OAuth env vars: it reads OAuth from the file IMMICH_CONFIG_FILE names.
-  # `always`, not the seed tree's write-once, so a rotated client secret or a changed
-  # issuer is re-rendered on the next up. 0600: it holds the client secret, and the
-  # server runs as $PUID, which owns it.
-  files:
-    - path: /DATA/AppData/immich/config/immich.json
-      from: config/immich.json.tmpl
-      ensure: always
-      mode: "0600"
+    en_us: "**Setup Information:**\n\n\U0001F510 **First Setup**:\n1. Wait 5 minutes for Immich to fully start\n2. Open the app and create your admin account\n3. For large uploads, use one of its direct addresses (below)\n\n**Addresses:** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nBehind a gateway, the first address may cap uploads (100 MB per file on a Yundera server); the others reach the server directly, with no limit.\n\n\U0001F4F1 **Mobile App**: Download the Immich app and connect using one of the direct addresses above for unlimited photo/video backup.\n\n\U0001F50D **OCR (Text Search)**: Immich v2.x includes OCR to search text in your photos. To enable OCR for existing photos, go to Administration > Job Settings and run the OCR job.\n\n\U0001F4C1 **Import Existing Photos**: To import photos already on your PCS:\n1. Place files in `/DATA/Gallery/` using the Files app\n2. In Immich, go to **Administration → External Libraries**\n3. Create a library, add import path: `/import`\n4. Click **Scan Library**\n"
+    fr_fr: "**Informations de configuration :**\n\n\U0001F510 **Première configuration** :\n1. Attendez 5 minutes le démarrage complet d'Immich\n2. Ouvrez l'app et créez votre compte admin\n3. Pour les gros uploads, utilisez une de ses adresses directes (ci-dessous)\n\n**Adresses :** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nDerrière une passerelle, la première adresse peut limiter les uploads (100 Mo par fichier sur un serveur Yundera) ; les autres joignent le serveur directement, sans limite.\n\n\U0001F4F1 **Application mobile** : Téléchargez l'app Immich et connectez-vous avec une des adresses directes ci-dessus pour une sauvegarde illimitée de vos photos/vidéos.\n\n\U0001F50D **OCR (Recherche de texte)** : Immich v2.x inclut l'OCR pour rechercher du texte dans vos photos. Pour activer l'OCR sur les photos existantes, allez dans Administration > Job Settings et lancez le job OCR.\n\n\U0001F4C1 **Importer des photos existantes** : Pour importer des photos déjà sur votre PCS :\n1. Placez les fichiers dans `/DATA/Gallery/` via l'app Files\n2. Dans Immich, allez dans **Administration → External Libraries**\n3. Créez une bibliothèque, ajoutez le chemin : `/import`\n4. Cliquez sur **Scan Library**\n"
   secrets:
     # Seeded: an installed app keeps the shared password its cluster was initialised
     # with (so the re-assert below is a no-op there); a fresh install gets its own.
     IMMICH_DB_PASSWORD: ${APP_DEFAULT_PASSWORD}|alnum:32
   steps:
-    # The file renderer has defaults but no conditionals, so whether OAuth is on is
-    # computed here and handed to immich.json.tmpl through $MAISON_OUTPUT: true only
-    # when Maison provisioned a client. With no SSO (or a Maison that predates `oidc`)
-    # OIDC_CLIENT_ID is empty or unset and the file says enabled: false: enabled: true
-    # with no client would show a sign-in button on the login page that cannot work.
-    # Cannot fail, which matters: a failing setup step keeps the app from starting.
-    - name: oauth-enabled
-      at: setup
-      run: always
-      script: |
-        if [ -n "${OIDC_CLIENT_ID:-}" ]; then enabled=true; else enabled=false; fi
-        echo "IMMICH_OAUTH_ENABLED=$enabled" >> "$MAISON_OUTPUT"
     # Postgres reads POSTGRES_PASSWORD only at initdb time, so an install whose pgdata was
     # created by an earlier revision of this app keeps the password it was initialised with
     # while the immich service now presents $IMMICH_DB_PASSWORD -- the server would fail to
@@ -372,9 +327,6 @@ x-compose-app:
       user: $PUID
       group: $PGID
     - path: /DATA/Gallery
-      user: $PUID
-      group: $PGID
-    - path: /DATA/AppData/immich/config
       user: $PUID
       group: $PGID
     - path: /DATA/AppData/immich/model-cache
