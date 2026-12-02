@@ -597,7 +597,27 @@ configs:
         # error. Send that one path to the Hub, where it exists.
         location = /api/auth/me { proxy_pass http://$$hub/hub/api/auth/me$$is_args$$args; }
         location /celestory { proxy_pass http://$$frontend; }
-        location /hub { proxy_pass http://$$hub; }
+        # The Hub (celestory/hub 1.1.0) draws its logo as <svg width="288"
+        # height="auto" ...>; "auto" is not an SVG length, so the browser logs
+        # a console error on every Hub page. Drop that attribute from the page
+        # and from the script chunk that renders it: with its viewBox the logo
+        # keeps its proportions. The Hub is asked for uncompressed responses so
+        # nginx can rewrite them, and since a location that sets any header
+        # inherits none, the others are restated.
+        location /hub {
+          proxy_pass http://$$hub;
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Real-IP $$http_x_real_ip;
+          proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+          proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+          proxy_set_header Upgrade $$http_upgrade;
+          proxy_set_header Connection $$connection_upgrade;
+          proxy_set_header Accept-Encoding "";
+          sub_filter 'height="auto" viewBox="0 0 767 374"' 'viewBox="0 0 767 374"';
+          sub_filter_once off;
+          sub_filter_types application/javascript text/javascript;
+        }
         location /voltask { proxy_pass http://$$voltask; }
         location / { proxy_pass http://$$portal; }
       }
