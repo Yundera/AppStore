@@ -55,7 +55,7 @@ services:
       - dashy-internal
 
   dashy-backend:
-    image: lissy93/dashy:4.10.3
+    image: lissy93/dashy:4.10.4
     container_name: dashy-backend
     restart: unless-stopped
     # The image runs as 1000:1000; run it as the box's user so the owner can edit
@@ -130,7 +130,7 @@ x-compose-app:
     backchannel_logout: /AppShield/sso/backchannel-logout
     scopes: [openid, profile, email, groups]
   id: dashy
-  version: "4.10.3"
+  version: "4.10.4"
   credentials:
     - label:
         en_us: App password
