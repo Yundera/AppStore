@@ -60,7 +60,7 @@ services:
     # Node.js web app on port 3000. Runs as root (the image's default) and writes
     # only its own app folder: saved connections, settings, files and archives
     # live in /root/.dbgate.
-    image: dbgate/dbgate:7.3.6-alpine
+    image: dbgate/dbgate:7.3.7-alpine
     container_name: dbgate-backend
     restart: unless-stopped
     expose:
@@ -231,7 +231,7 @@ x-compose-app:
     backchannel_logout: /AppShield/sso/backchannel-logout
     scopes: [openid, profile, email, groups]
   id: dbgate
-  version: "7.3.6"
+  version: "7.3.7"
   credentials:
     - label:
         en_us: App password
