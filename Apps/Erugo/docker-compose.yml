@@ -1,0 +1,141 @@
+name: erugo
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  erugo:
+    image: wardy784/erugo:0.3.2
+    container_name: erugo
+    restart: unless-stopped
+    # The image starts as root (supervisord), re-owns its storage to its own
+    # `erugo` user and runs PHP, tusd and the queue worker as that user. It
+    # touches only its own app folder.
+    networks:
+      - pcs
+    expose:
+      - "80"
+    volumes:
+      # All state: the SQLite database, uploaded shares, branding, logs and the
+      # app key / JWT secret the image generates on first boot.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/storage:/var/www/html/storage
+    environment:
+      TZ: $TZ
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: erugo
+  webui_port: 80
+  category: Utilities
+  developer: Erugo
+  store_app_id: erugo
+  tags: ["files", "sharing", "transfer"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  description:
+    en_us: |
+      **Self-hosted file sharing, like your own WeTransfer**
+
+      Erugo lets you send files and folders to anyone with a clean, human-friendly link, while the files stay on your own server. Built with Laravel and Vue.js.
+
+      **Key Features:**
+      - Drag-and-drop uploads of files and whole folders, with resumable large uploads
+      - Memorable share links such as `/shares/quiet-cloud-shrill-thunder`
+      - Optional share passwords, expiry dates and download limits
+      - Reverse shares: invite a guest to upload files to you
+      - Download tracking and a dashboard to manage, extend or revoke shares
+      - Users and invitations, themes, logo and branding, email notifications
+
+      **Access:** only signed-in users can create shares; a share link is public to whoever you send it to (add a password to restrict it). The first visit creates the administrator account, and self-registration is off by default.
+  tagline:
+    en_us: Self-hosted file sharing with simple, secure share links
+  title:
+    en_us: Erugo
+  tips:
+    before_install:
+      en_us: |
+        **Getting started**
+
+        1. Open Erugo from its tile.
+        2. On the first visit, Erugo asks you to create the **administrator account** (email, name, password). There is no default password. The next, optional step can be skipped.
+        3. Sign in, drop files or folders onto the page and click **Upload** to get a share link.
+
+        Self-registration stays off unless you turn it on in Erugo's **System settings**. Add other users from the **Users** settings, and set up email (SMTP) in System settings if you want Erugo to send share links and password resets by email.
+
+        Shares, users and settings are kept in `/DATA/AppData/erugo/storage`.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  version: "0.3.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: erugo, name: erugo, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: erugo
+  title:
+    en_us: Erugo
+  tagline:
+    en_us: Self-hosted file sharing with simple, secure share links
+  description:
+    en_us: |
+      **Self-hosted file sharing, like your own WeTransfer**
+
+      Erugo lets you send files and folders to anyone with a clean, human-friendly link, while the files stay on your own server. Built with Laravel and Vue.js.
+
+      **Key Features:**
+      - Drag-and-drop uploads of files and whole folders, with resumable large uploads
+      - Memorable share links such as `/shares/quiet-cloud-shrill-thunder`
+      - Optional share passwords, expiry dates and download limits
+      - Reverse shares: invite a guest to upload files to you
+      - Download tracking and a dashboard to manage, extend or revoke shares
+      - Users and invitations, themes, logo and branding, email notifications
+
+      **Access:** only signed-in users can create shares; a share link is public to whoever you send it to (add a password to restrict it). The first visit creates the administrator account, and self-registration is off by default.
+  developer: Erugo
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Getting started**
+
+      1. Open Erugo from its tile.
+      2. On the first visit, Erugo asks you to create the **administrator account** (email, name, password). There is no default password. The next, optional step can be skipped.
+      3. Sign in, drop files or folders onto the page and click **Upload** to get a share link.
+
+      Self-registration stays off unless you turn it on in Erugo's **System settings**. Add other users from the **Users** settings, and set up email (SMTP) in System settings if you want Erugo to send share links and password resets by email.
+
+      Shares, users and settings are kept in `/DATA/AppData/erugo/storage`.
