@@ -49,7 +49,6 @@ services:
     volumes:
       # The gate's own state (sessions.json): without it every restart signs everyone out.
       - ${DATA_ROOT:-/DATA}/AppData/terminal/gate:/data
-      - ${DATA_ROOT:-/DATA}/AppData/terminal/gate-data:/data
     depends_on:
       - terminal-ttyd
     networks:
@@ -307,3 +306,4 @@ x-compose-app:
     - path: /DATA/AppData/$AppID/gate
       user: "0"
       group: "0"
+
