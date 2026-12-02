@@ -1,0 +1,210 @@
+name: dozzle
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate: the only routed service. Dozzle has no login of its own as
+  # installed here (DOZZLE_AUTH_PROVIDER=none), so every request goes through this gate.
+  dozzle:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: dozzle
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: dozzle
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "dozzle-app"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/dozzle/gate:/data
+    depends_on:
+      - dozzle-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # The shared network to be routed and reached by back-channel logout; the
+      # app's own network to reach Dozzle.
+      - pcs
+      - dozzle-internal
+
+  dozzle-app:
+    image: amir20/dozzle:v11.6.0
+    container_name: dozzle-app
+    restart: unless-stopped
+    # Root (a scratch image with no USER) with the Docker socket: Dozzle reads the
+    # containers' logs and stats from the Docker API. See rationale.md.
+    environment:
+      TZ: $TZ
+      # The gate in front is the login. Set here, the value is also locked: the
+      # setup wizard shows it read-only and cannot switch it.
+      DOZZLE_AUTH_PROVIDER: "none"
+      # A log viewer only: no start/stop/restart/update buttons, no shell into
+      # containers. Locked the same way.
+      DOZZLE_ENABLE_ACTIONS: "false"
+      DOZZLE_ENABLE_SHELL: "false"
+      # No scheduled self-update of Dozzle or of other containers (the store
+      # updates its apps), and no scheduled prune of stopped containers and
+      # images on the box (a stopped app's containers are still the app's).
+      DOZZLE_AUTO_UPDATE: "off"
+      DOZZLE_AUTO_CLEANUP: "off"
+      # No polling of registries for newer images: the store decides each app's
+      # version. With actions off, the update button this would show opens a
+      # stream that is only served with actions on (a 404 on every load).
+      DOZZLE_IMAGE_CHECK_MODE: "off"
+      # The settings above are fixed here, so the first-run wizard has nothing to ask.
+      DOZZLE_DISABLE_SETUP_WIZARD: "true"
+      DOZZLE_NO_ANALYTICS: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock              # reads container logs and stats
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data          # dozzle.yml, alerts (notifications.yml), install id and keys
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # Reached only by the gate.
+      - dozzle-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and Dozzle.
+  dozzle-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: dozzle
+  webui_port: 80
+  index: /
+  store_app_id: dozzle
+  category: Developer
+  tags: ["developer", "docker", "monitoring"]
+  developer: amir20
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Dozzle
+  tagline:
+    en_us: &tagline Real-time log viewer for your Docker containers
+  description:
+    en_us: &description |
+      Dozzle is a real-time log viewer for Docker containers. Pick any container on
+      the box and its logs stream live in your browser, with search, filtering by
+      level, JSON logs shown as readable fields, several containers side by side, and
+      live CPU and memory graphs. It keeps no copy of the logs: it reads them from
+      Docker as you watch.
+
+      **How it runs here:** Dozzle is given the Docker socket, which lets it see every
+      container on this PCS and read their logs, the dashboard's own included. In
+      principle the socket allows full control of the box's Docker. This listing turns
+      off Dozzle's container actions, its shell and its scheduled update and cleanup, so
+      it only reads. It is signed in with the box's single sign-on. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Signing in.** Dozzle opens through this box's single sign-on; there is no
+        separate Dozzle account to create.
+
+        **Read-only on purpose.** Container actions (start, stop, restart, update), the
+        shell into containers and Dozzle's scheduled update and cleanup are switched off by
+        this listing and shown as locked in Dozzle's settings. Manage apps from the
+        dashboard.
+
+        **Logs may hold secrets.** Anyone who can open Dozzle can read every container's
+        log on this PCS.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  version: "11.6.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: dozzle, name: dozzle, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: dozzle
+  title:
+    en_us: Dozzle
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: amir20
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates before every `up`: the gate's state, owned by the
+  # gate's user, and Dozzle's (Dozzle runs as root and writes it either way).
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/$AppID/data
