@@ -1,0 +1,128 @@
+name: dockpeek
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  dockpeek:
+    image: ghcr.io/dockpeek/dockpeek:v1.7.3
+    container_name: dockpeek
+    restart: unless-stopped
+    # Root (the image sets no USER) with the Docker socket: Dockpeek reads the
+    # containers it lists from the Docker API. See rationale.md.
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    expose:
+      - 8000
+    environment:
+      # Dockpeek's own login, on as shipped: one account, read from the environment
+      # on every start. The session key signs the login cookie.
+      USERNAME: admin
+      PASSWORD: ${DOCKPEEK_ADMIN_PASSWORD}
+      SECRET_KEY: ${DOCKPEEK_SECRET_KEY}
+      DOCKER_HOST: unix:///var/run/docker.sock
+      # Reached through the platform's proxy (one hop): honour its X-Forwarded-* headers.
+      TRUST_PROXY_HEADERS: "true"
+      TRUSTED_PROXY_COUNT: "1"
+      TZ: $TZ
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # lists containers, their ports and logs
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: dockpeek
+  webui_port: 8000
+  index: /
+  store_app_id: dockpeek
+  category: Developer
+  tags: ["developer", "docker"]
+  developer: dockpeek
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Dockpeek
+  tagline:
+    en_us: &tagline Quick look at your Docker containers and their ports
+  description:
+    en_us: &description |
+      Dockpeek is a lightweight Docker dashboard. It lists every container on this PCS
+      with its status, image, published ports and Traefik routes, gives one-click links
+      to the web apps behind those ports, streams live container logs, and checks
+      whether a newer image is available, with an optional one-click update.
+
+      **How it runs here:** Dockpeek is given the Docker socket, which lets it see and
+      control every container on this PCS, the store's apps and the dashboard's own
+      services included. That amounts to full control of the box's Docker. For
+      technical users. Dockpeek keeps no data of its own: everything it shows is read
+      live from Docker.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign in.** Dockpeek has a single account, `admin`. Its password is shown when
+        you first open the app, and again from the tile menu → Credentials.
+
+        **Updates from Dockpeek.** Dockpeek can pull a newer image and recreate a
+        container. Do not use that on apps installed from this store, or on the
+        dashboard's own services: update those from the dashboard, which keeps their
+        settings and data in step. Use it only for containers you run yourself.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.7.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: dockpeek, name: dockpeek, upstream-port: 8000 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: dockpeek
+  title:
+    en_us: Dockpeek
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: dockpeek
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
+  secrets:
+    DOCKPEEK_ADMIN_PASSWORD: password:24
+    DOCKPEEK_SECRET_KEY: alnum:64
+  credentials:
+    - label:
+        en_us: Dockpeek administrator
+      username: admin
+      password: ${DOCKPEEK_ADMIN_PASSWORD}
+      # PASSWORD is read from the environment on every start, so a new value in
+      # .env plus a recreate is the whole change.
+      change:
+        apply: env
