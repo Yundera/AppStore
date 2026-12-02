@@ -1,0 +1,261 @@
+name: farmos
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  farmos:
+    image: farmos/farmos:4.0.13
+    container_name: farmos
+    restart: unless-stopped
+    # The image runs Apache/PHP as www-data (33:33); its folders below are owned by it.
+    networks:
+      - farmos-internal
+      - pcs
+    expose:
+      - "80"
+    volumes:
+      # Drupal's site directory: uploaded files (public and private) live here.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/sites:/opt/drupal/web/sites
+      # OAuth2 signing keys for the farmOS API (the upstream production compose mounts it too).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/keys:/opt/drupal/keys
+    configs:
+      # Read-only settings.php: database, hash salt and paths come from the environment,
+      # so no secret is written into the app folder and the web installer has nothing to ask.
+      - source: farmos-settings
+        target: /opt/drupal/web/sites/default/settings.php
+    environment:
+      FARMOS_DB_PASSWORD: ${FARMOS_DB_PASSWORD}
+      FARMOS_HASH_SALT: ${FARMOS_HASH_SALT}
+      # Every host Maison serves the app at, for Drupal's trusted_host_patterns.
+      FARMOS_TRUSTED_HOSTS: ${APP_HOSTS:-farmos-${APP_DOMAIN}}
+    depends_on:
+      farmos-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+  farmos-db:
+    image: postgres:17.12
+    container_name: farmos-db
+    restart: unless-stopped
+    networks:
+      - farmos-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: farm
+      POSTGRES_DB: farm
+      POSTGRES_PASSWORD: ${FARMOS_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U farm -d farm"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+configs:
+  farmos-settings:
+    content: |
+      <?php
+      // farmOS settings for the Yundera store. Every `$$` is a literal `$` (compose escaping).
+      $$databases['default']['default'] = [
+        'driver' => 'pgsql',
+        'database' => 'farm',
+        'username' => 'farm',
+        'password' => getenv('FARMOS_DB_PASSWORD'),
+        'host' => 'farmos-db',
+        'port' => 5432,
+        'prefix' => '',
+        'namespace' => 'Drupal\\pgsql\\Driver\\Database\\pgsql',
+        'autoload' => 'core/modules/pgsql/src/Driver/Database/pgsql/',
+      ];
+      $$settings['hash_salt'] = getenv('FARMOS_HASH_SALT');
+      $$settings['config_sync_directory'] = $$app_root . '/' . $$site_path . '/files/sync';
+      $$settings['file_private_path'] = $$app_root . '/' . $$site_path . '/private';
+      $$settings['update_free_access'] = FALSE;
+      $$settings['entity_update_batch_size'] = 50;
+      $$settings['file_scan_ignore_directories'] = ['node_modules', 'bower_components'];
+      // The platform's proxy terminates HTTPS and is the only client that reaches this
+      // container (no published port), so its X-Forwarded-* headers are trusted.
+      $$settings['reverse_proxy'] = TRUE;
+      $$settings['reverse_proxy_addresses'] = [$$_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'];
+      // Only the hosts Maison serves the app at (HTTP Host header attack protection).
+      $$trusted_hosts = array_filter(array_map('trim', explode(',', (string) getenv('FARMOS_TRUSTED_HOSTS'))));
+      if ($$trusted_hosts) {
+        $$settings['trusted_host_patterns'] = array_map(
+          fn ($$host) => '^' . preg_quote(preg_replace('/:[0-9]+$$/', '', $$host)) . '$$',
+          array_values($$trusted_hosts)
+        );
+      }
+      // The site is installed by the `install-farmos` step with drush, never through the
+      // web installer: until that step has finished, nobody can claim the site from a browser.
+      if (PHP_SAPI !== 'cli' && str_contains($$_SERVER['SCRIPT_NAME'] ?? '', '/core/install.php')) {
+        header('Refresh: 15; url=/');
+        print 'farmOS is finishing its first-time setup. This page reloads by itself in a few seconds.';
+        exit;
+      }
+
+networks:
+  farmos-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: farmos
+  webui_port: 80
+  index: /user/login?destination=/
+  store_app_id: farmos
+  category: Productivity
+  developer: farmOS
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: farmOS
+  tagline:
+    en_us: Farm management, planning and record keeping
+  description:
+    en_us: |
+      farmOS is a web-based application for farm management, planning, and record keeping. It is developed by a community of volunteers and aims to provide a standard platform for farmers, developers, and researchers to build upon.
+
+      **What you can do:**
+      - Keep records of land, plants, animals, equipment and water as assets on a map
+      - Log activities, harvests, inputs, observations, seedings and maintenance
+      - Plan and track work with quantities, categories and reports
+      - Connect apps and sensors through its JSON:API and OAuth2
+
+      The site is installed for you on first start, with an administrator account whose password Maison generates and shows from the tile.
+  tips:
+    before_install:
+      en_us: |
+        farmOS installs itself on first start (a few minutes); until then the page says it is "finishing its first-time setup" and reloads by itself.
+
+        Sign in as **admin** with the password shown in the tile's **Credentials** dialog. New accounts are created by the administrator under **People**.
+
+x-compose-app:
+  schema_version: 2
+  version: "4.0.13"
+  routes:
+    # Opens on the sign-in form: farmOS answers a signed-out visit to / with a 403 page.
+    # Once signed in, the destination takes the user straight to the dashboard.
+    - { service: farmos, name: farmos, upstream-port: 80, path: "/user/login?destination=/" }
+  id: farmos
+  title:
+    en_us: farmOS
+  tagline:
+    en_us: Farm management, planning and record keeping
+  description:
+    en_us: |
+      farmOS is a web-based application for farm management, planning, and record keeping. It is developed by a community of volunteers and aims to provide a standard platform for farmers, developers, and researchers to build upon.
+
+      **What you can do:**
+      - Keep records of land, plants, animals, equipment and water as assets on a map
+      - Log activities, harvests, inputs, observations, seedings and maintenance
+      - Plan and track work with quantities, categories and reports
+      - Connect apps and sensors through its JSON:API and OAuth2
+
+      The site is installed for you on first start, with an administrator account whose password Maison generates and shows from the tile.
+  developer: farmOS
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      farmOS installs itself on first start (a few minutes); until then the page says it is "finishing its first-time setup" and reloads by itself.
+
+      Sign in as **admin** with the password shown in the tile's **Credentials** dialog. New accounts are created by the administrator under **People**.
+  folders:
+    # Owned by www-data (33:33), the user the image runs PHP as. sites/default and its
+    # subfolders are declared because settings.php is mounted inside them: Docker would
+    # otherwise create them root-owned, and Drupal could not write its files there.
+    - path: /DATA/AppData/$AppID/sites
+      user: "33"
+      group: "33"
+    - path: /DATA/AppData/$AppID/sites/default
+      user: "33"
+      group: "33"
+    - path: /DATA/AppData/$AppID/sites/default/files
+      user: "33"
+      group: "33"
+    - path: /DATA/AppData/$AppID/sites/default/files/sync
+      user: "33"
+      group: "33"
+    - path: /DATA/AppData/$AppID/sites/default/private
+      user: "33"
+      group: "33"
+    - path: /DATA/AppData/$AppID/keys
+      user: "33"
+      group: "33"
+      mode: "0700"
+    # Not /DATA/AppData/$AppID/db: postgres starts as root and hands that directory to
+    # its own user.
+  secrets:
+    FARMOS_DB_PASSWORD: alnum:32
+    FARMOS_HASH_SALT: alnum:64
+    FARMOS_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${FARMOS_ADMIN_PASSWORD}
+      # farmOS keeps the password hashed in its database; drush (its documented CLI)
+      # sets it in the running container. The value travels in the environment only.
+      change:
+        apply: script
+        script: |
+          compose exec -e FARMOS_ADMIN_PASSWORD farmos sh -c '
+            [ -n "$FARMOS_ADMIN_PASSWORD" ] || exit 1
+            /opt/drupal/vendor/bin/drush user:password admin "$FARMOS_ADMIN_PASSWORD"'
+  steps:
+    # Installs the farm profile with drush, farmOS's documented CLI, and creates the admin
+    # account with the generated password. Guarded on the data: it runs only while the
+    # database holds no installed site (no user 1), so a restart, update or restored
+    # archive never reinstalls over existing records. It refuses to act while the
+    # database cannot be queried, rather than mistaking an outage for an empty site.
+    - name: install-farmos
+      at: started
+      run: always
+      timeout: 20m
+      script: |
+        for i in $(seq 60); do
+          compose exec farmos-db pg_isready -U farm -d farm >/dev/null 2>&1 && break
+          sleep 3
+        done
+        has_users=$(compose exec farmos-db psql -U farm -d farm -tAc "SELECT to_regclass('public.users_field_data') IS NOT NULL")
+        has_users=$(printf '%s' "$has_users" | tr -d '[:space:]')
+        if [ "$has_users" = "t" ]; then
+          admins=$(compose exec farmos-db psql -U farm -d farm -tAc "SELECT count(*) FROM users_field_data WHERE uid = 1")
+          admins=$(printf '%s' "$admins" | tr -d '[:space:]')
+          [ "$admins" != "0" ] && exit 0
+        fi
+        SITE_MAIL="${APP_EMAIL:-admin@example.com}"
+        export SITE_MAIL
+        compose exec -e FARMOS_ADMIN_PASSWORD -e SITE_MAIL farmos sh -c '
+          /opt/drupal/vendor/bin/drush site:install farm --yes \
+            --site-name=farmOS --site-mail="$SITE_MAIL" \
+            --account-name=admin --account-mail="$SITE_MAIL" \
+            --account-pass="$FARMOS_ADMIN_PASSWORD"'
