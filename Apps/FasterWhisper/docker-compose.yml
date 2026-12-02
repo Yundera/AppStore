@@ -1,0 +1,165 @@
+name: fasterwhisper
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  fasterwhisper:
+    image: lscr.io/linuxserver/faster-whisper:v3.9.1-ls18
+    container_name: fasterwhisper
+    restart: unless-stopped
+    # Wyoming is a raw TCP protocol, not HTTP: the router cannot carry it, and it has
+    # no authentication of its own. So no `ports:` on purpose. Other apps on this PCS
+    # reach it at tcp://fasterwhisper:10300 over the shared network; a client outside
+    # the box (Home Assistant elsewhere) needs a port the owner publishes in the app's
+    # override, on an address they choose (a VPN or LAN address). See the tips.
+    expose:
+      - 10300
+    networks:
+      - pcs
+    environment:
+      # linuxserver image: s6 starts as root, then drops to PUID:PGID and owns /config.
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Small CPU-friendly model by default; larger ones (base-int8, small-int8,
+      # medium-int8, ...) are WHISPER_MODEL=<model> in Config → Env.
+      WHISPER_MODEL: ${WHISPER_MODEL:-tiny-int8}
+      WHISPER_BEAM: "1"
+      WHISPER_LANG: ${WHISPER_LANG:-auto}
+    volumes:
+      # Downloaded models (HuggingFace cache) and the server's config.
+      - ${DATA_ROOT:-/DATA}/AppData/fasterwhisper/config:/config
+    cpu_shares: 20
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  # Headless app: Wyoming on 10300, no web UI, so no scheme/hostname/port_map/index and
+  # the tile gets no open action.
+  main: fasterwhisper
+  architectures:
+    - amd64
+    - arm64
+  category: AI
+  tags: ["ai", "home-automation"]
+  developer: SYSTRAN / LinuxServer.io
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Faster Whisper
+  tagline:
+    en_us: Private, local speech-to-text for Home Assistant over the Wyoming protocol
+  description:
+    en_us: |
+      Faster Whisper turns speech into text on your own server. It is a reimplementation of OpenAI's Whisper model on CTranslate2, a fast inference engine for Transformer models, and this app serves it over the Wyoming protocol, the voice protocol Home Assistant's Assist uses.
+
+      **What you get:**
+      • Speech-to-text for Home Assistant voice assistants, with no cloud service and no audio leaving your box
+      • Runs on CPU, on amd64 and arm64
+      • The small `tiny-int8` model by default; larger, more accurate models are one setting away
+      • Automatic language detection
+
+      **This is a background service with no web page.** Other apps on this PCS reach it at `tcp://fasterwhisper:10300`. To use it from a Home Assistant running elsewhere, publish the port on a private address first — the tips explain how. Wyoming has no password, so never publish it to the whole internet.
+  tips:
+    before_install:
+      en_us: |
+        **Faster Whisper is installed without a network port, on purpose.** Wyoming has no
+        password, so nothing outside this PCS can reach it until you choose where it listens.
+
+        **From another app on this PCS** (a Home Assistant container on the same box): add the
+        *Wyoming Protocol* integration with host `fasterwhisper` and port `10300`.
+
+        **From a Home Assistant elsewhere:** open this app's settings → Config → Compose → Ports and add
+        one line, `<address>:10300:10300`, then point the Wyoming integration at that address:
+
+        | You connect from | Port line | Host in Home Assistant |
+        | --- | --- | --- |
+        | WireGuard Easy - Host | `10.9.0.1:10300:10300` | `10.9.0.1` |
+        | Tailscale | `<tailscale ip>:10300:10300` | `<tailscale ip>` |
+        | Your home network (PCS at home) | `<LAN ip of the PCS>:10300:10300` | `<LAN ip>` |
+
+        Do **not** use `0.0.0.0`: anyone on the internet could then use your server.
+
+        **Model:** the first start downloads `tiny-int8` (about 75 MB). To trade speed for
+        accuracy, set `WHISPER_MODEL` in settings → Config → Env to `base-int8`, `small-int8` or
+        `medium-int8` and save (models above `small-int8` may need a higher memory limit than 1.5 GB); set `WHISPER_LANG` to a two-letter code (`en`, `fr`, …) to
+        skip language detection and always transcribe that language (the default, `auto`,
+        detects it on every request).
+
+x-compose-app:
+  schema_version: 2
+  version: "3.9.1"
+  # No routes: Wyoming is raw TCP, so this is a service app (Services grid, no Open action).
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: fasterwhisper
+  title:
+    en_us: Faster Whisper
+  tagline:
+    en_us: Private, local speech-to-text for Home Assistant over the Wyoming protocol
+  description:
+    en_us: |
+      Faster Whisper turns speech into text on your own server. It is a reimplementation of OpenAI's Whisper model on CTranslate2, a fast inference engine for Transformer models, and this app serves it over the Wyoming protocol, the voice protocol Home Assistant's Assist uses.
+
+      **What you get:**
+      • Speech-to-text for Home Assistant voice assistants, with no cloud service and no audio leaving your box
+      • Runs on CPU, on amd64 and arm64
+      • The small `tiny-int8` model by default; larger, more accurate models are one setting away
+      • Automatic language detection
+
+      **This is a background service with no web page.** Other apps on this PCS reach it at `tcp://fasterwhisper:10300`. To use it from a Home Assistant running elsewhere, publish the port on a private address first — the tips explain how. Wyoming has no password, so never publish it to the whole internet.
+  developer: SYSTRAN / LinuxServer.io
+  category: AI
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  resources:
+    recommended: { cpu: 2, memory: 2G }
+  tips:
+    en_us: |
+      **Faster Whisper is installed without a network port, on purpose.** Wyoming has no
+      password, so nothing outside this PCS can reach it until you choose where it listens.
+
+      **From another app on this PCS** (a Home Assistant container on the same box): add the
+      *Wyoming Protocol* integration with host `fasterwhisper` and port `10300`.
+
+      **From a Home Assistant elsewhere:** open this app's settings → Config → Compose → Ports and add
+      one line, `<address>:10300:10300`, then point the Wyoming integration at that address:
+
+      | You connect from | Port line | Host in Home Assistant |
+      | --- | --- | --- |
+      | WireGuard Easy - Host | `10.9.0.1:10300:10300` | `10.9.0.1` |
+      | Tailscale | `<tailscale ip>:10300:10300` | `<tailscale ip>` |
+      | Your home network (PCS at home) | `<LAN ip of the PCS>:10300:10300` | `<LAN ip>` |
+
+      Do **not** use `0.0.0.0`: anyone on the internet could then use your server.
+
+      **Model:** the first start downloads `tiny-int8` (about 75 MB). To trade speed for
+      accuracy, set `WHISPER_MODEL` in settings → Config → Env to `base-int8`, `small-int8` or
+      `medium-int8` and save (models above `small-int8` may need a higher memory limit than 1.5 GB); set `WHISPER_LANG` to a two-letter code (`en`, `fr`, …) to
+      skip language detection and always transcribe that language (the default, `auto`,
+      detects it on every request).
+  folders:
+    - path: /DATA/AppData/fasterwhisper
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/fasterwhisper/config
+      user: $PUID
+      group: $PGID
