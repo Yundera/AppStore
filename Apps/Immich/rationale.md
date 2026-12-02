@@ -5,8 +5,8 @@
 Immich keeps its own login. On a box with single sign-on, it also signs people in through the box's
 identity provider (native OIDC, with no gate in front). The two work side by side:
 
-- **Immich's own accounts.** The first account is still created on Immich's own sign-up page, and it is
-  the admin. Password login stays on.
+- **Immich's own accounts.** Under Maison, the `first-admin` step creates the admin on a fresh install
+  (below); elsewhere the first account is created on Immich's own sign-up page. Password login stays on.
 - **Box SSO.** The `x-compose-app.oidc` block asks Maison to register an OIDC client for this app. On
   every up, Maison writes `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` into the app's
   `.env`. The login page then shows **Sign in with your server account**. With `autoRegister: true`,
@@ -79,6 +79,44 @@ secret) and the empty `config/` folder. The settings stored in the database were
 file was in use, so on update they apply again as they were.
 
 **Outside Maison** (CasaOS), nothing sets `OIDC_*` and the step does not run: Immich keeps its own login.
+
+### The admin account is created at install (`first-admin` step)
+
+A fresh Immich sends everyone to its admin sign-up page until an admin exists. That page replaces the
+login page, so the **Sign in with your server account** button cannot be reached, and a fresh install
+showed Immich's onboarding instead of the server sign-in (seen on demo1).
+
+**Fresh install.** `first-admin` (`at: started`, `run: always`) waits for the database and for Immich's
+`user` table, and when Immich has **no user at all** it:
+
+1. calls Immich's own one-time `POST /api/auth/admin-sign-up` from inside the `immich` container
+   (`node`'s `fetch`, after `/api/server/ping` answers), for `$APP_EMAIL` (the box owner's e-mail, the
+   same one the box's login gives the owner), named after its local part, with a generated 36-character
+   hex password;
+2. marks onboarding done: the server's `admin-onboarding` and the admin's own `onboarding` user
+   metadata, so the owner lands in the photo library, not in Immich's welcome wizard;
+3. writes `IMMICH_ADMIN_EMAIL` and `IMMICH_ADMIN_PASSWORD` through `$MAISON_ENV` (added to `.env` only
+   when missing).
+
+The owner's first sign-in through the box links to this admin by e-mail (no `sub` yet), so with SSO
+the owner is admin without ever typing a password. The password is the way in without SSO, and
+for the mobile app.
+
+**Existing install.** With any user present, the step creates nothing. It records the oldest live
+admin's e-mail as `IMMICH_ADMIN_EMAIL`, and no password, since the admin chose their own.
+
+**Run once in effect.** The step exits at once when `IMMICH_ADMIN_EMAIL` is set. Before the sign-up it
+checks that the user count is zero, and Immich's endpoint itself refuses a second admin, so a retry
+after a failure (a `started` step is retried on the next up) cannot create two.
+
+**Credentials.** `username: ${IMMICH_ADMIN_EMAIL:-}` / `password: ${IMMICH_ADMIN_PASSWORD:-}`: a
+fresh install shows both, an existing one shows the admin's e-mail alone (the note says the password
+is the one chosen at sign-up). `prompt: false`: on a box with SSO the tile opens Immich directly and
+the password stays under the tile menu's **Credentials**; on a box without SSO Maison prompts it on
+first click, as the only way in. There is no `change` entry: Immich keeps its own password, which
+the admin changes in Immich's Account Settings, so Maison cannot show a changed one.
+
+**Outside Maison** steps do not run, so the admin is created on Immich's sign-up page as before.
 
 ## Timezone (`TZ: Etc/UTC` instead of `$TZ`)
 

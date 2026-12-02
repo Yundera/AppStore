@@ -188,7 +188,7 @@ x-casaos:
 
         🔐 **First Setup**:
         1. Wait 5 minutes for Immich to fully start
-        2. Open the app and create your admin account on Immich's own sign-up page: the first account is the admin
+        2. Open the app: your admin account is already there, under your server's e-mail. Sign in with **Sign in with your server account**, or with the password under **Credentials** in the app's menu (installed without Maison: create it on Immich's own sign-up page)
         3. For large uploads, use one of its direct addresses (below)
 
         👥 **Signing in**: on a server with single sign-on, the login page offers **Sign in with your server account**. Anyone who uses it gets an Immich account on first sign-in, as a regular user (promote them under **Administration → Users**). Immich's own accounts keep working beside it.
@@ -213,7 +213,7 @@ x-casaos:
 
         🔐 **Première configuration** :
         1. Attendez 5 minutes le démarrage complet d'Immich
-        2. Ouvrez l'app et créez votre compte admin sur la page d'inscription d'Immich : le premier compte est l'admin
+        2. Ouvrez l'app : votre compte admin existe déjà, avec l'e-mail de votre serveur. Connectez-vous avec **Sign in with your server account**, ou avec le mot de passe dans **Identifiants** du menu de l'app (installé sans Maison : créez-le sur la page d'inscription d'Immich)
         3. Pour les gros uploads, utilisez une de ses adresses directes (ci-dessous)
 
         👥 **Connexion** : sur un serveur avec authentification unique, la page de connexion propose **Sign in with your server account**. Chaque personne qui l'utilise obtient un compte Immich à sa première connexion, en tant qu'utilisateur standard (promouvez-la dans **Administration → Users**). Les comptes propres à Immich continuent de fonctionner.
@@ -294,8 +294,8 @@ x-compose-app:
     min: { cpu: 2, memory: 4G }
     recommended: { cpu: 4, memory: 6G }
   tips:
-    en_us: "**Setup Information:**\n\n\U0001F510 **First Setup**:\n1. Wait 5 minutes for Immich to fully start\n2. Open the app and create your admin account on Immich's own sign-up page: the first account is the admin\n3. For large uploads, use one of its direct addresses (below)\n\n\U0001F465 **Signing in**: on a server with single sign-on, the login page offers **Sign in with your server account**. Anyone who uses it gets an Immich account on first sign-in, as a regular user (promote them under **Administration → Users**). Immich's own accounts keep working beside it.\n\n**Addresses:** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nBehind a gateway, the first address may cap uploads (100 MB per file on a Yundera server); the others reach the server directly, with no limit.\n\n\U0001F4F1 **Mobile App**: Download the Immich app and connect using one of the direct addresses above for unlimited photo/video backup.\n\n\U0001F50D **OCR (Text Search)**: Immich v2.x includes OCR to search text in your photos. To enable OCR for existing photos, go to Administration > Job Settings and run the OCR job.\n\n\U0001F4C1 **Import Existing Photos**: To import photos already on your PCS:\n1. Place files in `/DATA/Gallery/` using the Files app\n2. In Immich, go to **Administration → External Libraries**\n3. Create a library, add import path: `/import`\n4. Click **Scan Library**\n"
-    fr_fr: "**Informations de configuration :**\n\n\U0001F510 **Première configuration** :\n1. Attendez 5 minutes le démarrage complet d'Immich\n2. Ouvrez l'app et créez votre compte admin sur la page d'inscription d'Immich : le premier compte est l'admin\n3. Pour les gros uploads, utilisez une de ses adresses directes (ci-dessous)\n\n\U0001F465 **Connexion** : sur un serveur avec authentification unique, la page de connexion propose **Sign in with your server account**. Chaque personne qui l'utilise obtient un compte Immich à sa première connexion, en tant qu'utilisateur standard (promouvez-la dans **Administration → Users**). Les comptes propres à Immich continuent de fonctionner.\n\n**Adresses :** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nDerrière une passerelle, la première adresse peut limiter les uploads (100 Mo par fichier sur un serveur Yundera) ; les autres joignent le serveur directement, sans limite.\n\n\U0001F4F1 **Application mobile** : Téléchargez l'app Immich et connectez-vous avec une des adresses directes ci-dessus pour une sauvegarde illimitée de vos photos/vidéos.\n\n\U0001F50D **OCR (Recherche de texte)** : Immich v2.x inclut l'OCR pour rechercher du texte dans vos photos. Pour activer l'OCR sur les photos existantes, allez dans Administration > Job Settings et lancez le job OCR.\n\n\U0001F4C1 **Importer des photos existantes** : Pour importer des photos déjà sur votre PCS :\n1. Placez les fichiers dans `/DATA/Gallery/` via l'app Files\n2. Dans Immich, allez dans **Administration → External Libraries**\n3. Créez une bibliothèque, ajoutez le chemin : `/import`\n4. Cliquez sur **Scan Library**\n"
+    en_us: "**Setup Information:**\n\n\U0001F510 **First Setup**:\n1. Wait 5 minutes for Immich to fully start\n2. Open the app: your admin account is already there, under your server's e-mail. Sign in with **Sign in with your server account**, or with the password under **Credentials** in the app's menu (installed without Maison: create it on Immich's own sign-up page)\n3. For large uploads, use one of its direct addresses (below)\n\n\U0001F465 **Signing in**: on a server with single sign-on, the login page offers **Sign in with your server account**. Anyone who uses it gets an Immich account on first sign-in, as a regular user (promote them under **Administration → Users**). Immich's own accounts keep working beside it.\n\n**Addresses:** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nBehind a gateway, the first address may cap uploads (100 MB per file on a Yundera server); the others reach the server directly, with no limit.\n\n\U0001F4F1 **Mobile App**: Download the Immich app and connect using one of the direct addresses above for unlimited photo/video backup.\n\n\U0001F50D **OCR (Text Search)**: Immich v2.x includes OCR to search text in your photos. To enable OCR for existing photos, go to Administration > Job Settings and run the OCR job.\n\n\U0001F4C1 **Import Existing Photos**: To import photos already on your PCS:\n1. Place files in `/DATA/Gallery/` using the Files app\n2. In Immich, go to **Administration → External Libraries**\n3. Create a library, add import path: `/import`\n4. Click **Scan Library**\n"
+    fr_fr: "**Informations de configuration :**\n\n\U0001F510 **Première configuration** :\n1. Attendez 5 minutes le démarrage complet d'Immich\n2. Ouvrez l'app : votre compte admin existe déjà, avec l'e-mail de votre serveur. Connectez-vous avec **Sign in with your server account**, ou avec le mot de passe dans **Identifiants** du menu de l'app (installé sans Maison : créez-le sur la page d'inscription d'Immich)\n3. Pour les gros uploads, utilisez une de ses adresses directes (ci-dessous)\n\n\U0001F465 **Connexion** : sur un serveur avec authentification unique, la page de connexion propose **Sign in with your server account**. Chaque personne qui l'utilise obtient un compte Immich à sa première connexion, en tant qu'utilisateur standard (promouvez-la dans **Administration → Users**). Les comptes propres à Immich continuent de fonctionner.\n\n**Adresses :** `${APP_URLS:-https://immich-${APP_DOMAIN},https://immich-${APP_PUBLIC_IP_DASH}.sslip.io}`\n\nDerrière une passerelle, la première adresse peut limiter les uploads (100 Mo par fichier sur un serveur Yundera) ; les autres joignent le serveur directement, sans limite.\n\n\U0001F4F1 **Application mobile** : Téléchargez l'app Immich et connectez-vous avec une des adresses directes ci-dessus pour une sauvegarde illimitée de vos photos/vidéos.\n\n\U0001F50D **OCR (Recherche de texte)** : Immich v2.x inclut l'OCR pour rechercher du texte dans vos photos. Pour activer l'OCR sur les photos existantes, allez dans Administration > Job Settings et lancez le job OCR.\n\n\U0001F4C1 **Importer des photos existantes** : Pour importer des photos déjà sur votre PCS :\n1. Placez les fichiers dans `/DATA/Gallery/` via l'app Files\n2. Dans Immich, allez dans **Administration → External Libraries**\n3. Créez une bibliothèque, ajoutez le chemin : `/import`\n4. Cliquez sur **Scan Library**\n"
   # Box SSO. Maison registers a client for this app and writes OIDC_ISSUER_URL,
   # OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and OIDC_DISCOVERY_URL into its .env on every up,
   # before steps, the seed tree and files render. Paths are joined to every address in
@@ -404,6 +404,82 @@ x-compose-app:
         if [ "$changed" = changed ]; then
           compose restart immich
         fi
+    # A fresh Immich shows its admin sign-up page until an admin exists, and that page
+    # hides the login page (and its single sign-on button). So on a fresh install this
+    # step creates the admin itself, through Immich's own one-time admin sign-up, for the
+    # box owner's e-mail ($APP_EMAIL) with a generated password, and marks the admin
+    # onboarding done. Signing in through the box then links to this account by e-mail.
+    # The login lands in .env through $MAISON_ENV (added only when missing) and is shown
+    # by `credentials` below. An install that already has users is never touched: it only
+    # records its admin's e-mail, so the credentials entry names the account (no password,
+    # the admin chose it). See rationale.md.
+    - name: first-admin
+      at: started
+      run: always
+      script: |
+        [ -n "${IMMICH_ADMIN_EMAIL:-}" ] && exit 0
+        for i in $(seq 60); do
+          compose exec database pg_isready -U postgres -d immich >/dev/null 2>&1 && break
+          sleep 2
+        done
+        for i in $(seq 120); do
+          ready=$(printf "SELECT to_regclass('public.user') IS NOT NULL;\n" |
+            compose exec database psql -U postgres -d immich -Atq 2>/dev/null || true)
+          [ "$ready" = t ] && break
+          sleep 2
+        done
+        users=$(printf 'SELECT count(*) FROM "user";\n' |
+          compose exec database psql -U postgres -d immich -Atq -v ON_ERROR_STOP=1)
+        if [ "$users" != 0 ]; then
+          admin=$(printf 'SELECT email FROM "user" WHERE "isAdmin" AND "deletedAt" IS NULL ORDER BY "createdAt" LIMIT 1;\n' |
+            compose exec database psql -U postgres -d immich -Atq -v ON_ERROR_STOP=1)
+          [ -z "$admin" ] || echo "IMMICH_ADMIN_EMAIL=$admin" >> "$MAISON_ENV"
+          exit 0
+        fi
+        [ -n "${APP_EMAIL:-}" ] || exit 0
+        IMMICH_BOOT_EMAIL="$APP_EMAIL"
+        IMMICH_BOOT_NAME=$(printf '%s\n' "$APP_EMAIL" | cut -d@ -f1)
+        IMMICH_BOOT_PASSWORD=$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        export IMMICH_BOOT_EMAIL IMMICH_BOOT_NAME IMMICH_BOOT_PASSWORD
+        compose exec -e IMMICH_BOOT_EMAIL -e IMMICH_BOOT_NAME -e IMMICH_BOOT_PASSWORD immich node -e '
+          const base = "http://127.0.0.1:" + (process.env.IMMICH_PORT || 2283) + "/api";
+          (async () => {
+            for (let i = 0; ; i++) {
+              try { if ((await fetch(base + "/server/ping")).ok) break; } catch {}
+              if (i >= 150) throw new Error("Immich did not answer");
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+            const res = await fetch(base + "/auth/admin-sign-up", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                email: process.env.IMMICH_BOOT_EMAIL,
+                name: process.env.IMMICH_BOOT_NAME,
+                password: process.env.IMMICH_BOOT_PASSWORD,
+              }),
+            });
+            if (!res.ok) throw new Error("admin sign-up: " + res.status + " " + (await res.text()));
+          })().catch((e) => { console.error(e.message); process.exit(1); });
+        '
+        compose exec database psql -U postgres -d immich -Atq -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+        INSERT INTO system_metadata (key, value) VALUES ('admin-onboarding', '{"isOnboarded": true}')
+          ON CONFLICT (key) DO NOTHING;
+        INSERT INTO user_metadata ("userId", key, value)
+          SELECT id, 'onboarding', '{"isOnboarded": true}' FROM "user" WHERE "isAdmin"
+          ON CONFLICT DO NOTHING;
+        SQL
+        printf 'IMMICH_ADMIN_EMAIL=%s\nIMMICH_ADMIN_PASSWORD=%s\n' "$IMMICH_BOOT_EMAIL" "$IMMICH_BOOT_PASSWORD" >> "$MAISON_ENV"
+  # The admin account the first-admin step created (or, on an install that already had
+  # one, its e-mail alone). Not prompted on a box with single sign-on: the owner signs
+  # in with the server account, and the password stays in the tile menu's Credentials.
+  credentials:
+    - label: { en_us: Immich administrator, fr_fr: Administrateur Immich }
+      username: ${IMMICH_ADMIN_EMAIL:-}
+      password: ${IMMICH_ADMIN_PASSWORD:-}
+      prompt: false
+      note:
+        en_us: "On a server with single sign-on, **Sign in with your server account** opens this same account. No password shown: it is the one chosen at Immich's sign-up. Change it in Immich under Account Settings."
+        fr_fr: "Sur un serveur avec authentification unique, **Sign in with your server account** ouvre ce même compte. Pas de mot de passe affiché : c'est celui choisi à l'inscription dans Immich. Changez-le dans Immich, Account Settings."
   # Directories Maison creates and chowns to $PUID:$PGID before every `up`.
   # Generated by scripts/gen-folders.py from the trailing-slash bind mounts
   # in `volumes:` above — re-run it instead of editing this block by hand.
