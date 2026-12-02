@@ -1,0 +1,267 @@
+name: ejbcacommunity
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield SSO gate: the only routed service. EJBCA itself is reached only through it.
+  ejbcacommunity:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: ejbcacommunity
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: ejbcacommunity
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      # Behind the gate, the app's own router (only header fixes, see its config).
+      BACKEND_HOST: "ejbcacommunity-router"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers from x-compose-app.oidc
+      # and writes into the app's .env. Without SSO they stay empty and PASSWORD applies.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/ejbcacommunity/gate:/data
+    depends_on:
+      - ejbcacommunity-router
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      - pcs
+      - ejbcacommunity-internal
+
+  # The app's own router, behind the gate: every request is gated anyway. It only
+  # tells EJBCA the public port (443 under https), which it builds its redirects from
+  # (the gate's own listen port, 80, would otherwise end up in them), and drops an
+  # obsolete CSP directive browsers log as an error.
+  ejbcacommunity-router:
+    image: nginx:1.31.10-alpine
+    container_name: ejbcacommunity-router
+    restart: unless-stopped
+    # Started only once EJBCA reports ready: on a first boot it opens its listener ~30 s
+    # before it grants the initial admin access, and a browser session that arrives in
+    # that window stays on "Authorization Denied" until its cookie expires.
+    depends_on:
+      ejbcacommunity-backend:
+        condition: service_healthy
+    expose:
+      - 80
+    configs:
+      - source: ejbcacommunity-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      # App-private: reached only by the gate.
+      - ejbcacommunity-internal
+
+  ejbcacommunity-backend:
+    image: keyfactor/ejbca-ce:9.6.3
+    container_name: ejbcacommunity-backend
+    restart: unless-stopped
+    # The image runs as uid 10001; its data folder is declared for that user below.
+    expose:
+      - 8082
+    environment:
+      # Behind a proxy: plain-HTTP listeners on 8081 (http) and 8082 (TLS terminated
+      # in front). No self-signed TLS listener of its own, no client certificate needed;
+      # the first-boot Super Administrator role is granted to whoever reaches the admin
+      # web over the confidential listener, i.e. whoever got through the AppShield gate.
+      PROXY_HTTP_BIND: "0.0.0.0"
+      HTTPSERVER_HOSTNAME: "${APP_HOST:-ejbcacommunity-${APP_DOMAIN}}"
+      # Encrypts the passwords EJBCA stores in its database (otherwise a built-in default).
+      PASSWORD_ENCRYPTION_KEY: "${EJBCA_PASSWORD_ENCRYPTION_KEY:-}"
+      LOG_LEVEL_APP_WS_TRANSACTIONS: "INFO"
+    healthcheck:
+      # EJBCA's own health check: it answers ALLOK only once the start script has finished.
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/ejbca/publicweb/healthcheck/ejbcahealth >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 600s
+    volumes:
+      # All EJBCA state: the image's embedded H2 database file, /mnt/persistent/ejbcadb
+      # (CAs and their keys, certificates, configuration).
+      - ${DATA_ROOT:-/DATA}/AppData/ejbcacommunity/persistent:/mnt/persistent
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    networks:
+      # App-private: reached only by the router.
+      - ejbcacommunity-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  ejbcacommunity-internal:
+    driver: bridge
+
+configs:
+  ejbcacommunity-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      # The public port: the default one of the scheme the browser used.
+      map $$http_x_forwarded_proto $$fwd_port { https 443; default 80; }
+      # EJBCA's CSP ends with the obsolete `reflected-xss` directive, which browsers
+      # report as a console error on every page; the rest of the policy is kept as is.
+      map $$upstream_http_content_security_policy $$csp {
+        "~^(?<csp_head>.*?);\s*reflected-xss[^;]*(?<csp_tail>.*)$$" "$$csp_head$$csp_tail";
+        default $$upstream_http_content_security_policy;
+      }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        # Certificate requests, CRLs and imports of any size, streamed.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+
+        proxy_http_version 1.1;
+        # The gate already set these from the real client; pass them on as they are.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header X-Forwarded-Port $$fwd_port;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        # EJBCA's listener for TLS terminated in front of it (secure=true): the admin web
+        # requires a confidential transport, which this listener reports.
+        set $$ejbca ejbcacommunity-backend:8082;
+
+        location = /_router/health { access_log off; return 204; }
+        location / {
+          proxy_pass http://$$ejbca;
+          proxy_hide_header Content-Security-Policy;
+          proxy_hide_header X-Content-Security-Policy;
+          add_header Content-Security-Policy $$csp always;
+        }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: ejbcacommunity
+  webui_port: 80
+  index: /ejbca/adminweb/
+  category: Security
+  tags: ["security", "pki", "certificates"]
+  developer: Keyfactor
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: EJBCA Community
+  tagline:
+    en_us: Open-source PKI and certificate authority
+  description:
+    en_us: &desc |
+      EJBCA is open-source public key infrastructure (PKI) and certificate authority (CA) software, and one of the longest running CA projects. It covers the whole certificate lifecycle: create your own CAs, enroll and issue certificates, manage and revoke them, and publish CRLs and OCSP for validation.
+
+      This listing runs EJBCA Community with its embedded database, behind your server's single sign-on. Anyone allowed to sign in to this app is an EJBCA Super Administrator, so only give access to people who should administer your CA. The first start takes a few minutes.
+  tips:
+    before_install:
+      en_us: &tips |
+        The first start takes a few minutes while EJBCA deploys. Until then the page may answer 502; reload after a minute.
+
+        The app opens on the EJBCA Administration page (`${APP_URL:-https://ejbcacommunity-${APP_DOMAIN}}/ejbca/adminweb/`); the RA web is at `/ejbca/ra/`. On a new install it offers a setup wizard that creates a Management CA and a SuperAdmin keystore, or **Skip** to configure CAs yourself.
+
+        You sign in with your server's single sign-on (or the app password in the tile's **Credentials** menu). That sign-in is the access control: everyone who passes it is an EJBCA Super Administrator through the "Initial RoleMember" public-access entry. EJBCA's client-certificate login cannot reach it through your server's proxy, so **keep that entry**: if you press **Remove** on the home page's "Possible Security Issue" warning, or delete it under Roles, you lock yourself out of the admin web.
+
+        Protocol endpoints (OCSP, CRL download, ACME, SCEP, EST) are behind the same sign-in, so they serve you, not the internet.
+
+x-compose-app:
+  schema_version: 2
+  title:
+    en_us: EJBCA Community
+  tagline:
+    en_us: Open-source PKI and certificate authority
+  description:
+    en_us: *desc
+  developer: Keyfactor
+  category: Security
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  version: "9.6.3"
+  tips:
+    en_us: *tips
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: ejbcacommunity, name: ejbcacommunity, upstream-port: 80, path: /ejbca/adminweb/ }
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    EJBCA_PASSWORD_ENCRYPTION_KEY: alnum:32
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      prompt: false
+      change:
+        apply: env
+  # EJBCA (WildFly on Java) is capped at 2G; ask for a box with room for it.
+  resources:
+    recommended: { memory: 4G }
+  folders:
+    - path: /DATA/AppData/ejbcacommunity/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/ejbcacommunity/persistent
+      user: "10001"
+      group: "0"
+      mode: "0750"
