@@ -40,12 +40,10 @@ services:
       # Every address the app is served at, primary first (Maison sets it).
       PUBLIC_URL: "${APP_URLS:-}"
     volumes:
-      # The gate's own state (sessions.json): without it every restart signs everyone out.
-      - ${DATA_ROOT:-/DATA}/AppData/chromium/gate:/data
       # The gate's sessions (sessions.json): without it every recreate (update,
       # restore, config save) signs everyone out, and an open tab is left on a
       # dead stream. The gate runs as uid 65534; `folders` gives it this directory.
-      - ${DATA_ROOT:-/DATA}/AppData/$AppID/appshield:/data
+      - ${DATA_ROOT:-/DATA}/AppData/chromium/gate:/data
     depends_on:
       - chromium-backend
     cpu_shares: 80
@@ -166,10 +164,6 @@ x-compose-app:
     - path: /DATA/AppData/$AppID/gate
       user: "65534"
       group: "65534"
-    - path: /DATA/AppData/chromium/appshield
-      user: "65534"
-      group: "65534"
-      mode: "0700"
     # The desktop user runs as $PUID:$PGID and must own its home.
     - path: /DATA/AppData/chromium/config
       user: $PUID
@@ -209,3 +203,4 @@ x-casaos:
         Files Chromium downloads are kept in the app folder, `AppData/chromium/config/Downloads`. The Selkies side panel (the handle on the left edge of the screen) also lets you upload files to the remote browser, download them to your device, and share the clipboard.
 
         If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again.
+
