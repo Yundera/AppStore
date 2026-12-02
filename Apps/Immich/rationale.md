@@ -21,6 +21,23 @@ app's own address instead of its `app.immich://` scheme, so every redirect the b
 https URI on this app. Back-channel logout (`/api/oauth/backchannel-logout`, Immich v3.0.0 and later)
 is declared so that signing out of the box can end the Immich session too.
 
+### Storage label claim (`storageLabelClaim: immich_storage_label`)
+
+Immich's default `storageLabelClaim` is `preferred_username`, and the label must be unique. The box's
+owner signs in to the provider as `admin`, and Immich gives its first admin the storage label `admin`.
+So with the default, the owner's first SSO sign-in under an e-mail that differs from the Immich admin's
+tried to create a user labelled `admin` and failed on `user_storageLabel_uq` ("Failed to finish oauth",
+seen on holyhorse). The template names a claim the provider never sends, so SSO users get no storage
+label: their files go under their user id, as for any user an admin creates. Because the setting is not
+the default, Immich also never syncs a label onto an existing user from this claim.
+
+### One person, several logins
+
+The provider gives each of its logins (the box's own login, Yundera Login) a different `sub` for the
+same person. Immich links an account to one `sub` only: once an account is linked, signing in with the
+same e-mail through the other login is refused ("OAuth authentication failed"). The fix is to unlink the
+account (Account Settings → OAuth → Unlink) and sign in through the login wanted.
+
 ### Why a config file (`IMMICH_CONFIG_FILE`)
 
 Immich has no environment variables for OAuth. It reads OAuth only from its system config. That is
