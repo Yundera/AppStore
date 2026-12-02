@@ -34,11 +34,11 @@ as root is the image's documented way to use it.
 
 - **A login is on as shipped**: the AppShield gate (`dozzle`) is the only routed service and
   signs the user in with the box's single sign-on (its generated password where there is none).
-  Dozzle itself is on the app's own network only and publishes nothing, so it cannot be reached
-  around the gate. `DOZZLE_AUTH_PROVIDER=none` is set, and locked, because the gate is the login.
+  Dozzle itself, and the small nginx router (`dozzle-router`) the gate passes requests through,
+  are on the app's own network only and publish nothing, so neither can be reached around the gate. `DOZZLE_AUTH_PROVIDER=none` is set, and locked, because the gate is the login.
 - The listing is `audience: technical`. The description says before install that the app holds
   the Docker socket, and the tips warn that logs can contain secrets.
-- Memory limit 256M on Dozzle, 128M on the gate.
+- Memory limit 256M on Dozzle, 128M on the gate, 64M on the router.
 
 ## Alternatives considered
 
@@ -53,3 +53,4 @@ container): `dozzle.yml` (settings), `notifications.yml` (alerts and their desti
 `cloud.yml`, the install id and the keys it generates. The gate's sessions are in
 `/DATA/AppData/dozzle/gate/`. All of it is in the app's archive on uninstall. The app does not
 mount user folders.
+
