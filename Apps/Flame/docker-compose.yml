@@ -1,0 +1,200 @@
+name: flame
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  flame:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: flame
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: flame
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "flame-backend"
+      BACKEND_PORT: "5005"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/flame/gate:/data
+    depends_on:
+      - flame-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the
+      # app's own network to reach the backend.
+      - pcs
+      - flame-internal
+
+  flame-backend:
+    # The multiarch tag: the plain `2.4.0` tag is amd64 only.
+    image: pawelmalak/flame:multiarch2.4.0
+    container_name: flame-backend
+    restart: unless-stopped
+    # The image runs as root and only touches its own app folder (it chowns
+    # /app/data to its `node` user on start).
+    environment:
+      # Flame's own login, which unlocks its editors and settings. Without it
+      # the image falls back to its built-in default password.
+      PASSWORD: "${FLAME_PASSWORD:-}"
+    expose:
+      - 5005
+    volumes:
+      # Everything Flame keeps: db.sqlite, config.json, themes, custom CSS,
+      # uploaded icons and the JWT signing key (.secret).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - flame-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  flame-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: flame
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["dashboard", "homepage", "startpage", "utilities"]
+  developer: Paweł Malak (pawelmalak)
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Flame
+  tagline:
+    en_us: A self-hosted startpage for your apps and bookmarks
+  description:
+    en_us: |
+      Flame is a self-hosted startpage for your server. Its design is heavily inspired by SUI. Pin the apps you run and the bookmarks you use, grouped into categories, with a search bar, a greeting, the date and weather, and a choice of themes. Everything is edited from Flame itself with its built-in editors: no file editing needed.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      To add or change apps, bookmarks and settings, log in to Flame itself with its own password (tile menu, **Credentials**, "Flame editor password").
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Flame is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Editing your startpage:** open **Settings** (the gear at the bottom left), then **App**, and log in with the **Flame editor password** from the tile menu's **Credentials**. Then add your applications and bookmarks from the **Applications** and **Bookmarks** pages.
+
+        Access via: `${APP_URL:-https://flame-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: flame
+  version: "2.4.0"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+    - label:
+        en_us: Flame editor password
+      password: ${FLAME_PASSWORD}
+      note:
+        en_us: Unlocks Flame's editors. In Flame, open Settings (the gear), then App, and log in with this password.
+      prompt: false
+      # Flame reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: flame, name: flame, upstream-port: 80 }
+  # The gate runs as nobody, so its folder must exist with that owner. Flame
+  # itself runs as root and chowns its own data folder.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+  title:
+    en_us: Flame
+  tagline:
+    en_us: A self-hosted startpage for your apps and bookmarks
+  description:
+    en_us: |
+      Flame is a self-hosted startpage for your server. Its design is heavily inspired by SUI. Pin the apps you run and the bookmarks you use, grouped into categories, with a search bar, a greeting, the date and weather, and a choice of themes. Everything is edited from Flame itself with its built-in editors: no file editing needed.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      To add or change apps, bookmarks and settings, log in to Flame itself with its own password (tile menu, **Credentials**, "Flame editor password").
+  developer: Paweł Malak (pawelmalak)
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Flame is protected by your server account (single sign-on).
+      On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Editing your startpage:** open **Settings** (the gear at the bottom left), then **App**, and log in with the **Flame editor password** from the tile menu's **Credentials**. Then add your applications and bookmarks from the **Applications** and **Bookmarks** pages.
+
+      Access via: `${APP_URL:-https://flame-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Flame's own editor login (see flame-backend's PASSWORD).
+    FLAME_PASSWORD: password:24
