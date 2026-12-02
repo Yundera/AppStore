@@ -13,7 +13,7 @@ services:
   # shared network because it calls the box's Beacon (and through it the shared claude-code
   # container), and because that agent calls back into its workspace endpoint.
   lamplighter-backend:
-    image: ghcr.io/worph/lamplighter:0.7.2
+    image: ghcr.io/worph/lamplighter:0.8.0
     container_name: lamplighter-backend
     hostname: lamplighter-backend
     restart: unless-stopped
@@ -195,7 +195,7 @@ x-compose-app:
       change:
         apply: env
   id: lamplighter
-  version: "0.7.2"
+  version: "0.8.0"
   # 0.5.0 changed the forge schema with no upgrade path of its own ("wipe a pre-0.5.0 data
   # directory"): this converts a 0.4 database in place, and leaves a converted one alone.
   data_version: 2
@@ -292,5 +292,6 @@ x-casaos:
         3. **Activity**: approve, reject or merge what Lamplighter proposes.
 
         Everything Lamplighter keeps lives in `AppData/lamplighter/`: `config.yaml`, `checks/*.md` (the check prompts, editable), `lamplighter.db` and the clones under `repos/`.
+
 
 
