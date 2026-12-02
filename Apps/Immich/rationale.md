@@ -27,7 +27,7 @@ Immich's default `storageLabelClaim` is `preferred_username`, and the label must
 owner signs in to the provider as `admin`, and Immich gives its first admin the storage label `admin`.
 So with the default, the owner's first SSO sign-in under an e-mail that differs from the Immich admin's
 tried to create a user labelled `admin` and failed on `user_storageLabel_uq` ("Failed to finish oauth",
-seen on holyhorse). The template names a claim the provider never sends, so SSO users get no storage
+seen on holyhorse). The `sso-config` step names a claim the provider never sends, so SSO users get no storage
 label: their files go under their user id, as for any user an admin creates. Because the setting is not
 the default, Immich also never syncs a label onto an existing user from this claim.
 
@@ -38,49 +38,47 @@ same person. Immich links an account to one `sub` only: once an account is linke
 same e-mail through the other login is refused ("OAuth authentication failed"). The fix is to unlink the
 account (Account Settings → OAuth → Unlink) and sign in through the login wanted.
 
-### Why a config file (`IMMICH_CONFIG_FILE`)
+### SSO settings merged into Immich's stored settings (`sso-config` step)
 
-Immich has no environment variables for OAuth. It reads OAuth only from its system config. That is
-either the database, which an admin edits in Administration → Settings, or a file named by
-`IMMICH_CONFIG_FILE`, in JSON or YAML. Maison can render a file before the app runs. Writing to the
-database would need a `started` step that calls the admin API, and there is no admin until someone
-signs up.
+Immich has no environment variables for OAuth. It reads OAuth from its system config, which lives
+either in the database (the `system-config` row of `system_metadata`, what Administration → Settings
+edits) or in a file named by `IMMICH_CONFIG_FILE`.
 
-The file is partial: it sets only `oauth`, and Immich merges it over its defaults. The cost is that
-**while a config file is in use, Immich shows the whole settings page read-only** and stops reading the
-settings stored in the database. On an existing install, any setting an admin changed in the UI, not
-just OAuth, stops being applied once this version is installed, and goes back to Immich's default. An
-admin who needs one of those settings back adds it to the file. We accepted this tradeoff: every box
-gets working SSO with no configuration, and the settings most installs touch (OAuth) are the ones the
-file now owns.
+**Not a config file.** An earlier revision of this listing rendered OAuth into `IMMICH_CONFIG_FILE`.
+While a config file is in use, Immich ignores the stored settings entirely and locks the settings page.
+Every setting an admin had changed fell back to Immich's default on update. On a real box this turned
+120 trash days into 30, which would have made the next nightly cleanup permanently delete every item
+trashed between 30 and 120 days earlier. Existing installs carry settings like these, so the listing
+must not take the settings over.
 
-The file is declared under `files` with `ensure: always`, rather than shipped in the seed tree, whose
-files are written once. The client secret can rotate and the issuer can move, so each up must
-re-render it. The file is `0600` because it holds the client secret, and it is owned by `$PUID`, the
-user the server runs as. It is mounted read-only into the `immich` service.
+**The step.** `sso-config` (`at: started`, `run: always`) waits for the database, and on a fresh install
+for Immich's migrations to create `system_metadata`, then merges into the stored row:
 
-### No SSO: `oauth.enabled: false`
+- written on every up, because the box owns them: `enabled`, `issuerUrl`, `clientId`, `clientSecret`
+  (a rotated secret lands on the next up), `storageLabelClaim` (below), `mobileOverrideEnabled` and
+  `mobileRedirectUri` (`$APP_URL/api/oauth/mobile-redirect`);
+- written only when absent: `buttonText`;
+- left alone: every other OAuth key (`autoRegister`, `scope`, … at Immich's defaults) and every
+  non-OAuth setting.
 
-The file is always written, because Immich will not load its config if `IMMICH_CONFIG_FILE` names a
-missing file. When the box has no SSO, or runs a Maison build that predates `oidc`, `OIDC_CLIENT_ID` is
-empty or unset, and the file must say `enabled: false`.
+Values reach psql as variables interpolated with `:'name'`, which quotes them as SQL literals, so
+nothing the provider issues can break the statement. Immich caches its config, so the step restarts
+the `immich` service only when the row actually changed: once at first enable, then on a secret
+rotation or an issuer change. A failing `started` step is logged and retried on the next up, so a slow
+database never blocks the app.
 
-Maison's template renderer supports `${VAR:-default}` but no conditionals. So the `oauth-enabled` setup
-step computes `IMMICH_OAUTH_ENABLED`, which is `true` only when `OIDC_CLIENT_ID` is set, and hands it to
-the template through `$MAISON_OUTPUT`. The step writes no file and cannot fail. That matters, because a
-failing setup step keeps the app from starting. Every `OIDC_*` reference in the template has an empty
-default, so a box without SSO renders an empty issuer, client id and secret. Immich accepts an empty
-issuer while OAuth is disabled.
+**No SSO.** When `OIDC_CLIENT_ID` is empty (the box has no SSO, the owner turned SSO off for this app,
+or Maison predates `oidc`), the step turns OAuth off, but only if the stored OAuth is still the box's
+client: `.sso-client-id` in the app folder records the client id the step last wrote, and OAuth is
+disabled only when the stored `clientId` matches it. An admin who configured their own provider on a
+box without SSO keeps it. On a box with SSO, the box's client does replace a provider an admin had set up
+by hand; turn SSO off for the app to keep one's own.
 
-The template does not JSON-escape the values Maison writes. A client id or secret containing `"` or `\`
-would produce invalid JSON, and Immich would not start. The box's provider issues URL-safe values, so
-this does not happen today.
+**Leftover of the config-file revision.** The step deletes `config/immich.json` (it held the client
+secret) and the empty `config/` folder. The settings stored in the database were never touched while the
+file was in use, so on update they apply again as they were.
 
-### Installs outside Maison
-
-On CasaOS, nothing renders `immich.json`. Docker creates an empty `config/` folder, and Immich fails at
-startup because the file it is told to read is missing. To run this compose without Maison, create
-`/DATA/AppData/immich/config/immich.json` holding `{}`, or remove `IMMICH_CONFIG_FILE`.
+**Outside Maison** (CasaOS), nothing sets `OIDC_*` and the step does not run: Immich keeps its own login.
 
 ## Timezone (`TZ: Etc/UTC` instead of `$TZ`)
 
