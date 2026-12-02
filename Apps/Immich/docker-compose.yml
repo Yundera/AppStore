@@ -312,6 +312,9 @@ x-compose-app:
     # Seeded: an installed app keeps the shared password its cluster was initialised
     # with (so the re-assert below is a no-op there); a fresh install gets its own.
     IMMICH_DB_PASSWORD: ${APP_DEFAULT_PASSWORD}|alnum:32
+    # The admin's initial login password, used by the first-admin step below on a fresh
+    # install only (an install that already has an admin keeps the password they chose).
+    IMMICH_ADMIN_PASSWORD: password:24
   steps:
     # Postgres reads POSTGRES_PASSWORD only at initdb time, so an install whose pgdata was
     # created by an earlier revision of this app keeps the password it was initialised with
@@ -321,6 +324,11 @@ x-compose-app:
     # Idempotent, and a no-op on a fresh install where initdb already set this value.
     # A failing `started` step is logged and swallowed, so a slow or absent database cannot
     # block the app; `run: always` retries it on the next up.
+    # On a fresh install the image first runs a temporary server for initdb, on the unix
+    # socket only, then stops it and starts the real one. A socket pg_isready can succeed
+    # against that temporary server just before it goes away, so readiness is asked over
+    # TCP (127.0.0.1, which only the real server listens on) and the ALTER itself is
+    # retried until it succeeds; the last try runs unguarded so its error is the step's.
     # The password is handed to psql as a variable and interpolated with :'pw', which
     # quotes it as a SQL string literal, so a quote in the value cannot break the
     # statement. The SQL goes in over stdin rather than -c on purpose: psql only
@@ -331,8 +339,11 @@ x-compose-app:
       at: started
       run: always
       script: |
-        for i in $(seq 60); do
-          compose exec database pg_isready -U postgres -d immich >/dev/null 2>&1 && break
+        for i in $(seq 90); do
+          compose exec database pg_isready -h 127.0.0.1 -U postgres -d immich >/dev/null 2>&1 &&
+            printf "ALTER USER postgres PASSWORD :'pw';\n" |
+              compose exec database psql -U postgres -d immich -v ON_ERROR_STOP=1 -v pw="$IMMICH_DB_PASSWORD" >/dev/null 2>&1 &&
+            exit 0
           sleep 2
         done
         printf "ALTER USER postgres PASSWORD :'pw';\n" |
@@ -407,12 +418,14 @@ x-compose-app:
     # A fresh Immich shows its admin sign-up page until an admin exists, and that page
     # hides the login page (and its single sign-on button). So on a fresh install this
     # step creates the admin itself, through Immich's own one-time admin sign-up, for the
-    # box owner's e-mail ($APP_EMAIL) with a generated password, and marks the admin
-    # onboarding done. Signing in through the box then links to this account by e-mail.
-    # The login lands in .env through $MAISON_ENV (added only when missing) and is shown
-    # by `credentials` below. An install that already has users is never touched: it only
-    # records its admin's e-mail, so the credentials entry names the account (no password,
-    # the admin chose it). See rationale.md.
+    # box owner's e-mail ($APP_EMAIL) with the $IMMICH_ADMIN_PASSWORD secret (passed with
+    # -e), and marks the admin onboarding done. Signing in through the box then links to
+    # this account by e-mail. The step generates nothing: it records, through $MAISON_ENV
+    # (added only when missing), the admin's e-mail and, only when it created the admin,
+    # that the secret is the admin's password (IMMICH_ADMIN_SIGNUP_PASSWORD, which
+    # `credentials` below shows). An install that already has users is never touched: it
+    # only records its admin's e-mail, so the credentials entry names the account and shows
+    # no password (the admin chose their own, and the secret is not it). See rationale.md.
     - name: first-admin
       at: started
       run: always
@@ -436,12 +449,11 @@ x-compose-app:
           [ -z "$admin" ] || echo "IMMICH_ADMIN_EMAIL=$admin" >> "$MAISON_ENV"
           exit 0
         fi
-        [ -n "${APP_EMAIL:-}" ] || exit 0
+        [ -n "${APP_EMAIL:-}" ] && [ -n "${IMMICH_ADMIN_PASSWORD:-}" ] || exit 0
         IMMICH_BOOT_EMAIL="$APP_EMAIL"
         IMMICH_BOOT_NAME=$(printf '%s\n' "$APP_EMAIL" | cut -d@ -f1)
-        IMMICH_BOOT_PASSWORD=$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')
-        export IMMICH_BOOT_EMAIL IMMICH_BOOT_NAME IMMICH_BOOT_PASSWORD
-        compose exec -e IMMICH_BOOT_EMAIL -e IMMICH_BOOT_NAME -e IMMICH_BOOT_PASSWORD immich node -e '
+        export IMMICH_BOOT_EMAIL IMMICH_BOOT_NAME IMMICH_ADMIN_PASSWORD
+        compose exec -e IMMICH_BOOT_EMAIL -e IMMICH_BOOT_NAME -e IMMICH_ADMIN_PASSWORD immich node -e '
           const base = "http://127.0.0.1:" + (process.env.IMMICH_PORT || 2283) + "/api";
           (async () => {
             for (let i = 0; ; i++) {
@@ -455,7 +467,7 @@ x-compose-app:
               body: JSON.stringify({
                 email: process.env.IMMICH_BOOT_EMAIL,
                 name: process.env.IMMICH_BOOT_NAME,
-                password: process.env.IMMICH_BOOT_PASSWORD,
+                password: process.env.IMMICH_ADMIN_PASSWORD,
               }),
             });
             if (!res.ok) throw new Error("admin sign-up: " + res.status + " " + (await res.text()));
@@ -468,14 +480,14 @@ x-compose-app:
           SELECT id, 'onboarding', '{"isOnboarded": true}' FROM "user" WHERE "isAdmin"
           ON CONFLICT DO NOTHING;
         SQL
-        printf 'IMMICH_ADMIN_EMAIL=%s\nIMMICH_ADMIN_PASSWORD=%s\n' "$IMMICH_BOOT_EMAIL" "$IMMICH_BOOT_PASSWORD" >> "$MAISON_ENV"
+        printf 'IMMICH_ADMIN_EMAIL=%s\nIMMICH_ADMIN_SIGNUP_PASSWORD=%s\n' "$IMMICH_BOOT_EMAIL" "$IMMICH_ADMIN_PASSWORD" >> "$MAISON_ENV"
   # The admin account the first-admin step created (or, on an install that already had
   # one, its e-mail alone). Not prompted on a box with single sign-on: the owner signs
   # in with the server account, and the password stays in the tile menu's Credentials.
   credentials:
     - label: { en_us: Immich administrator, fr_fr: Administrateur Immich }
       username: ${IMMICH_ADMIN_EMAIL:-}
-      password: ${IMMICH_ADMIN_PASSWORD:-}
+      password: ${IMMICH_ADMIN_SIGNUP_PASSWORD:-}
       prompt: false
       note:
         en_us: "On a server with single sign-on, **Sign in with your server account** opens this same account. No password shown: it is the one chosen at Immich's sign-up. Change it in Immich under Account Settings."
