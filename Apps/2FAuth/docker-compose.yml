@@ -61,7 +61,7 @@ services:
       - twofauth-internal
 
   twofauth-app:
-    image: 2fauth/2fauth:9.0.3
+    image: 2fauth/2fauth:9.1.0
     container_name: twofauth-app
     restart: unless-stopped
     # No `user:` here: the image runs nginx and PHP-FPM as its own non-root user
@@ -173,7 +173,7 @@ x-compose-app:
     post_logout: [/AppShield/logged-out]
     backchannel_logout: /AppShield/sso/backchannel-logout
     scopes: [openid, profile, email, groups]
-  version: "9.0.3"
+  version: "9.1.0"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI.
   routes:
