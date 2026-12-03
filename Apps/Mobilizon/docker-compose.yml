@@ -1,0 +1,329 @@
+name: mobilizon
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mobilizon:
+    # Mobilizon's own release image. Framasoft handed the project to Kaihuri, who now
+    # publish it as kaihuri/mobilizon (framasoft/mobilizon no longer exists on Docker
+    # Hub); 5.3.0 is a multi-arch index (amd64 + arm64). The image runs as `nobody`
+    # (65534). Its entrypoint waits for the database, creates the pg_trgm and unaccent
+    # extensions, runs the migrations, then starts the server on 4000.
+    image: kaihuri/mobilizon:5.3.0
+    container_name: mobilizon
+    restart: unless-stopped
+    networks:
+      - mobilizon-internal
+      - pcs
+    expose:
+      - "4000"
+    environment:
+      MOBILIZON_INSTANCE_NAME: Mobilizon
+      MOBILIZON_INSTANCE_DESCRIPTION: Events and groups hosted on this server.
+      # The address Mobilizon generates every link at, and the only origin its
+      # GraphQL websocket accepts (Phoenix checks the Origin against it), so it must be
+      # the address the tile opens. It is also written into the URL of every profile,
+      # group and event it creates: see rationale.md before changing the box's address.
+      MOBILIZON_INSTANCE_HOST: ${APP_HOST:-mobilizon-${APP_DOMAIN}}
+      MOBILIZON_INSTANCE_PORT: "4000"
+      # Closed: nobody can create an account on their own. The administrator below
+      # is the only account; more can be let in from Admin > Instance settings.
+      MOBILIZON_INSTANCE_REGISTRATIONS_OPEN: "false"
+      MOBILIZON_INSTANCE_SECRET_KEY_BASE: $MOBILIZON_SECRET_KEY_BASE
+      MOBILIZON_INSTANCE_SECRET_KEY: $MOBILIZON_SECRET_KEY
+      MOBILIZON_DATABASE_HOST: mobilizon-db
+      MOBILIZON_DATABASE_PORT: "5432"
+      MOBILIZON_DATABASE_USERNAME: mobilizon
+      MOBILIZON_DATABASE_PASSWORD: $MOBILIZON_DB_PASSWORD
+      MOBILIZON_DATABASE_DBNAME: mobilizon
+      # Email - delivered via the PCS-bundled SMTP relay (no auth, port 587, plain).
+      # Nothing the app needs to start or to be used by the administrator depends on
+      # it: mail is sent by background jobs, so where there is no relay a message
+      # fails in the log and nothing else breaks.
+      MOBILIZON_INSTANCE_EMAIL: noreply@${APP_DOMAIN}
+      MOBILIZON_REPLY_EMAIL: noreply@${APP_DOMAIN}
+      MOBILIZON_SMTP_SERVER: smtp
+      MOBILIZON_SMTP_PORT: "587"
+      MOBILIZON_SMTP_TLS: never
+      MOBILIZON_SMTP_SSL: "false"
+      MOBILIZON_SMTP_AUTH: never
+    volumes:
+      # Everything users upload: pictures, avatars, banners, and participant exports
+      # (uploads/exports). The rest of Mobilizon's state is in the database. The
+      # image's other folders under /var/lib/mobilizon are not mounted on purpose:
+      # timezones/ holds geodata baked into the image, and tzdata/ and sitemap/ are
+      # caches the app rebuilds.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/uploads:/var/lib/mobilizon/uploads
+    depends_on:
+      mobilizon-db:
+        condition: service_healthy
+    healthcheck:
+      # A cheap route that only answers once migrations are done and the server is up.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:4000/.well-known/nodeinfo || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # The first start runs every migration (slow on a small arm64 box).
+      start_period: 300s
+    deploy:
+      resources:
+        limits:
+          # BEAM server, plus ImageMagick on uploads and WeasyPrint for PDF exports.
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+  mobilizon-db:
+    # PostgreSQL 17 + PostGIS 3.6. The postgis/postgis image is amd64 only;
+    # imresamu/postgis is the multi-arch (amd64 + arm64) build of the same
+    # docker-postgis recipe, by one of its maintainers (see rationale.md).
+    # No `user:`: the postgres entrypoint starts as root, owns its data directory
+    # and runs the server as `postgres`. It touches only its own app folder.
+    image: imresamu/postgis:17-3.6.1-alpine3.23
+    container_name: mobilizon-db
+    restart: unless-stopped
+    networks:
+      - mobilizon-internal
+    environment:
+      POSTGRES_USER: mobilizon
+      POSTGRES_PASSWORD: $MOBILIZON_DB_PASSWORD
+      POSTGRES_DB: mobilizon
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mobilizon -d mobilizon"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  mobilizon-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "5.3.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: mobilizon, name: mobilizon, upstream-port: 4000 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: mobilizon
+  title: &title
+    en_us: Mobilizon
+  tagline: &tagline
+    en_us: Your own events and groups platform, free alternative to Meetup and Facebook events
+    ko_kr: Meetup과 Facebook 이벤트를 대신하는 나만의 이벤트·그룹 플랫폼
+    fr_fr: Votre propre plateforme d'evenements et de groupes, alternative libre a Meetup et aux evenements Facebook
+  description: &description
+    en_us: |
+      **Gather, organize and mobilize, on your own server**
+
+      Mobilizon is a free, open-source platform for events and groups, created by Framasoft and now developed by Kaihuri. Publish events, let people register for them, and run groups with their own discussions, resources and members, without handing your community to a commercial platform. It is federated (ActivityPub): other Mobilizon instances and the wider fediverse can follow and share your public events.
+
+      **What you can do:**
+      - Publish events with a date, place (with map), online link, picture, tags and a participant limit
+      - Accept participants automatically or approve them one by one, and export the list (CSV, PDF, ODS)
+      - Create groups with members, discussions, shared resources and their own public page
+      - Keep events and groups public, unlisted or private
+      - Browse and search events by place and date, with RSS and iCalendar feeds
+      - Follow other Mobilizon instances so their events show up in your searches
+
+      **Ready to use:** sign in as the administrator with the email and password shown when you open the app. Nobody can create an account on their own; public events you publish are meant to be seen by anyone with the link. Everything is stored in the app's own folder.
+    ko_kr: |
+      **내 서버에서 모이고, 조직하고, 함께 움직이기**
+
+      Mobilizon은 이벤트와 그룹을 위한 무료 오픈소스 플랫폼입니다. Framasoft가 만들었고 지금은 Kaihuri가 개발하고 있습니다. 이벤트를 게시하고 참가 신청을 받고, 토론·자료·멤버를 갖춘 그룹을 운영할 수 있어 커뮤니티를 상업 플랫폼에 맡기지 않아도 됩니다. 연합형(ActivityPub)이라 다른 Mobilizon 인스턴스와 페디버스에서 공개 이벤트를 팔로우하고 공유할 수 있습니다.
+
+      **할 수 있는 것:**
+      - 날짜, 장소(지도 포함), 온라인 링크, 사진, 태그, 인원 제한을 갖춘 이벤트 게시
+      - 참가자를 자동 승인하거나 한 명씩 승인하고, 명단 내보내기 (CSV, PDF, ODS)
+      - 멤버, 토론, 공유 자료, 공개 페이지를 갖춘 그룹 만들기
+      - 이벤트와 그룹을 공개, 링크 공유 전용, 비공개로 설정
+      - 장소와 날짜로 이벤트 검색, RSS와 iCalendar 피드
+      - 다른 Mobilizon 인스턴스를 팔로우해 그 이벤트도 검색에 표시
+
+      **바로 사용 가능:** 앱을 열 때 표시되는 이메일과 비밀번호로 관리자 로그인하세요. 아무도 스스로 계정을 만들 수 없습니다. 게시한 공개 이벤트는 링크를 가진 누구나 볼 수 있도록 만든 것입니다. 모든 데이터는 앱 전용 폴더에 저장됩니다.
+    fr_fr: |
+      **Rassembler, organiser, mobiliser, sur votre propre serveur**
+
+      Mobilizon est une plateforme libre et gratuite d'evenements et de groupes, creee par Framasoft et aujourd'hui developpee par Kaihuri. Publiez des evenements, laissez les gens s'y inscrire, animez des groupes avec leurs discussions, ressources et membres, sans confier votre communaute a une plateforme commerciale. Elle est federee (ActivityPub) : les autres instances Mobilizon et le fediverse peuvent suivre et partager vos evenements publics.
+
+      **Ce que vous pouvez faire:**
+      - Publier des evenements avec date, lieu (avec carte), lien en ligne, image, tags et limite de places
+      - Accepter les participants automatiquement ou un par un, et exporter la liste (CSV, PDF, ODS)
+      - Creer des groupes avec membres, discussions, ressources partagees et leur propre page publique
+      - Rendre evenements et groupes publics, non listes ou prives
+      - Chercher des evenements par lieu et par date, avec flux RSS et iCalendar
+      - Suivre d'autres instances Mobilizon pour voir leurs evenements dans vos recherches
+
+      **Pret a l'emploi:** connectez-vous en administrateur avec l'e-mail et le mot de passe affiches a l'ouverture de l'application. Personne ne peut creer de compte de lui-meme ; les evenements publics que vous publiez sont faits pour etre vus par toute personne qui a le lien. Tout est stocke dans le dossier de l'application.
+  developer: Kaihuri
+  category: Forum
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app, click **Login** and sign in with the email and password Maison shows (also in the tile menu under **Credentials**). The email `admin@<your domain>` is only the administrator's login name, not a mailbox: to receive Mobilizon's notifications, change it to your real address under **Settings > General** (Mobilizon confirms the new address by email).
+
+      **First event:** click **Publish** (top right), fill in the title, date and place, and publish. Choose under **Who can view this event** whether it is public, unlisted (only people with the link) or private to a group.
+
+      **Public by design:** like any Mobilizon instance, the home page, the search and the events and groups you publish as **public** can be read by anyone, and other fediverse servers can fetch them. Unlisted and private events, drafts, group discussions and everything you manage stay behind the login. Nobody can create an account on their own: registrations are closed. To let people in, open them under **Admin > Instance settings** (new accounts confirm their email address) and close them again once everyone is in.
+
+      **Email** goes through the server's built-in SMTP relay; nothing you need to sign in or publish depends on it.
+
+      **Your data:** the database is stored in `/DATA/AppData/mobilizon/db` and uploaded pictures in `/DATA/AppData/mobilizon/uploads`. Mobilizon writes its address into every profile, group and event it creates, so keep the app on the address it was first opened at.
+    ko_kr: |
+      **로그인:** 앱을 열고 **Login**을 눌러 Maison이 보여주는 이메일과 비밀번호로 로그인하세요 (타일 메뉴의 **Credentials**에서도 확인 가능). `admin@<내 도메인>` 이메일은 관리자 로그인 이름일 뿐 실제 메일함이 아닙니다. Mobilizon 알림을 받으려면 **Settings > General**에서 실제 이메일 주소로 바꾸세요 (새 주소는 이메일로 확인합니다).
+
+      **첫 이벤트:** 오른쪽 위 **Publish**를 눌러 제목, 날짜, 장소를 입력하고 게시하세요. **Who can view this event**에서 공개, 링크 공유 전용(링크를 아는 사람만), 그룹 비공개 중에서 고를 수 있습니다.
+
+      **원래 공개되는 앱:** 다른 Mobilizon 인스턴스처럼 홈 화면, 검색, **공개**로 게시한 이벤트와 그룹은 누구나 볼 수 있고 다른 페디버스 서버도 가져갈 수 있습니다. 링크 공유 전용·비공개 이벤트, 초안, 그룹 토론, 관리 화면은 모두 로그인 뒤에 있습니다. 가입은 닫혀 있어 아무도 스스로 계정을 만들 수 없습니다. 다른 사람을 들이려면 **Admin > Instance settings**에서 가입을 열고 (새 계정은 이메일 주소를 확인합니다), 다 들어오면 다시 닫으세요.
+
+      **이메일**은 서버 내장 SMTP 릴레이로 보냅니다. 로그인과 게시는 이메일 없이도 됩니다.
+
+      **데이터 저장 위치:** 데이터베이스는 `/DATA/AppData/mobilizon/db`, 업로드한 사진은 `/DATA/AppData/mobilizon/uploads`에 저장됩니다. Mobilizon은 만드는 모든 프로필, 그룹, 이벤트에 자기 주소를 기록하므로, 처음 연 주소에서 계속 쓰세요.
+    fr_fr: |
+      **Connexion:** ouvrez l'application, cliquez sur **Login** et connectez-vous avec l'e-mail et le mot de passe affiches par Maison (aussi dans le menu de la tuile, sous **Credentials**). L'adresse `admin@<votre domaine>` n'est que l'identifiant de l'administrateur, pas une boite mail : pour recevoir les notifications de Mobilizon, remplacez-la par votre vraie adresse dans **Settings > General** (Mobilizon confirme la nouvelle adresse par e-mail).
+
+      **Premier evenement:** cliquez sur **Publish** (en haut a droite), renseignez le titre, la date et le lieu, puis publiez. Sous **Who can view this event**, choisissez s'il est public, non liste (seulement avec le lien) ou prive a un groupe.
+
+      **Public par nature:** comme toute instance Mobilizon, la page d'accueil, la recherche et les evenements et groupes publies en **public** sont lisibles par tous, et les autres serveurs du fediverse peuvent les recuperer. Les evenements non listes et prives, les brouillons, les discussions de groupe et tout ce que vous gerez restent derriere la connexion. Personne ne peut creer de compte de lui-meme : les inscriptions sont fermees. Pour faire entrer des personnes, ouvrez-les dans **Admin > Instance settings** (les nouveaux comptes confirment leur adresse e-mail), puis refermez-les une fois tout le monde inscrit.
+
+      **L'e-mail** passe par le relais SMTP integre du serveur ; rien de ce qu'il faut pour se connecter ou publier n'en depend.
+
+      **Vos donnees:** la base de donnees est dans `/DATA/AppData/mobilizon/db` et les images envoyees dans `/DATA/AppData/mobilizon/uploads`. Mobilizon inscrit son adresse dans chaque profil, groupe et evenement qu'il cree : gardez l'application a l'adresse ou elle a ete ouverte la premiere fois.
+  secrets:
+    # Phoenix's signing/encryption base and the JWT signing key. Mobilizon refuses
+    # to start with either shorter than 64 characters (hex:48 is 96).
+    MOBILIZON_SECRET_KEY_BASE: hex:48
+    MOBILIZON_SECRET_KEY: hex:48
+    # Internal: only Mobilizon talks to its database.
+    MOBILIZON_DB_PASSWORD: alnum:32
+    # The administrator's login.
+    MOBILIZON_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+        ko_kr: 관리자
+        fr_fr: Administrateur
+      # Mobilizon signs in with an email, not a user name. This is the address the
+      # admin-account step below creates the account with: admin@ the box's domain,
+      # a login name rather than a mailbox (the owner can change it in Mobilizon).
+      username: admin@${APP_DOMAIN}
+      password: ${MOBILIZON_ADMIN_PASSWORD}
+      note:
+        en_us: Mobilizon's administrator. Sign in with this email address. If you change the password inside Mobilizon instead of here, this one stops working.
+        ko_kr: Mobilizon 관리자입니다. 이 이메일 주소로 로그인하세요. 여기서가 아니라 Mobilizon 안에서 비밀번호를 바꾸면 이 비밀번호는 더 이상 통하지 않습니다.
+        fr_fr: L'administrateur de Mobilizon. Connectez-vous avec cette adresse e-mail. Si vous changez le mot de passe dans Mobilizon plutot qu'ici, celui-ci ne fonctionne plus.
+      # A script, not env: Mobilizon keeps the password hashed in its own database.
+      # The change goes through Mobilizon's documented CLI (`mobilizon_ctl
+      # users.modify --password`) in the running container. The administrator is
+      # looked up in the database (the first account with the administrator role),
+      # so it still works after the owner changed the account's email. Maison refuses
+      # whitespace and $ ' " \ ` # in a password, which keeps the value safe on the
+      # command line mobilizon_ctl builds. Success is read from Mobilizon itself: a
+      # login with the new password through its GraphQL API must return a token.
+      change:
+        apply: script
+        script: |
+          compose exec -T -e MOBILIZON_ADMIN_PASSWORD mobilizon sh -s <<'SH'
+          set -e
+          email=$(PGPASSWORD="$MOBILIZON_DATABASE_PASSWORD" psql -h "$MOBILIZON_DATABASE_HOST" \
+            -U "$MOBILIZON_DATABASE_USERNAME" -d "$MOBILIZON_DATABASE_DBNAME" -tAc \
+            "SELECT email FROM users WHERE role = 'administrator' ORDER BY id LIMIT 1")
+          [ -n "$email" ] || { echo "no administrator account" >&2; exit 1; }
+          /bin/mobilizon_ctl users.modify "$email" --password "$MOBILIZON_ADMIN_PASSWORD"
+          body=$(printf '{"query":"mutation($e:String!,$p:String!){login(email:$e,password:$p){accessToken}}","variables":{"e":"%s","p":"%s"}}' \
+            "$email" "$MOBILIZON_ADMIN_PASSWORD")
+          out=$(curl -sS -H 'Content-Type: application/json' -d "$body" http://localhost:4000/api)
+          case "$out" in *'"accessToken":"'*) ;; *) echo "login with the new password failed: $out" >&2; exit 1 ;; esac
+          SH
+  # The image runs as `nobody` (65534) and writes uploads here; the folder must exist
+  # with that owner before the first start.
+  folders:
+    - path: /DATA/AppData/$AppID/uploads
+      user: "65534"
+      group: "65534"
+  steps:
+    # Mobilizon has no default account and no first-visit onboarding: with
+    # registrations closed, nobody can sign in until an account exists. This step
+    # creates the administrator with Mobilizon's documented CLI (`mobilizon_ctl
+    # users.new --admin --password`), already confirmed (the CLI sets confirmed_at,
+    # so no email is involved), with a first profile so events can be published at
+    # once.
+    #
+    # `started`: mobilizon_ctl talks to the running server, and the schema only
+    # exists once the entrypoint's migrations are done. A `started` step runs as soon
+    # as `compose up` returns, so it first waits for Mobilizon to answer HTTP (bounded:
+    # a step that blocks forever would hold the install open forever).
+    #
+    # `run: always`, guarded on the data: once any administrator exists in the
+    # database (this step ran before, or the data was restored from a backup), it
+    # does nothing. Success is checked in the database, not read from the CLI's output.
+    # The password reaches the container with the bare `-e`, and the inner script is a
+    # quoted heredoc, so nothing is spliced into it.
+    - name: admin-account
+      at: started
+      run: always
+      timeout: 30m
+      script: |
+        for i in $(seq 100); do
+          compose exec -T mobilizon curl -fsS -o /dev/null http://localhost:4000/.well-known/nodeinfo 2>/dev/null && break
+          [ "$i" = 100 ] && { echo "Mobilizon did not answer within 25 minutes" >&2; exit 1; }
+          sleep 15
+        done
+        compose exec -T -e MOBILIZON_ADMIN_PASSWORD -e APP_DOMAIN mobilizon sh -s <<'SH'
+        set -e
+        admins() {
+          PGPASSWORD="$MOBILIZON_DATABASE_PASSWORD" psql -h "$MOBILIZON_DATABASE_HOST" \
+            -U "$MOBILIZON_DATABASE_USERNAME" -d "$MOBILIZON_DATABASE_DBNAME" -tAc \
+            "SELECT count(*) FROM users WHERE role = 'administrator'"
+        }
+        n=$(admins)
+        [ "$n" = 0 ] || exit 0
+        /bin/mobilizon_ctl users.new "admin@$APP_DOMAIN" --admin --password "$MOBILIZON_ADMIN_PASSWORD" \
+          --profile-username admin --profile-display-name Admin
+        n=$(admins)
+        [ "$n" != 0 ] || { echo "mobilizon_ctl users.new did not create the administrator" >&2; exit 1; }
+        SH
+
+x-casaos:
+  store_app_id: mobilizon
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: Kaihuri
+  category: Forum
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: mobilizon
+  webui_port: 4000
+  index: /
