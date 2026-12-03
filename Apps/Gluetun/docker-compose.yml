@@ -1,0 +1,231 @@
+name: gluetun
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  gluetun:
+    image: qmcgaw/gluetun:v3.41.3
+    container_name: gluetun
+    hostname: gluetun
+    # Root image, NET_ADMIN and the TUN device: gluetun builds the tunnel and the
+    # kill-switch firewall inside its own network namespace. See rationale.md.
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    restart: unless-stopped
+    # Without a VPN provider gluetun refuses its settings and exits, and the
+    # restart policy turns that into an endless crash loop. Until the user has
+    # filled in the setup form, idle instead and say what is missing; once
+    # VPN_SERVICE_PROVIDER is set, hand over to the upstream entrypoint unchanged.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -n "$${VPN_SERVICE_PROVIDER}" ]; then
+          exec /gluetun-entrypoint
+        fi
+        echo "gluetun: no VPN provider configured yet - idling."
+        echo "gluetun: fill in the app's setup form (VPN provider and its credentials), then restart the app."
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      # The image's own check, skipped while idling for setup.
+      test: ["CMD-SHELL", "[ -z \"$${VPN_SERVICE_PROVIDER}\" ] || /gluetun-entrypoint healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    environment:
+      TZ: $TZ
+      PUID: $PUID
+      PGID: $PGID
+      # What the user brings (x-compose-app.inputs), asked for at install.
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-}
+      VPN_TYPE: ${VPN_TYPE:-}
+      OPENVPN_USER: ${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      SERVER_COUNTRIES: ${SERVER_COUNTRIES:-}
+      # HTTP proxy for other apps on the box, password-protected
+      # (http://gluetun:8888 on the shared network; nothing is published).
+      HTTPPROXY: "on"
+      HTTPPROXY_USER: gluetun
+      HTTPPROXY_PASSWORD: ${GLUETUN_HTTPPROXY_PASSWORD}
+      # Shadowsocks proxy for other apps on the box (gluetun:8388 tcp+udp).
+      SHADOWSOCKS: "on"
+      SHADOWSOCKS_PASSWORD: ${GLUETUN_SHADOWSOCKS_PASSWORD}
+      # The control API (status, public IP, VPN start/stop) stays inside the
+      # container: nothing on the shared network can reach it.
+      HTTP_CONTROL_SERVER_ADDRESS: "127.0.0.1:8000"
+      # Refresh the VPN server list once a day; it is kept in /gluetun/servers.json.
+      UPDATER_PERIOD: 24h
+    expose:
+      - 8888
+      - 8388
+    volumes:
+      # servers.json, custom OpenVPN/WireGuard configs, the control-server auth file.
+      - ${DATA_ROOT:-/DATA}/AppData/gluetun/data:/gluetun
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  id: gluetun
+  version: "3.41.3"
+  title:
+    en_us: Gluetun
+  tagline:
+    en_us: VPN client for many VPN providers, shared with your other apps as a proxy
+  description:
+    en_us: "Gluetun is a lightweight, swiss-knife-like VPN client. It connects to your VPN provider (Mullvad, ProtonVPN, NordVPN, Surfshark, Private Internet Access, Windscribe, a custom OpenVPN or WireGuard server and many more) over OpenVPN or WireGuard, with a built-in kill switch: nothing leaves through it unless the tunnel is up. Your other apps send their traffic through the VPN by pointing at Gluetun's password-protected HTTP proxy (gluetun:8888) or Shadowsocks proxy (gluetun:8388) on the box's internal network. It is a background service with no web interface of its own, and it needs an account with a VPN provider: you enter the provider and its credentials in the setup form at install. Gluetun runs with the NET_ADMIN capability and the /dev/net/tun device to build the tunnel; see rationale.md."
+  developer: qdm12
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  cost: paid
+  accounts:
+    - provider: VPN service provider (Mullvad, ProtonVPN, NordVPN, Surfshark, …)
+      url: https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers
+  audience: technical
+  inputs:
+    - env: VPN_SERVICE_PROVIDER
+      label: { en_us: "VPN provider" }
+      description: { en_us: "Your provider's name as Gluetun spells it, in lowercase: mullvad, protonvpn, nordvpn, surfshark, private internet access, windscribe, … or custom. The list is at github.com/qdm12/gluetun-wiki/tree/main/setup/providers." }
+      required: true
+    - env: VPN_TYPE
+      label: { en_us: "VPN protocol" }
+      description: { en_us: "openvpn (the default when left empty) or wireguard." }
+    - env: OPENVPN_USER
+      label: { en_us: "OpenVPN username" }
+      description: { en_us: "For OpenVPN: the service username your provider gives you (often not your website login)." }
+    - env: OPENVPN_PASSWORD
+      label: { en_us: "OpenVPN password" }
+      description: { en_us: "For OpenVPN: the matching service password." }
+      secret: true
+    - env: WIREGUARD_PRIVATE_KEY
+      label: { en_us: "WireGuard private key" }
+      description: { en_us: "For WireGuard: the private key from your provider's WireGuard configuration." }
+      secret: true
+    - env: WIREGUARD_ADDRESSES
+      label: { en_us: "WireGuard address" }
+      description: { en_us: "For WireGuard, when your provider requires it: the Address line of its configuration, e.g. 10.64.222.21/32." }
+    - env: SERVER_COUNTRIES
+      label: { en_us: "Server countries (optional)" }
+      description: { en_us: "Comma-separated countries to pick servers from, e.g. Netherlands,Sweden. Empty lets Gluetun choose." }
+  # One secret per proxy, generated at install and kept forever.
+  secrets:
+    GLUETUN_HTTPPROXY_PASSWORD: password:24
+    GLUETUN_SHADOWSOCKS_PASSWORD: password:24
+  credentials:
+    - label: { en_us: "HTTP proxy (http://gluetun:8888)" }
+      username: gluetun
+      password: ${GLUETUN_HTTPPROXY_PASSWORD}
+      note: { en_us: "Point another app's HTTP/HTTPS proxy setting at host gluetun, port 8888, with this username and password." }
+      # gluetun reads HTTPPROXY_PASSWORD from its environment on every start.
+      change:
+        apply: env
+    - label: { en_us: "Shadowsocks proxy (gluetun:8388, chacha20-ietf-poly1305)" }
+      username: shadowsocks
+      password: ${GLUETUN_SHADOWSOCKS_PASSWORD}
+      note: { en_us: "Shadowsocks has no username: use host gluetun, port 8388, cipher chacha20-ietf-poly1305 and this password." }
+      change:
+        apply: env
+  folders:
+    - path: /DATA/AppData/gluetun/data
+      user: "0"
+      group: "0"
+      mode: "0755"
+  links:
+    - name: { en_us: Gluetun documentation }
+      url: https://github.com/qdm12/gluetun-wiki
+  tips:
+    en_us: |
+      **Setting up the VPN**
+
+      Gluetun connects as soon as it knows your VPN provider and credentials, which the
+      setup form asks for at install (tile menu › **Set up…** to change them later). For
+      OpenVPN fill the username and password; for WireGuard set the protocol to
+      `wireguard` and fill the private key (and the address, if your provider needs it).
+      What each provider needs is in the
+      [Gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
+      Until a provider is set the app idles; the **Logs** tab says whether the tunnel is up
+      and which public IP it got.
+
+      **Using it from your other apps**
+
+      Gluetun is reachable only from apps on this box, never from the internet:
+
+      - **HTTP proxy:** host `gluetun`, port `8888`. The username and password are in the
+        tile menu under **Credentials**. Example: `http://gluetun:<password>@gluetun:8888`.
+      - **Shadowsocks:** host `gluetun`, port `8388`, cipher `chacha20-ietf-poly1305`, the
+        password under **Credentials**.
+
+      An app that has a proxy setting (qBittorrent, the *arr apps, Prowlarr, …) can use the
+      HTTP proxy directly. If the tunnel drops, the kill switch blocks the traffic rather
+      than letting it out unprotected.
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: gluetun
+  store_app_id: gluetun
+  category: Network
+  developer: qdm12
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tags: ["vpn", "privacy", "proxy", "network"]
+  title:
+    en_us: Gluetun
+  tagline:
+    en_us: VPN client for many VPN providers, shared with your other apps as a proxy
+  description:
+    en_us: "Gluetun is a lightweight, swiss-knife-like VPN client. It connects to your VPN provider (Mullvad, ProtonVPN, NordVPN, Surfshark, Private Internet Access, Windscribe, a custom OpenVPN or WireGuard server and many more) over OpenVPN or WireGuard, with a built-in kill switch: nothing leaves through it unless the tunnel is up. Your other apps send their traffic through the VPN by pointing at Gluetun's password-protected HTTP proxy (gluetun:8888) or Shadowsocks proxy (gluetun:8388) on the box's internal network. It is a background service with no web interface of its own, and it needs an account with a VPN provider: you enter the provider and its credentials in the setup form at install. Gluetun runs with the NET_ADMIN capability and the /dev/net/tun device to build the tunnel; see rationale.md."
+  tips:
+    before_install:
+      en_us: |
+        **Setting up the VPN**
+
+        Gluetun connects as soon as it knows your VPN provider and credentials, which the
+        setup form asks for at install (tile menu › **Set up…** to change them later). For
+        OpenVPN fill the username and password; for WireGuard set the protocol to
+        `wireguard` and fill the private key (and the address, if your provider needs it).
+        What each provider needs is in the
+        [Gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
+        Until a provider is set the app idles; the **Logs** tab says whether the tunnel is up
+        and which public IP it got.
+
+        **Using it from your other apps**
+
+        Gluetun is reachable only from apps on this box, never from the internet:
+
+        - **HTTP proxy:** host `gluetun`, port `8888`. The username and password are in the
+          tile menu under **Credentials**. Example: `http://gluetun:<password>@gluetun:8888`.
+        - **Shadowsocks:** host `gluetun`, port `8388`, cipher `chacha20-ietf-poly1305`, the
+          password under **Credentials**.
+
+        An app that has a proxy setting (qBittorrent, the *arr apps, Prowlarr, …) can use the
+        HTTP proxy directly. If the tunnel drops, the kill switch blocks the traffic rather
+        than letting it out unprotected.
