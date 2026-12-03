@@ -1,0 +1,124 @@
+name: homarr
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  homarr:
+    image: ghcr.io/homarr-labs/homarr:v2.15.0
+    container_name: homarr
+    restart: unless-stopped
+    # No `user:`: the image's entrypoint starts as root only to chown /appdata,
+    # then drops to PUID:PGID (setpriv) for everything it runs.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Encrypts the integration credentials stored in the database. Generated once
+      # (x-compose-app.secrets) and kept in the app's .env, which is archived and
+      # restored with the data: losing it makes those credentials unreadable.
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
+      BASE_URL: ${APP_URL:-https://homarr-${APP_DOMAIN}}
+    expose:
+      - "7575"
+    volumes:
+      # Everything Homarr keeps: db/db.sqlite, redis/ dumps, trusted-certificates/.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/appdata:/appdata
+    cpu_shares: 90
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: homarr
+  webui_port: 7575
+  index: /
+  store_app_id: homarr
+  category: Utilities
+  tags: ["dashboard", "homepage", "utilities"]
+  developer: Homarr Labs
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Homarr
+  tagline:
+    en_us: A sleek, modern dashboard for your server
+  description:
+    en_us: |
+      Homarr is a customizable dashboard that brings all your self-hosted services together on one page. Build boards by drag and drop, add apps with their icons and live status, and place widgets for the time, weather, calendars, RSS feeds, media requests, downloads, DNS blocking statistics and more. Over 100 integrations (Sonarr, Radarr, Jellyfin, Plex, Pi-hole, AdGuard Home, Home Assistant, qBittorrent and many others) show live data from your apps, with their credentials stored encrypted.
+
+      This is Homarr v2, the current generation of the homarr-labs rewrite (v1 data upgrades in place). It is not compatible with data from the legacy Homarr 0.x.
+
+      Homarr has its own accounts: the first visit opens its onboarding, where you create the administrator. After that, signing in is required, and further users are created by the administrator (or through invites), never by open sign-up.
+
+      Docker integration (listing and controlling containers) is not enabled: this listing does not give Homarr the Docker socket.
+  tips:
+    before_install:
+      en_us: |
+        **First visit:** open Homarr right after installing. Its onboarding creates the administrator account (the first visitor claims it), then asks a few setup questions. After that, Homarr always asks you to sign in, and new users are added by the administrator under **Management > Users** (or by invite).
+
+        **Your encryption key** (`SECRET_ENCRYPTION_KEY`) is generated at install and kept in the app's settings. It encrypts the credentials of your integrations; keep it with your data.
+
+        Access via: `${APP_URL:-https://homarr-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: homarr
+  version: "2.15.0"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: homarr, name: homarr, upstream-port: 7575 }
+  # Created and owned by PUID:PGID before the first start (the entrypoint re-owns
+  # its subfolders on every start as well).
+  folders:
+    - path: /DATA/AppData/$AppID/appdata
+      user: $PUID
+      group: $PGID
+  secrets:
+    # 32 bytes hex-encoded = the 64 hex characters Homarr requires.
+    SECRET_ENCRYPTION_KEY: hex:32
+  title:
+    en_us: Homarr
+  tagline:
+    en_us: A sleek, modern dashboard for your server
+  description:
+    en_us: |
+      Homarr is a customizable dashboard that brings all your self-hosted services together on one page. Build boards by drag and drop, add apps with their icons and live status, and place widgets for the time, weather, calendars, RSS feeds, media requests, downloads, DNS blocking statistics and more. Over 100 integrations (Sonarr, Radarr, Jellyfin, Plex, Pi-hole, AdGuard Home, Home Assistant, qBittorrent and many others) show live data from your apps, with their credentials stored encrypted.
+
+      This is Homarr v2, the current generation of the homarr-labs rewrite (v1 data upgrades in place). It is not compatible with data from the legacy Homarr 0.x.
+
+      Homarr has its own accounts: the first visit opens its onboarding, where you create the administrator. After that, signing in is required, and further users are created by the administrator (or through invites), never by open sign-up.
+
+      Docker integration (listing and controlling containers) is not enabled: this listing does not give Homarr the Docker socket.
+  developer: Homarr Labs
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **First visit:** open Homarr right after installing. Its onboarding creates the administrator account (the first visitor claims it), then asks a few setup questions. After that, Homarr always asks you to sign in, and new users are added by the administrator under **Management > Users** (or by invite).
+
+      **Your encryption key** (`SECRET_ENCRYPTION_KEY`) is generated at install and kept in the app's settings. It encrypts the credentials of your integrations; keep it with your data.
+
+      Access via: `${APP_URL:-https://homarr-${APP_DOMAIN}}`
