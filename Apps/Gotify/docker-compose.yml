@@ -1,0 +1,125 @@
+name: gotify
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  gotify:
+    image: gotify/server:3.1.1
+    container_name: gotify
+    restart: unless-stopped
+    # The image runs as root; it only touches its own app folder.
+    networks:
+      - pcs
+    expose:
+      - "80" # web UI, REST API and the /stream websocket
+    volumes:
+      # gotify.db (users, applications, clients, messages), uploaded app images, plugins
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data
+    environment:
+      TZ: $TZ
+      # Gotify creates this admin account when it creates its database, on the first start only.
+      GOTIFY_DEFAULTUSER_NAME: admin
+      GOTIFY_DEFAULTUSER_PASS: ${GOTIFY_ADMIN_PASSWORD}
+      # Self-registration stays off (Gotify's default, stated so it cannot drift).
+      GOTIFY_REGISTRATION: "false"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: gotify
+  store_app_id: gotify
+  webui_port: 80
+  index: /
+  category: Utilities
+  developer: Gotify
+  tags: ["notifications", "push", "messaging"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Gotify
+  tagline:
+    en_us: A simple server for sending and receiving push messages
+  description:
+    en_us: &description |
+      **Your own push-notification server**
+
+      Gotify receives messages from your scripts, servers and apps over a simple REST API and delivers them in real time to the web UI and to the Gotify Android app over a websocket.
+
+      **What you can do:**
+      - Create an *application* for each sender and get a token it posts messages with
+      - Read, filter and delete messages per application in the web UI
+      - Connect clients (the web UI, the Android app, CLI tools) that receive messages live
+      - Manage users, and extend the server with plugins
+
+      Sending a message is one HTTP request, e.g. `curl "https://<your gotify address>/message?token=<app token>" -F "title=Hello" -F "message=World"`.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        The username (`admin`) and password are shown when you open the app (tile menu → Credentials). The password is set when Gotify first creates its database; if you change it in Gotify's settings, the Credentials dialog keeps showing the original one.
+
+        # Send your first message
+
+        1. In the web UI, open **Apps** → **Create application** and copy its token.
+        2. Post a message to `${APP_URL:-https://gotify-${APP_DOMAIN}}/message?token=<the token>`, for example:
+
+           `curl "${APP_URL:-https://gotify-${APP_DOMAIN}}/message?token=<the token>" -F "title=Hello" -F "message=World"`
+
+        # Phone
+
+        Install the Gotify app (Android, F-Droid or Google Play) and sign in with the server URL `${APP_URL:-https://gotify-${APP_DOMAIN}}` and your Gotify account.
+
+x-compose-app:
+  schema_version: 2
+  version: "3.1.1"
+  routes:
+    - { service: gotify, name: gotify, upstream-port: 80 }
+  id: gotify
+  title:
+    en_us: Gotify
+  tagline:
+    en_us: A simple server for sending and receiving push messages
+  description:
+    en_us: *description
+  developer: Gotify
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: "0"
+      group: "0"
+      mode: "0755"
+  secrets:
+    # Gotify reads GOTIFY_DEFAULTUSER_PASS when it creates its `admin` account on first start.
+    GOTIFY_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${GOTIFY_ADMIN_PASSWORD}
