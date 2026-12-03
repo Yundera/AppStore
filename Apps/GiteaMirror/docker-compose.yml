@@ -1,0 +1,139 @@
+name: giteamirror
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  giteamirror:
+    image: ghcr.io/raylabshq/gitea-mirror:v3.62.2
+    container_name: giteamirror
+    restart: unless-stopped
+    user: $PUID:$PGID
+    # As upstream ships it: the app needs no Linux capability.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - pcs
+    expose:
+      - "4321"
+    volumes:
+      # The SQLite database and everything else the app keeps.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data
+    environment:
+      TZ: $TZ
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "4321"
+      DATABASE_URL: file:data/gitea-mirror.db
+      BETTER_AUTH_SECRET: ${GITEAMIRROR_AUTH_SECRET}
+      ENCRYPTION_SECRET: ${GITEAMIRROR_ENCRYPTION_SECRET}
+      # Better Auth refuses a sign-in from an origin it does not know.
+      BETTER_AUTH_URL: ${APP_URL:-https://giteamirror-${APP_DOMAIN}}
+      BETTER_AUTH_TRUSTED_ORIGINS: ${APP_URLS:-https://giteamirror-${APP_DOMAIN}}
+      # Upstream's default, stated: once the first account exists, sign-up is refused.
+      AUTH_ALLOW_SIGNUP: "false"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: giteamirror
+  webui_port: 4321
+  index: /
+  store_app_id: giteamirror
+  category: Developer
+  developer: RayLabs
+  tags: ["git", "github", "gitea", "mirror", "backup"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+    - screenshot-4.png
+  title:
+    en_us: Gitea Mirror
+  tagline:
+    en_us: Mirror your GitHub repositories to your own Gitea
+  description:
+    en_us: &description |
+      **Keep a copy of your GitHub repositories on your own Gitea**
+
+      Gitea Mirror is a web app that automatically mirrors repositories from GitHub to a self-hosted Gitea instance, such as the Gitea app from this store.
+
+      **Key Features:**
+      - Mirror public, private and starred GitHub repositories
+      - Mirror whole organizations, keeping their structure
+      - Optionally mirror issues, pull requests, labels, milestones, releases and wikis
+      - Smart filtering of what gets mirrored
+      - Scheduled automatic syncing, with a dashboard and detailed activity logs
+
+      **What you need:** a GitHub account with a personal access token, and a Gitea instance with an access token. Both are entered in the app's Configuration page.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Getting started**
+
+        1. Open Gitea Mirror right after installing: **the first visit creates the administrator account**. After that, sign-up is closed and everyone lands on the login page.
+        2. In **Configuration**, under **Sources**, add GitHub with your username and a personal access token (classic, with the `repo` scope; add `read:org` to mirror organizations).
+        3. Under **Gitea Connection**, enter your Gitea username, server URL and an access token (in Gitea: Settings → Applications). With the **Gitea** app from this store on the same box, the URL `http://gitea:3000` reaches it directly.
+        4. Import your repositories and start mirroring, or turn on the schedule to keep them in sync.
+
+x-compose-app:
+  schema_version: 2
+  version: "3.62.2"
+  id: giteamirror
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: giteamirror, name: giteamirror, upstream-port: 4321, path: / }
+  title:
+    en_us: Gitea Mirror
+  tagline:
+    en_us: Mirror your GitHub repositories to your own Gitea
+  description:
+    en_us: *description
+  developer: RayLabs
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+    - screenshot-4.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # Developer tooling, and it works against the user's own GitHub account.
+  audience: technical
+  accounts:
+    - provider: github.com
+      url: https://github.com/
+  secrets:
+    GITEAMIRROR_AUTH_SECRET: hex:32
+    GITEAMIRROR_ENCRYPTION_SECRET: base64:36
+  # Created and owned by $PUID:$PGID before the first start: the image refuses to
+  # start on a data folder it cannot write.
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+      mode: "0750"
