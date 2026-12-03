@@ -1,0 +1,164 @@
+name: goaway
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  goaway:
+    image: pommee/goaway:0.63.17
+    container_name: goaway
+    restart: unless-stopped
+    # The image runs as root; it only touches its own app folder.
+    networks:
+      - pcs
+    expose:
+      - "8080" # dashboard and API
+      - "443"  # DNS-over-HTTPS (/dns-query), self-signed; the box's proxy terminates TLS
+    # Plain DNS (53/tcp+udp) is not published: on most boxes the port is taken by the
+    # host's own resolver or unreachable behind NAT, and on a public address it would be
+    # an open resolver. Devices use DNS-over-HTTPS instead (see tips). To serve plain DNS
+    # to your LAN, publish it bound to the box's LAN address in the app's override, e.g.:
+    # ports:
+    #   - "192.168.1.10:53:53/udp"   # DNS
+    #   - "192.168.1.10:53:53/tcp"   # DNS
+    volumes:
+      # settings.yaml (seeded) and the DoH certificate
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/app/config
+      # database.db: users, lists, query log, statistics
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data
+    environment:
+      TZ: $TZ
+      # Password of the `admin` account GoAway creates on its first start.
+      GOAWAY_PASSWORD: ${GOAWAY_ADMIN_PASSWORD}
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: goaway
+  store_app_id: goaway
+  webui_port: 8080
+  index: /
+  category: Network
+  developer: pommee
+  tags: ["dns", "adblock", "privacy"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: GoAway
+  tagline:
+    en_us: Lightweight DNS sinkhole that blocks ads and trackers
+  description:
+    en_us: &description |
+      **Block ads, trackers and malicious domains for every device, at the DNS level**
+
+      GoAway is a lightweight DNS sinkhole written in Go. Point a device's DNS at it and every app and browser on that device is filtered, with no client-side software.
+
+      **What you can do:**
+      - Block ads and trackers with blocklists, or your own blacklist and whitelist
+      - See which domains each client queries, and what was blocked, in real time
+      - Add local DNS records for your own hosts
+      - Choose the upstream resolvers GoAway forwards to
+
+      Your devices reach it over **DNS-over-HTTPS** at the app's own DNS address, so it works from anywhere, not only on your home network.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        The username (`admin`) and password are shown when you open the app (tile menu → Credentials).
+
+        # Use it from your devices
+
+        GoAway answers **DNS-over-HTTPS** on a second address of its own:
+
+        `${ROUTE_GOAWAY_DNS_URL:-https://goaway-dns-${APP_DOMAIN}}/dns-query`
+
+        - Browsers (Firefox, Chrome, Edge) accept that URL directly under *Secure DNS* / *Use secure DNS* with a custom provider.
+        - **Android** (Private DNS) and **iOS/macOS** take DNS-over-HTTPS through a profile or an app such as Intra or DNSCloak.
+
+        Queries then appear in the dashboard's **Logs**, and blocked domains are answered with `0.0.0.0`. Every DNS-over-HTTPS client is listed under the box's own proxy (`mesh-router-caddy`), because that is who connects to GoAway.
+
+        Plain DNS on port 53 is not published by default (see the comment in the compose file to serve it on your LAN).
+
+x-compose-app:
+  schema_version: 2
+  version: "0.63.17"
+  routes:
+    - { service: goaway, name: goaway, upstream-port: 8080 }
+    # DNS-over-HTTPS. GoAway only serves it over TLS, so the proxy talks HTTPS to the
+    # self-signed certificate the `doh-certificate` step generates.
+    - service: goaway
+      name: goaway-dns
+      upstream-port: 443
+      upstream-scheme: https
+      insecure-upstream: true
+  id: goaway
+  title:
+    en_us: GoAway
+  tagline:
+    en_us: Lightweight DNS sinkhole that blocks ads and trackers
+  description:
+    en_us: *description
+  developer: pommee
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: "0"
+      group: "0"
+      mode: "0755"
+    - path: /DATA/AppData/$AppID/config/tls
+      user: "0"
+      group: "0"
+      mode: "0700"
+    - path: /DATA/AppData/$AppID/data
+      user: "0"
+      group: "0"
+      mode: "0755"
+  secrets:
+    # GoAway reads GOAWAY_PASSWORD when it creates its `admin` account on first start.
+    GOAWAY_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${GOAWAY_ADMIN_PASSWORD}
+  steps:
+    # GoAway serves DNS-over-HTTPS only with a TLS keypair (seed/config/settings.yaml
+    # points at it). No `secrets:` generator produces a keypair, so it is generated here,
+    # in a pinned openssl image, and kept with the data: the guard is on the files, so a
+    # reinstall or restore over existing data keeps its certificate.
+    - name: doh-certificate
+      at: setup
+      run: always
+      script: |
+        [ -s "$APP_DIR/config/tls/key.pem" ] && [ -s "$APP_DIR/config/tls/cert.pem" ] && exit 0
+        docker run --rm --network none -v "$APP_DIR/config/tls:/tls" \
+          alpine/openssl:3.5.9 req -x509 -newkey rsa:2048 -nodes -days 3650 \
+          -subj /CN=goaway -keyout /tls/key.pem -out /tls/cert.pem

@@ -1,0 +1,40 @@
+# GoAway settings, seeded once (create-if-absent): GoAway rewrites this file whenever its
+# settings are saved from the dashboard, and that copy is kept.
+dns:
+  address: 0.0.0.0
+  # Docker's embedded resolver: used for reverse lookups of client hostnames.
+  gateway: 127.0.0.11:53
+  cacheTTL: 3600
+  udpSize: 512
+  # DNS-over-HTTPS (and DNS-over-TLS) with the keypair the `doh-certificate` step makes.
+  tls:
+    enabled: true
+    cert: /app/config/tls/cert.pem
+    key: /app/config/tls/key.pem
+  upstream:
+    preferred: 8.8.8.8:53
+    fallback:
+      - 1.1.1.1:53
+  resolution: {}
+  ports:
+    udptcp: 53
+    dot: 853
+    doh: 443
+api:
+  port: 8080
+  authentication: true
+  # Empty: GoAway generates its own signing key on first start and saves it here.
+  jwtSecret: ""
+  rateLimit:
+    enabled: true
+    maxTries: 5
+    window: 5
+logging:
+  enabled: true
+  level: 1
+misc:
+  # Updates come from the store, never from inside the container.
+  inAppUpdate: false
+  statisticsRetention: 7
+  dashboard: true
+  scheduledBlacklistUpdates: true
