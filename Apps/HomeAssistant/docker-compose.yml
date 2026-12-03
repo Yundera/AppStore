@@ -1,0 +1,140 @@
+name: homeassistant
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.11.3
+    container_name: homeassistant
+    restart: unless-stopped
+    # Runs as root (the image's default) and touches only its own app folder.
+    # No host network, no privileges and no /run/dbus or /etc/localtime mounts:
+    # the timezone comes from TZ, and discovery/Bluetooth are traded for isolation
+    # (see tips).
+    environment:
+      TZ: $TZ
+    volumes:
+      # All state: configuration.yaml, the user/auth store (.storage/), the
+      # recorder database, custom components and backups.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    expose:
+      - 8123
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: homeassistant
+  webui_port: 8123
+  index: /
+  store_app_id: homeassistant
+  category: Home Automation
+  tags: ["smart-home", "automation", "iot"]
+  developer: Home Assistant
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Home Assistant
+  tagline:
+    en_us: Open source home automation that puts local control and privacy first.
+    fr_fr: La domotique open source qui privilégie le contrôle local et la vie privée.
+  description:
+    en_us: Home Assistant is open source home automation that puts local control and privacy first. Connect thousands of devices and services, build automations and dashboards, and keep everything running on your own server. Powered by a worldwide community of tinkerers and DIY enthusiasts.
+    fr_fr: Home Assistant est une solution domotique open source qui privilégie le contrôle local et la vie privée. Connectez des milliers d'appareils et de services, créez des automatisations et des tableaux de bord, le tout sur votre propre serveur.
+  tips:
+    before_install:
+      en_us: |
+        **Getting started:** open Home Assistant after installation. The first visit runs its onboarding, where you create the owner account; from then on Home Assistant asks for that login, and new users can only be added by an administrator.
+
+        **Networking:** this listing runs Home Assistant on the box's internal network, without host networking or extra privileges. Cloud and IP-based integrations work normally; local auto-discovery (mDNS/UPnP) and Bluetooth do not, so add network devices by their IP address.
+
+        **Data:** configuration, users, history and backups are kept in `/DATA/AppData/homeassistant/config`.
+
+x-compose-app:
+  schema_version: 2
+  id: homeassistant
+  version: "2026.11.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. Home Assistant refuses proxied requests unless the proxy is
+  # trusted, which the `files` entry below sets up.
+  routes:
+    - { service: homeassistant, name: homeassistant, upstream-port: 8123 }
+  title:
+    en_us: Home Assistant
+  tagline:
+    en_us: Open source home automation that puts local control and privacy first.
+    fr_fr: La domotique open source qui privilégie le contrôle local et la vie privée.
+  description:
+    en_us: Home Assistant is open source home automation that puts local control and privacy first. Connect thousands of devices and services, build automations and dashboards, and keep everything running on your own server. Powered by a worldwide community of tinkerers and DIY enthusiasts.
+    fr_fr: Home Assistant est une solution domotique open source qui privilégie le contrôle local et la vie privée. Connectez des milliers d'appareils et de services, créez des automatisations et des tableaux de bord, le tout sur votre propre serveur.
+  developer: Home Assistant
+  category: Home Automation
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Getting started:** open Home Assistant after installation. The first visit runs its onboarding, where you create the owner account; from then on Home Assistant asks for that login, and new users can only be added by an administrator.
+
+      **Networking:** this listing runs Home Assistant on the box's internal network, without host networking or extra privileges. Cloud and IP-based integrations work normally; local auto-discovery (mDNS/UPnP) and Bluetooth do not, so add network devices by their IP address.
+
+      **Data:** configuration, users, history and backups are kept in `/DATA/AppData/homeassistant/config`.
+  # Home Assistant answers every request that comes through a reverse proxy with
+  # "400: Bad Request" unless the proxy is trusted. Since 2026.x the HTTP settings
+  # live in config/.storage/http (an `http:` block in configuration.yaml is a
+  # deprecated one-time import that reverts unless confirmed in the UI within five
+  # minutes), so the first install writes that store directly: the same defaults
+  # Home Assistant writes itself, plus X-Forwarded-For trusted from the private
+  # ranges the box's Docker networks use. Port 8123 is never published, so only the
+  # box's proxy and its other containers can reach it. `ensure: once` leaves it to
+  # Home Assistant afterwards (Settings > System > Network edits it).
+  files:
+    - path: /DATA/AppData/$AppID/config/.storage/http
+      ensure: once
+      mode: "0600"
+      content: |
+        {
+          "version": 3,
+          "minor_version": 1,
+          "key": "http",
+          "data": {
+            "stable": {
+              "server_port": 8123,
+              "cors_allowed_origins": ["https://cast.home-assistant.io"],
+              "use_x_forwarded_for": true,
+              "trusted_proxies": ["172.16.0.0/12", "10.0.0.0/8", "192.168.0.0/16"],
+              "login_attempts_threshold": -1,
+              "ip_ban_enabled": true,
+              "ssl_profile": "intermediate_v6",
+              "use_x_frame_options": true,
+              "created_at": "2026-12-03T00:00:00+00:00",
+              "error": null,
+              "error_message": null
+            },
+            "pending": null,
+            "yaml_migration_done": true
+          }
+        }
