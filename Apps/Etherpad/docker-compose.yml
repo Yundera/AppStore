@@ -1,0 +1,443 @@
+name: etherpad
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  etherpad:
+    image: etherpad/etherpad:3.3.22
+    container_name: etherpad
+    restart: unless-stopped
+    # The image's own user (etherpad, uid 5001, group 0), as upstream's compose runs it.
+    # It owns the image's pnpm store and home, which plugin checks write to at boot,
+    # so $PUID:$PGID would not start. It touches only its own app folder.
+    user: "5001:0"
+    environment:
+      TZ: $TZ
+      # SQLite in the bind-mounted var/, the image's documented single-container
+      # database (doc/docker.md). The default dirty-db is for testing only.
+      DB_TYPE: sqlite
+      DB_FILENAME: var/etherpad.sq3
+      # Etherpad's own login, on for every page: the browser asks for `user` (or
+      # `admin`) and the generated password. /admin always needs the admin account.
+      # Both passwords are read from the environment on every start; an empty one
+      # is refused by Etherpad, so a platform that ignores x-compose-app gets a
+      # closed app, never an open one.
+      REQUIRE_AUTHENTICATION: "true"
+      USER_PASSWORD: ${ETHERPAD_USER_PASSWORD}
+      ADMIN_PASSWORD: ${ETHERPAD_ADMIN_PASSWORD}
+      # Secrets of Etherpad's built-in OIDC clients (its HTTP API). The image
+      # defaults them to "admin" and "user"; give each install its own.
+      ADMIN_SECRET: ${ETHERPAD_OIDC_ADMIN_SECRET}
+      USER_SECRET: ${ETHERPAD_OIDC_USER_SECRET}
+      # Behind the platform's HTTPS proxy: secure cookies and the client's real IP.
+      TRUST_PROXY: "true"
+      # /stats and /stats/prometheus are served before the login check; keep them off.
+      ENABLE_METRICS: "false"
+      # Config comes from this environment. Edits in /admin's settings page would
+      # live in the container's settings.json and vanish on the next recreate,
+      # so the page is hidden.
+      SHOW_SETTINGS_IN_ADMIN_PAGE: "false"
+      # The store updates the image; Etherpad's own "update available" banner
+      # would ask for a docker pull the user cannot do here.
+      UPDATES_TIER: "off"
+    volumes:
+      # The SQLite database (every pad, revision, chat and author) and the
+      # installed-plugins list.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/var:/opt/etherpad-lite/var
+      # Plugins installed from /admin.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/plugins:/opt/etherpad-lite/src/plugin_packages
+    expose:
+      - 9001
+    healthcheck:
+      # /health is answered before the login check.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9001/health | grep -q pass || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: etherpad
+  webui_port: 9001
+  index: /
+  store_app_id: etherpad
+  category: Documents
+  tags: ["documents", "collaboration", "productivity"]
+  developer: The Etherpad Foundation
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Etherpad
+  tagline:
+    en_us: Write documents together, in real time.
+    ko_kr: 실시간으로 함께 쓰는 문서 편집기.
+    fr_fr: Écrivez des documents à plusieurs, en temps réel.
+    es_es: Escribe documentos en equipo, en tiempo real.
+    zh_cn: 多人实时协作编辑文档。
+  description:
+    en_us: |
+      **Etherpad** is an open-source collaborative editor: several people type in the same
+      document at once and everyone sees every change as it happens. It is the software
+      behind Framasoft's Framapad.
+
+      - **Real-time editing**: each author gets a color, so you see who wrote what
+      - **Chat** beside every pad
+      - **Time slider**: replay the whole history of a pad, author by author
+      - **Import and export**: HTML, plain text, Etherpad, Word (.docx) and PDF
+      - **Read-only links** to show a pad without letting people edit it
+      - **Plugins** from the admin page
+
+      **Who can open it:** every page is behind Etherpad's own sign-in. The login is
+      generated for this install and shown in the tile menu under Credentials; share
+      it only with the people you write with. Pads are stored in
+      `/DATA/AppData/etherpad/var`.
+    ko_kr: |
+      **Etherpad**는 오픈소스 공동 편집기입니다. 여러 사람이 같은 문서에 동시에 입력하고,
+      모든 변경이 바로 모두에게 보입니다. Framasoft의 Framapad가 이 소프트웨어로 돌아갑니다.
+
+      - **실시간 편집**: 작성자마다 색이 달라서 누가 무엇을 썼는지 보입니다
+      - 문서마다 **채팅**
+      - **타임 슬라이더**: 문서의 전체 이력을 처음부터 다시 재생
+      - **가져오기/내보내기**: HTML, 텍스트, Etherpad, Word(.docx), PDF
+      - 편집 없이 보기만 하는 **읽기 전용 링크**
+      - 관리자 페이지에서 **플러그인** 설치
+
+      **누가 열 수 있나요:** 모든 페이지가 Etherpad 자체 로그인 뒤에 있습니다. 로그인 정보는
+      설치할 때 생성되어 타일 메뉴의 Credentials에 표시됩니다. 함께 작업할 사람에게만
+      알려 주세요. 문서는 `/DATA/AppData/etherpad/var`에 저장됩니다.
+    fr_fr: |
+      **Etherpad** est un éditeur collaboratif open source : plusieurs personnes écrivent
+      dans le même document en même temps et chacun voit chaque modification en direct.
+      C'est le logiciel derrière le Framapad de Framasoft.
+
+      - **Édition en temps réel** : chaque auteur a sa couleur, on voit qui a écrit quoi
+      - **Discussion** à côté de chaque pad
+      - **Historique dynamique** : rejouez tout l'historique d'un pad
+      - **Import et export** : HTML, texte brut, Etherpad, Word (.docx) et PDF
+      - **Liens en lecture seule** pour montrer un pad sans le rendre modifiable
+      - **Plugins** depuis la page d'administration
+
+      **Qui peut l'ouvrir :** toutes les pages sont derrière la connexion d'Etherpad.
+      L'identifiant est généré pour cette installation et affiché dans le menu de la tuile,
+      sous Credentials ; ne le donnez qu'aux personnes avec qui vous écrivez. Les pads sont
+      stockés dans `/DATA/AppData/etherpad/var`.
+    es_es: |
+      **Etherpad** es un editor colaborativo de código abierto: varias personas escriben en
+      el mismo documento a la vez y todos ven cada cambio al instante. Es el software que
+      usa el Framapad de Framasoft.
+
+      - **Edición en tiempo real**: cada autor tiene un color, se ve quién escribió qué
+      - **Chat** junto a cada pad
+      - **Línea de tiempo**: reproduce todo el historial de un pad
+      - **Importar y exportar**: HTML, texto plano, Etherpad, Word (.docx) y PDF
+      - **Enlaces de solo lectura** para mostrar un pad sin permitir editarlo
+      - **Plugins** desde la página de administración
+
+      **Quién puede abrirlo:** todas las páginas están detrás del inicio de sesión de
+      Etherpad. El acceso se genera para esta instalación y aparece en el menú del icono,
+      en Credentials; compártelo solo con quienes escriben contigo. Los pads se guardan en
+      `/DATA/AppData/etherpad/var`.
+    zh_cn: |
+      **Etherpad** 是一款开源协作编辑器：多人同时在同一文档中输入，每个人都能实时看到所有修改。
+      Framasoft 的 Framapad 就是基于它构建的。
+
+      - **实时编辑**：每位作者一种颜色，谁写了什么一目了然
+      - 每个文档旁都有**聊天**
+      - **时间轴**：回放文档的完整编辑历史
+      - **导入导出**：HTML、纯文本、Etherpad、Word（.docx）和 PDF
+      - **只读链接**：展示文档但不允许编辑
+      - 在管理页面安装**插件**
+
+      **谁可以打开：** 所有页面都需要 Etherpad 自身的登录。登录信息在安装时生成，显示在磁贴菜单的
+      Credentials 中；只告诉与您一起写作的人。文档保存在 `/DATA/AppData/etherpad/var`。
+  tips:
+    before_install:
+      en_us: |
+        **Signing in:** your browser asks for a username and password. Use `user` and the
+        password from the tile menu → Credentials.
+
+        **Writing:** on the home page, press **New Pad**, or open a pad by its name.
+        Everything is saved as you type.
+
+        **Sharing:** send the pad's address (the share button in the toolbar) together with
+        the `user` login. That login opens every pad on this server, so give it only to
+        people you trust.
+
+        **Admin page:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) signs in
+        as `admin` with the admin password (Credentials): list and delete pads, install plugins.
+      ko_kr: |
+        **로그인:** 브라우저가 사용자 이름과 비밀번호를 묻습니다. `user`와 타일 메뉴 →
+        Credentials에 있는 비밀번호를 입력하세요.
+
+        **작성:** 첫 화면에서 **새 패드**를 누르거나, 이름으로 문서를 여세요.
+        입력하는 즉시 저장됩니다.
+
+        **공유:** 문서 주소(도구 모음의 공유 버튼)를 `user` 로그인 정보와 함께 보내세요.
+        이 로그인으로 이 서버의 모든 문서를 열 수 있으니 믿을 수 있는 사람에게만 알려 주세요.
+
+        **관리자 페이지:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin)에서
+        `admin`과 관리자 비밀번호(Credentials)로 로그인합니다. 문서 목록·삭제, 플러그인 설치.
+      fr_fr: |
+        **Connexion :** le navigateur demande un nom d'utilisateur et un mot de passe.
+        Utilisez `user` et le mot de passe du menu de la tuile → Credentials.
+
+        **Écrire :** sur la page d'accueil, cliquez sur **Nouveau bloc-notes**, ou ouvrez un pad
+        par son nom. Tout est enregistré au fil de la frappe.
+
+        **Partager :** envoyez l'adresse du pad (bouton de partage de la barre d'outils)
+        avec l'identifiant `user`. Il ouvre tous les pads de ce serveur : ne le donnez
+        qu'à des personnes de confiance.
+
+        **Administration :** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) se
+        connecte en `admin` avec le mot de passe admin (Credentials) : lister et supprimer
+        des pads, installer des plugins.
+      es_es: |
+        **Inicio de sesión:** el navegador pide un usuario y una contraseña. Usa `user` y
+        la contraseña del menú del icono → Credentials.
+
+        **Escribir:** en la página de inicio, pulsa **Nuevo pad**, o abre un pad por su
+        nombre. Todo se guarda mientras escribes.
+
+        **Compartir:** envía la dirección del pad (botón de compartir de la barra) junto con
+        el acceso `user`. Ese acceso abre todos los pads de este servidor: dalo solo a
+        personas de confianza.
+
+        **Administración:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) entra
+        como `admin` con la contraseña de administrador (Credentials): listar y borrar pads,
+        instalar plugins.
+      zh_cn: |
+        **登录：** 浏览器会要求输入用户名和密码。使用 `user` 和磁贴菜单 → Credentials 中的密码。
+
+        **写作：** 在首页点击**新记事本**，或按名称打开文档。输入内容会实时保存。
+
+        **分享：** 把文档地址（工具栏中的分享按钮）连同 `user` 登录信息一起发送。该登录可以打开
+        本服务器上的所有文档，请只告诉信任的人。
+
+        **管理页面：** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) 使用 `admin`
+        和管理员密码（Credentials）登录：列出和删除文档、安装插件。
+
+x-compose-app:
+  schema_version: 2
+  id: etherpad
+  version: "3.3.22"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: etherpad, name: etherpad, upstream-port: 9001 }
+  secrets:
+    # The everyday login (user `user`): opens and creates pads.
+    ETHERPAD_USER_PASSWORD: password:24
+    # The admin login (user `admin`): pads, plugins, /admin.
+    ETHERPAD_ADMIN_PASSWORD: password:24
+    # Etherpad's built-in OIDC client secrets (HTTP API); nobody types them.
+    ETHERPAD_OIDC_ADMIN_SECRET: alnum:32
+    ETHERPAD_OIDC_USER_SECRET: alnum:32
+  credentials:
+    - label:
+        en_us: Etherpad login
+      username: user
+      password: ${ETHERPAD_USER_PASSWORD}
+      note:
+        en_us: Your browser asks for it when you open the app. Give it to the people you write with; it opens every pad.
+      # Etherpad reads USER_PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+    - label:
+        en_us: Admin (/admin)
+      username: admin
+      password: ${ETHERPAD_ADMIN_PASSWORD}
+      note:
+        en_us: Etherpad's admin page, to list and delete pads and install plugins. Also opens pads.
+      # Read from ADMIN_PASSWORD on every start, like the user login.
+      change:
+        apply: env
+  # The container runs as 5001:0 and writes both; created with that owner before every up.
+  folders:
+    - path: /DATA/AppData/$AppID/var
+      user: "5001"
+      group: "0"
+    - path: /DATA/AppData/$AppID/plugins
+      user: "5001"
+      group: "0"
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Etherpad
+  tagline:
+    en_us: Write documents together, in real time.
+    ko_kr: 실시간으로 함께 쓰는 문서 편집기.
+    fr_fr: Écrivez des documents à plusieurs, en temps réel.
+    es_es: Escribe documentos en equipo, en tiempo real.
+    zh_cn: 多人实时协作编辑文档。
+  description:
+    en_us: |
+      **Etherpad** is an open-source collaborative editor: several people type in the same
+      document at once and everyone sees every change as it happens. It is the software
+      behind Framasoft's Framapad.
+
+      - **Real-time editing**: each author gets a color, so you see who wrote what
+      - **Chat** beside every pad
+      - **Time slider**: replay the whole history of a pad, author by author
+      - **Import and export**: HTML, plain text, Etherpad, Word (.docx) and PDF
+      - **Read-only links** to show a pad without letting people edit it
+      - **Plugins** from the admin page
+
+      **Who can open it:** every page is behind Etherpad's own sign-in. The login is
+      generated for this install and shown in the tile menu under Credentials; share
+      it only with the people you write with. Pads are stored in
+      `/DATA/AppData/etherpad/var`.
+    ko_kr: |
+      **Etherpad**는 오픈소스 공동 편집기입니다. 여러 사람이 같은 문서에 동시에 입력하고,
+      모든 변경이 바로 모두에게 보입니다. Framasoft의 Framapad가 이 소프트웨어로 돌아갑니다.
+
+      - **실시간 편집**: 작성자마다 색이 달라서 누가 무엇을 썼는지 보입니다
+      - 문서마다 **채팅**
+      - **타임 슬라이더**: 문서의 전체 이력을 처음부터 다시 재생
+      - **가져오기/내보내기**: HTML, 텍스트, Etherpad, Word(.docx), PDF
+      - 편집 없이 보기만 하는 **읽기 전용 링크**
+      - 관리자 페이지에서 **플러그인** 설치
+
+      **누가 열 수 있나요:** 모든 페이지가 Etherpad 자체 로그인 뒤에 있습니다. 로그인 정보는
+      설치할 때 생성되어 타일 메뉴의 Credentials에 표시됩니다. 함께 작업할 사람에게만
+      알려 주세요. 문서는 `/DATA/AppData/etherpad/var`에 저장됩니다.
+    fr_fr: |
+      **Etherpad** est un éditeur collaboratif open source : plusieurs personnes écrivent
+      dans le même document en même temps et chacun voit chaque modification en direct.
+      C'est le logiciel derrière le Framapad de Framasoft.
+
+      - **Édition en temps réel** : chaque auteur a sa couleur, on voit qui a écrit quoi
+      - **Discussion** à côté de chaque pad
+      - **Historique dynamique** : rejouez tout l'historique d'un pad
+      - **Import et export** : HTML, texte brut, Etherpad, Word (.docx) et PDF
+      - **Liens en lecture seule** pour montrer un pad sans le rendre modifiable
+      - **Plugins** depuis la page d'administration
+
+      **Qui peut l'ouvrir :** toutes les pages sont derrière la connexion d'Etherpad.
+      L'identifiant est généré pour cette installation et affiché dans le menu de la tuile,
+      sous Credentials ; ne le donnez qu'aux personnes avec qui vous écrivez. Les pads sont
+      stockés dans `/DATA/AppData/etherpad/var`.
+    es_es: |
+      **Etherpad** es un editor colaborativo de código abierto: varias personas escriben en
+      el mismo documento a la vez y todos ven cada cambio al instante. Es el software que
+      usa el Framapad de Framasoft.
+
+      - **Edición en tiempo real**: cada autor tiene un color, se ve quién escribió qué
+      - **Chat** junto a cada pad
+      - **Línea de tiempo**: reproduce todo el historial de un pad
+      - **Importar y exportar**: HTML, texto plano, Etherpad, Word (.docx) y PDF
+      - **Enlaces de solo lectura** para mostrar un pad sin permitir editarlo
+      - **Plugins** desde la página de administración
+
+      **Quién puede abrirlo:** todas las páginas están detrás del inicio de sesión de
+      Etherpad. El acceso se genera para esta instalación y aparece en el menú del icono,
+      en Credentials; compártelo solo con quienes escriben contigo. Los pads se guardan en
+      `/DATA/AppData/etherpad/var`.
+    zh_cn: |
+      **Etherpad** 是一款开源协作编辑器：多人同时在同一文档中输入，每个人都能实时看到所有修改。
+      Framasoft 的 Framapad 就是基于它构建的。
+
+      - **实时编辑**：每位作者一种颜色，谁写了什么一目了然
+      - 每个文档旁都有**聊天**
+      - **时间轴**：回放文档的完整编辑历史
+      - **导入导出**：HTML、纯文本、Etherpad、Word（.docx）和 PDF
+      - **只读链接**：展示文档但不允许编辑
+      - 在管理页面安装**插件**
+
+      **谁可以打开：** 所有页面都需要 Etherpad 自身的登录。登录信息在安装时生成，显示在磁贴菜单的
+      Credentials 中；只告诉与您一起写作的人。文档保存在 `/DATA/AppData/etherpad/var`。
+  developer: The Etherpad Foundation
+  category: Documents
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Signing in:** your browser asks for a username and password. Use `user` and the
+      password from the tile menu → Credentials.
+
+      **Writing:** on the home page, press **New Pad**, or open a pad by its name.
+      Everything is saved as you type.
+
+      **Sharing:** send the pad's address (the share button in the toolbar) together with
+      the `user` login. That login opens every pad on this server, so give it only to
+      people you trust.
+
+      **Admin page:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) signs in
+      as `admin` with the admin password (Credentials): list and delete pads, install plugins.
+    ko_kr: |
+      **로그인:** 브라우저가 사용자 이름과 비밀번호를 묻습니다. `user`와 타일 메뉴 →
+      Credentials에 있는 비밀번호를 입력하세요.
+
+      **작성:** 첫 화면에서 **새 패드**를 누르거나, 이름으로 문서를 여세요.
+      입력하는 즉시 저장됩니다.
+
+      **공유:** 문서 주소(도구 모음의 공유 버튼)를 `user` 로그인 정보와 함께 보내세요.
+      이 로그인으로 이 서버의 모든 문서를 열 수 있으니 믿을 수 있는 사람에게만 알려 주세요.
+
+      **관리자 페이지:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin)에서
+      `admin`과 관리자 비밀번호(Credentials)로 로그인합니다. 문서 목록·삭제, 플러그인 설치.
+    fr_fr: |
+      **Connexion :** le navigateur demande un nom d'utilisateur et un mot de passe.
+      Utilisez `user` et le mot de passe du menu de la tuile → Credentials.
+
+      **Écrire :** sur la page d'accueil, cliquez sur **Nouveau bloc-notes**, ou ouvrez un pad
+      par son nom. Tout est enregistré au fil de la frappe.
+
+      **Partager :** envoyez l'adresse du pad (bouton de partage de la barre d'outils)
+      avec l'identifiant `user`. Il ouvre tous les pads de ce serveur : ne le donnez
+      qu'à des personnes de confiance.
+
+      **Administration :** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) se
+      connecte en `admin` avec le mot de passe admin (Credentials) : lister et supprimer
+      des pads, installer des plugins.
+    es_es: |
+      **Inicio de sesión:** el navegador pide un usuario y una contraseña. Usa `user` y
+      la contraseña del menú del icono → Credentials.
+
+      **Escribir:** en la página de inicio, pulsa **Nuevo pad**, o abre un pad por su
+      nombre. Todo se guarda mientras escribes.
+
+      **Compartir:** envía la dirección del pad (botón de compartir de la barra) junto con
+      el acceso `user`. Ese acceso abre todos los pads de este servidor: dalo solo a
+      personas de confianza.
+
+      **Administración:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) entra
+      como `admin` con la contraseña de administrador (Credentials): listar y borrar pads,
+      instalar plugins.
+    zh_cn: |
+      **登录：** 浏览器会要求输入用户名和密码。使用 `user` 和磁贴菜单 → Credentials 中的密码。
+
+      **写作：** 在首页点击**新记事本**，或按名称打开文档。输入内容会实时保存。
+
+      **分享：** 把文档地址（工具栏中的分享按钮）连同 `user` 登录信息一起发送。该登录可以打开
+      本服务器上的所有文档，请只告诉信任的人。
+
+      **管理页面：** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) 使用 `admin`
+      和管理员密码（Credentials）登录：列出和删除文档、安装插件。
