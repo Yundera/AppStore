@@ -1,0 +1,140 @@
+name: healthchecks
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  healthchecks:
+    image: lscr.io/linuxserver/healthchecks:v5.0.3-ls374
+    container_name: healthchecks
+    restart: unless-stopped
+    # linuxserver image: starts as root for its init, then runs Healthchecks as
+    # $PUID:$PGID (the PUID/PGID variables below). It only touches its own app folder.
+    networks:
+      - pcs
+    expose:
+      - "8000" # web UI, ping endpoints (/ping/<uuid>) and REST API
+    volumes:
+      # hc.sqlite (accounts, projects, checks, ping history) and local_settings.py
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The address Healthchecks builds ping URLs, links and emails from.
+      SITE_ROOT: ${APP_URL:-https://healthchecks-${APP_DOMAIN}}
+      SITE_NAME: Healthchecks
+      # Every host the box serves the app at, plus loopback for the image's own
+      # readiness probe (curl http://127.0.0.1:8000/health).
+      ALLOWED_HOSTS: ${APP_HOSTS:-healthchecks-${APP_DOMAIN}},localhost,127.0.0.1
+      # Django signing key; set here so the image does not have to generate one.
+      SECRET_KEY: ${HEALTHCHECKS_SECRET_KEY}
+      # Created on every start if no account with this email exists yet.
+      SUPERUSER_EMAIL: admin@healthchecks.local
+      SUPERUSER_PASSWORD: ${HEALTHCHECKS_ADMIN_PASSWORD}
+      # Upstream defaults both to True: no public sign-up, no debug pages.
+      REGISTRATION_OPEN: "False"
+      DEBUG: "False"
+      # The image defaults to an IPv6 listener; the shared network is IPv4.
+      LISTEN_IPV6: "false"
+      GUNICORN_WORKERS: "2"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 90
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: healthchecks
+  store_app_id: healthchecks
+  webui_port: 8000
+  index: /
+  category: Monitoring
+  developer: Healthchecks
+  tags: ["monitoring", "cron", "alerts"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Healthchecks
+  tagline:
+    en_us: A watchdog for your cron jobs and scheduled tasks
+  description:
+    en_us: &description |
+      **Know when your cron jobs stop running**
+
+      Healthchecks is a watchdog for cron jobs, backups and any other scheduled task. Each check gets a unique ping URL; your job calls it when it runs. If a ping does not arrive on schedule, Healthchecks marks the check as down and alerts you.
+
+      **What you can do:**
+      - Create checks with a simple period or a cron expression, plus a grace time
+      - Ping from scripts with one HTTP request (`curl https://<your healthchecks address>/ping/<uuid>`), including start and failure signals and log output
+      - See each check's status, ping history and timing in the dashboard
+      - Get notified through webhooks, ntfy, Gotify, Telegram, Discord, Slack, Matrix, Apprise and many more integrations
+      - Organise checks into projects and use the REST API to manage them
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        Sign in with the email `admin@healthchecks.local` and the password shown when you open the app (tile menu → Credentials). Public sign-up is turned off. The account is created on the first start; if you change its password in Healthchecks (**Account** → **Account Settings**), the Credentials dialog keeps showing the original one.
+
+        # Your first check
+
+        1. Click **Add Check**, set its period and grace time.
+        2. Copy the check's ping URL (it starts with `${APP_URL:-https://healthchecks-${APP_DOMAIN}}/ping/`) and call it at the end of your job, for example in a crontab:
+
+           `0 3 * * * /usr/local/bin/backup.sh && curl -fsS -m 10 --retry 5 -o /dev/null <ping URL>`
+
+        3. Add a notification method under **Integrations** (email alerts need an SMTP server, which this listing does not configure; webhook, ntfy, Gotify, Telegram and similar integrations work without one).
+
+x-compose-app:
+  schema_version: 2
+  version: "5.0.3"
+  routes:
+    - { service: healthchecks, name: healthchecks, upstream-port: 8000 }
+  id: healthchecks
+  title:
+    en_us: Healthchecks
+  tagline:
+    en_us: A watchdog for your cron jobs and scheduled tasks
+  description:
+    en_us: *description
+  developer: Healthchecks
+  category: Monitoring
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    # Read by the image's init to create the admin account (first start only).
+    # alnum: the image splices the value into a quoted Python string.
+    HEALTHCHECKS_ADMIN_PASSWORD: alnum:24
+    # Django SECRET_KEY (sessions, signed tokens) - its own value, never the login.
+    HEALTHCHECKS_SECRET_KEY: alnum:50
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin@healthchecks.local
+      password: ${HEALTHCHECKS_ADMIN_PASSWORD}
