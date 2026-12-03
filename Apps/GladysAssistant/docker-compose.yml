@@ -1,0 +1,131 @@
+name: gladysassistant
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  gladysassistant:
+    image: gladysassistant/gladys:v5.3.6
+    container_name: gladysassistant
+    restart: unless-stopped
+    # Upstream's own `docker run` adds --privileged, --network=host, the Docker socket,
+    # /dev and /run/udev, so Gladys can drive USB dongles and start helper containers
+    # (Zigbee2mqtt, MQTT broker, Node-RED, Matterbridge). This listing grants none of
+    # them: Gladys runs unprivileged as the box user on the shared network, and the
+    # description says which integrations that leaves out.
+    user: "$PUID:$PGID"
+    networks:
+      - pcs
+    expose:
+      - "1080"
+    volumes:
+      # SQLite + DuckDB databases, uploaded files and local backups.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/var/lib/gladysassistant
+    environment:
+      NODE_ENV: production
+      TZ: $TZ
+      # An unprivileged process cannot bind the image's default port 80.
+      SERVER_PORT: "1080"
+      SQLITE_FILE_PATH: /var/lib/gladysassistant/gladys-production.db
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:1080/api/v1/ping', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: gladysassistant
+  webui_port: 1080
+  index: /login
+  category: Home Automation
+  developer: Gladys Assistant
+  store_app_id: gladysassistant
+  tags: ["home-automation", "smart-home", "iot"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Gladys Assistant
+  tagline:
+    en_us: Privacy-first, open-source home automation
+  description:
+    en_us: &description |
+      **Privacy-first, open-source home automation**
+
+      Gladys Assistant brings your connected devices, scenes and dashboards together in one place, running on your own box. Your data stays at home.
+
+      **Key Features:**
+      - Dashboards for your rooms, devices, sensors, cameras and charts
+      - Scenes: automate your home with triggers, conditions and actions
+      - Native integrations such as Philips Hue, Tasmota, Shelly, Sonos, Netatmo, Tuya, MQTT (with your own broker), cameras (RTSP), weather, calendars (CalDAV) and Telegram
+      - Energy monitoring and history
+      - Multi-user, with an admin account created on first visit
+
+      **What this listing does not include:** Gladys normally runs with full access to the host (privileged mode, host network, the Docker socket and USB devices). Here it runs unprivileged, so integrations that need a USB dongle (Zigbee, Z-Wave, Bluetooth) or that Gladys runs as extra Docker containers (Community integrations, the built-in Zigbee2mqtt, MQTT broker, Node-RED and Matterbridge) are not available, and local network discovery (mDNS) may not find every device. Native network and cloud integrations work normally.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Getting started**
+
+        1. Open Gladys from its tile.
+        2. Create your admin account on the first screen (**Create local account**). The first account is the administrator; once it exists, sign-up is closed and everyone must log in. Add other members from **Settings → Users**.
+        3. Add your devices from **Integrations**.
+
+        Gladys runs unprivileged here, without the Docker socket: USB dongles (Zigbee, Z-Wave, Bluetooth) and everything Gladys runs as its own Docker container are not available. That covers the **Community** integrations (installing one fails with "There was an error installing this integration") and the built-in Zigbee2mqtt, MQTT broker, Node-RED and Matterbridge setups. Native integrations that talk to devices over the network or the cloud work. To use MQTT, point the MQTT integration at an existing broker.
+
+x-compose-app:
+  schema_version: 2
+  version: "5.3.6"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    # Opens on /login: the SPA's other pages, opened signed-out, log failed token
+    # refreshes to the console before redirecting there. /login sends a first
+    # visitor on to the onboarding.
+    - { service: gladysassistant, name: gladysassistant, upstream-port: 1080, path: /login }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: gladysassistant
+  title:
+    en_us: Gladys Assistant
+  tagline:
+    en_us: Privacy-first, open-source home automation
+  description:
+    en_us: *description
+  developer: Gladys Assistant
+  category: Home Automation
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # Directories Maison creates and chowns to $PUID:$PGID before every `up`:
+  # Gladys runs as the box user and writes its databases here.
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
