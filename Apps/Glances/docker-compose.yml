@@ -1,0 +1,202 @@
+name: glances
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  glances:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: glances
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: glances
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "glances-backend"
+      BACKEND_PORT: "61208"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      # Without a value (a platform that ignores x-compose-app) the gate generates
+      # one and prints it in its log.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/glances/gate:/data
+    depends_on:
+      - glances-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout, and on the app's own
+      # network because that is where the backend lives.
+      - pcs
+      - glances-internal
+
+  glances-backend:
+    # Glances in web-server mode: the dashboard and its REST API on port 61208.
+    # It keeps no state (see rationale.md).
+    image: nicolargo/glances:4.5.9
+    container_name: glances-backend
+    restart: unless-stopped
+    expose:
+      - 61208
+    environment:
+      # -w: web server mode. No outbound version check against PyPI. Without the host's
+      # network namespace and filesystem, the network, fs and ip plugins would show only
+      # this container's own interface and bind files, so they are off (see rationale.md).
+      GLANCES_OPT: "-w --disable-check-update --disable-plugin network,fs,ip"
+      TZ: "${TZ:-UTC}"
+    # The host's PID namespace, so the process list shows the server's processes and
+    # not only this container's (upstream's documented `--pid host`). See rationale.md.
+    pid: host
+    # Every capability dropped: Glances only reads /proc and the Docker API.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      # Read-only Docker socket, for the containers plugin (upstream's documented
+      # mount). See rationale.md.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # App-private: reached only by the gate.
+      - glances-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the backend.
+  glances-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: glances
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["monitoring", "dashboard", "utilities"]
+  developer: nicolargo
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Glances
+  tagline:
+    en_us: Live system and container monitoring
+  description:
+    en_us: |
+      Glances is an open-source, cross-platform system monitor. Its web dashboard shows, live and on one page, how your server is doing: CPU and load, memory and swap, disk I/O, sensors, the processes running on the server, and every Docker container with its own CPU, memory, network and I/O use.
+
+      To see the server rather than only its own container, Glances shares the server's process list (host PID namespace) and gets **read-only** access to the Docker socket, which it uses to list containers and read their statistics. It runs with every Linux capability dropped and keeps no data of its own. It does not join the server's network or see its filesystems, so the host network and filesystem panels are turned off; disk space is shown on Maison's own dashboard. Access to the Docker socket is powerful, so the app is only reachable behind your server login (see rationale.md).
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Glances is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Host access:** Glances sees the server's processes and reads Docker container statistics through the Docker socket. It changes nothing and keeps no data of its own.
+
+        Access via: `${APP_URL:-https://glances-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: glances
+  version: "4.5.9"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: glances, name: glances, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Glances
+  tagline:
+    en_us: Live system and container monitoring
+  description:
+    en_us: |
+      Glances is an open-source, cross-platform system monitor. Its web dashboard shows, live and on one page, how your server is doing: CPU and load, memory and swap, disk I/O, sensors, the processes running on the server, and every Docker container with its own CPU, memory, network and I/O use.
+
+      To see the server rather than only its own container, Glances shares the server's process list (host PID namespace) and gets **read-only** access to the Docker socket, which it uses to list containers and read their statistics. It runs with every Linux capability dropped and keeps no data of its own. It does not join the server's network or see its filesystems, so the host network and filesystem panels are turned off; disk space is shown on Maison's own dashboard. Access to the Docker socket is powerful, so the app is only reachable behind your server login (see rationale.md).
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: nicolargo
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: |
+      **Sign-in:** Glances is protected by your server account (single sign-on).
+      On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Host access:** Glances sees the server's processes and reads Docker container statistics through the Docker socket. It changes nothing and keeps no data of its own.
+
+      Access via: `${APP_URL:-https://glances-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
