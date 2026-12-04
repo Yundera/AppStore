@@ -1,0 +1,340 @@
+name: kiwixserver
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  kiwixserver:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: kiwixserver
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: kiwixserver
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "kiwixserver-backend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/kiwixserver/gate:/data
+    depends_on:
+      - kiwixserver-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` because back-channel logout reaches it there; on the app's own
+      # network, where the router and the backend live.
+      - pcs
+      - kiwixserver-internal
+
+  kiwixserver-backend:
+    # kiwix-serve has no login of its own: it is reached only through the gate above
+    # (and, for its static PWA manifest and favicon alone, through the router below).
+    image: ghcr.io/kiwix/kiwix-serve:3.8.2
+    container_name: kiwixserver-backend
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # The image's start.sh serves `*.zim` given on the command line and exits when there
+    # is none. Instead, serve a library file that kiwix-serve reloads by itself
+    # (--monitorLibrary), and rebuild it whenever the ZIM folder changes, so ZIM files
+    # added or removed in /DATA/Media/Kiwix appear without a restart.
+    entrypoint: ["/usr/bin/dumb-init", "--", "/bin/sh", "/kiwix-library.sh"]
+    configs:
+      - source: kiwixserver-library
+        target: /kiwix-library.sh
+    expose:
+      - 8080
+    volumes:
+      # The ZIM files: a user folder, so they can be added with any file manager.
+      - ${DATA_ROOT:-/DATA}/Media/Kiwix:/data/zim
+      # The generated library.xml (rebuilt from the ZIM folder on every start).
+      - ${DATA_ROOT:-/DATA}/AppData/kiwixserver/library:/data/library
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      # App-private: reached only by the gate and the router, so it has no business on the
+      # shared network.
+      - kiwixserver-internal
+
+  # The app's own router: the only routed service. It sends exactly two static paths, the
+  # PWA manifest and the favicon, straight to kiwix-serve and everything else to the AppShield gate.
+  # Browsers fetch a <link rel="manifest"> without cookies, so behind the gate it was
+  # redirected to the SSO and blocked (a console error on every page). See rationale.md.
+  kiwixserver-router:
+    image: nginx:1.31.10-alpine
+    container_name: kiwixserver-router
+    restart: unless-stopped
+    depends_on:
+      - kiwixserver
+      - kiwixserver-backend
+    expose:
+      - 80
+    configs:
+      - source: kiwixserver-router
+        target: /etc/nginx/conf.d/default.conf
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - pcs
+      - kiwixserver-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between this app's own services.
+  kiwixserver-internal:
+    driver: bridge
+
+configs:
+  kiwixserver-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        # ZIM content (videos, large media) is streamed, not buffered.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate kiwixserver:80;
+        set $$app kiwixserver-backend:8080;
+
+        # The PWA manifest, and nothing else, bypasses the gate. nginx matches the
+        # normalised path exactly (dot segments and %-escapes resolved), and the URI
+        # sent on is fixed, so no other path can ride this location.
+        location = /skin/favicon/site.webmanifest {
+          limit_except GET { deny all; }
+          proxy_pass http://$$app/skin/favicon/site.webmanifest;
+        }
+
+        # The browser's default /favicon.ico (the reader page declares no icon link;
+        # kiwix-serve itself 302s it to /content/favicon.ico, a 404): the same static
+        # icon kiwix-serve's own pages link, fixed URI, GET only.
+        location = /favicon.ico {
+          limit_except GET { deny all; }
+          proxy_pass http://$$app/skin/favicon/favicon.ico;
+        }
+
+        # Every other path, including the gate's own /AppShield/ endpoints: through
+        # the SSO gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+  kiwixserver-library:
+    # `$$` is compose's escape for the shell's own `$`.
+    content: |
+      ZIM=/data/zim
+      LIB=/data/library/library.xml
+      # Kiwix's permanent link to the newest release of a small sample ZIM.
+      SAMPLE=devdocs_en_bash.zim
+      SAMPLE_URL=https://download.kiwix.org/zim/$$SAMPLE
+
+      # What the folder holds: every .zim with its size and mtime.
+      state() { find "$$ZIM" -type f -name '*.zim' -exec stat -c '%n %s %Y' {} + | sort; }
+
+      # Rebuild library.xml from scratch and swap it in atomically. A file still being
+      # copied is not a valid ZIM yet: it is skipped and picked up on a later pass.
+      build() {
+        printf '<library version="20110515">\n</library>\n' > "$$LIB.tmp"
+        find "$$ZIM" -type f -name '*.zim' | sort | while IFS= read -r f; do
+          kiwix-manage "$$LIB.tmp" add "$$f" >/dev/null 2>&1 || echo "Skipped (not a readable ZIM yet): $$f"
+        done
+        mv -f "$$LIB.tmp" "$$LIB"
+      }
+
+      # First start only: an empty folder gets a 0.5 MB sample (the Bash reference
+      # manual, from DevDocs) so there is something to read.
+      # It must open as a ZIM before it is kept;
+      # on any failure the library stays as it is and the next start tries again.
+      sample() {
+        [ -e /data/library/.sample-done ] && return 0
+        if [ -n "$$(find "$$ZIM" -type f -name '*.zim' | head -n 1)" ]; then
+          touch /data/library/.sample-done
+        elif wget -q -T 120 -O "$$ZIM/.$$SAMPLE.part" "$$SAMPLE_URL" &&
+             kiwix-manage /tmp/sample-check.xml add "$$ZIM/.$$SAMPLE.part" >/dev/null 2>&1; then
+          mv -f "$$ZIM/.$$SAMPLE.part" "$$ZIM/$$SAMPLE" && touch /data/library/.sample-done
+        else
+          rm -f "$$ZIM/.$$SAMPLE.part"
+          echo "Sample ZIM download failed; starting with an empty library."
+        fi
+        rm -f /tmp/sample-check.xml
+      }
+
+      build
+      kiwix-serve --port=8080 --monitorLibrary --skipInvalid --library "$$LIB" &
+      pid=$$!
+      # The server is up (with what the folder holds) while the sample downloads.
+      sample
+      build
+      last="$$(state)"
+      while kill -0 "$$pid" 2>/dev/null; do
+        sleep 30
+        now="$$(state)"
+        if [ "$$now" != "$$last" ]; then build; last="$$now"; fi
+      done
+      wait "$$pid"
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: kiwixserver-router
+  webui_port: 80
+  index: /
+  category: Learning
+  tags: ["offline", "wikipedia", "education"]
+  developer: Kiwix
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Kiwix Server
+  tagline:
+    en_us: Offline Wikipedia and other ZIM content, served on your network
+  description:
+    en_us: |
+      Kiwix Server (kiwix-serve) is a web server for hosting .zim files: compressed offline copies of Wikipedia, Wiktionary, Stack Exchange, Project Gutenberg, TED talks and thousands of other sites published by Kiwix. Browse, search and read them from any browser, with no internet connection needed once the files are on your server.
+
+      ZIM files are read from **/DATA/Media/Kiwix** (read and written by the app, as your user). Download the ones you want from https://library.kiwix.org and copy them into that folder with the Files app or any other file manager: the library picks them up within a minute, no restart needed. On first install, a 0.5 MB sample (the Bash reference manual, from DevDocs) is downloaded so the library is not empty; delete it whenever you like.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Kiwix Server is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Adding content:** download .zim files from https://library.kiwix.org and copy them into **/DATA/Media/Kiwix** with the Files app or any other file manager. New files appear in the library within a minute; a file still being copied is picked up once it is complete.
+
+        **Sample:** on first install a 0.5 MB sample (the Bash reference manual, from DevDocs) is downloaded into that folder. Delete it when you no longer want it; it is not downloaded again.
+
+        Access via: `${APP_URL:-https://kiwixserver-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: kiwixserver
+  version: "3.8.2"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: kiwixserver-router, name: kiwixserver, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Kiwix Server
+  tagline:
+    en_us: Offline Wikipedia and other ZIM content, served on your network
+  description:
+    en_us: |
+      Kiwix Server (kiwix-serve) is a web server for hosting .zim files: compressed offline copies of Wikipedia, Wiktionary, Stack Exchange, Project Gutenberg, TED talks and thousands of other sites published by Kiwix. Browse, search and read them from any browser, with no internet connection needed once the files are on your server.
+
+      ZIM files are read from **/DATA/Media/Kiwix** (read and written by the app, as your user). Download the ones you want from https://library.kiwix.org and copy them into that folder with the Files app or any other file manager: the library picks them up within a minute, no restart needed. On first install, a 0.5 MB sample (the Bash reference manual, from DevDocs) is downloaded so the library is not empty; delete it whenever you like.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: Kiwix
+  category: Learning
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Kiwix Server is protected by your server account (single sign-on).
+      On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Adding content:** download .zim files from https://library.kiwix.org and copy them into **/DATA/Media/Kiwix** with the Files app or any other file manager. New files appear in the library within a minute; a file still being copied is picked up once it is complete.
+
+      **Sample:** on first install a 0.5 MB sample (the Bash reference manual, from DevDocs) is downloaded into that folder. Delete it when you no longer want it; it is not downloaded again.
+
+      Access via: `${APP_URL:-https://kiwixserver-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/library
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Kiwix
+      user: $PUID
+      group: $PGID
