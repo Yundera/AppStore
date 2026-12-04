@@ -1,0 +1,206 @@
+name: kavita
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The app's own router, and the only routed service. It passes everything to
+  # Kavita, with one fix (see the config below).
+  kavita-router:
+    image: nginx:1.31.10-alpine
+    container_name: kavita-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: kavita-router
+        target: /etc/nginx/conf.d/default.conf
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+      - kavita-internal
+
+  kavita:
+    image: jvmilazz0/kavita:0.9.1
+    container_name: kavita
+    restart: unless-stopped
+    # The image runs as root by default; it runs fine as the box user, which owns
+    # its config folder and the library folders below.
+    user: "$PUID:$PGID"
+    environment:
+      TZ: $TZ
+    expose:
+      - 5000
+    volumes:
+      # appsettings.json, the database (users, progress, settings), covers, logs and backups.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/kavita/config
+      # The user's libraries. Kavita only reads them.
+      - ${DATA_ROOT:-/DATA}/Media/Books:/books:ro
+      - ${DATA_ROOT:-/DATA}/Media/Comics:/comics:ro
+      - ${DATA_ROOT:-/DATA}/Media/Manga:/manga:ro
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # App-private only: reached through the router.
+      - kavita-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  kavita-internal:
+    driver: bridge
+
+configs:
+  kavita-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Cover uploads and large book/archive downloads: no size cap, no buffering.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        # SignalR (/hubs/messages) runs over a websocket.
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$kavita kavita:5000;
+
+        # Every page probes the signed-in user's avatar and, for a user without one,
+        # Kavita answers 404 and the page falls back to an icon on the image's error.
+        # The browser logs that 404 as a console error on every page. A 204 has no
+        # image either, so the page falls back exactly the same, without the error.
+        location = /api/image/user-cover {
+          proxy_pass http://$$kavita;
+          proxy_intercept_errors on;
+          error_page 404 = @no-avatar;
+        }
+        location @no-avatar { return 204; }
+
+        location / { proxy_pass http://$$kavita; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: kavita-router
+  webui_port: 80
+  category: Media
+  tags: ["media", "books", "comics", "manga", "reader"]
+  developer: Kareadita
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  store_app_id: kavita
+  title:
+    en_us: Kavita
+  tagline:
+    en_us: A fast, feature-rich reading server for books, comics and manga
+  description:
+    en_us: |
+      Kavita is a fast, feature-rich, cross-platform reading server. Point it at your ebooks, comics and manga and read them in the browser on any device, with your progress kept on the server.
+
+      **Key features:**
+      • Reads EPUB, PDF, CBZ/CBR/CB7 archives and image folders in a web reader
+      • Libraries scanned and grouped into series, with covers and metadata from ComicInfo and EPUB files
+      • Reading progress, bookmarks, collections, reading lists and want-to-read, per user
+      • Several users, each with access to the libraries the admin chooses
+      • OPDS feed for e-reader apps
+
+      **Your files:** Kavita reads (never writes) `/DATA/Media/Books`, `/DATA/Media/Comics` and `/DATA/Media/Manga`. Its database, covers and settings stay in the app's own folder.
+  tips:
+    before_install:
+      en_us: |
+        **First visit:** Kavita asks you to register its **admin account** (username, email and password). Only this first account can be registered; afterwards everyone signs in, and further users are invited by the admin.
+        -----------------------------
+        **Libraries:** put books in `/DATA/Media/Books`, comics in `/DATA/Media/Comics` and manga in `/DATA/Media/Manga`, then in Kavita's **Server Settings › Libraries** add a library pointing at `/books`, `/comics` or `/manga`.
+x-compose-app:
+  schema_version: 2
+  version: "0.9.1"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: kavita-router, name: kavita, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: kavita
+  title:
+    en_us: Kavita
+  tagline:
+    en_us: A fast, feature-rich reading server for books, comics and manga
+  description:
+    en_us: |
+      Kavita is a fast, feature-rich, cross-platform reading server. Point it at your ebooks, comics and manga and read them in the browser on any device, with your progress kept on the server.
+
+      **Key features:**
+      • Reads EPUB, PDF, CBZ/CBR/CB7 archives and image folders in a web reader
+      • Libraries scanned and grouped into series, with covers and metadata from ComicInfo and EPUB files
+      • Reading progress, bookmarks, collections, reading lists and want-to-read, per user
+      • Several users, each with access to the libraries the admin chooses
+      • OPDS feed for e-reader apps
+
+      **Your files:** Kavita reads (never writes) `/DATA/Media/Books`, `/DATA/Media/Comics` and `/DATA/Media/Manga`. Its database, covers and settings stay in the app's own folder.
+  developer: Kareadita
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **First visit:** Kavita asks you to register its **admin account** (username, email and password). Only this first account can be registered; afterwards everyone signs in, and further users are invited by the admin.
+      -----------------------------
+      **Libraries:** put books in `/DATA/Media/Books`, comics in `/DATA/Media/Comics` and manga in `/DATA/Media/Manga`, then in Kavita's **Server Settings › Libraries** add a library pointing at `/books`, `/comics` or `/manga`.
+  # Created and owned by the box user before every start: Kavita runs as
+  # $PUID:$PGID and writes its config folder on first boot.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Media/Books
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Comics
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Manga
+      user: $PUID
+      group: $PGID
