@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   homeassistant:
-    image: ghcr.io/home-assistant/home-assistant:2026.11.3
+    image: ghcr.io/home-assistant/home-assistant:2026.12.0
     container_name: homeassistant
     restart: unless-stopped
     # Runs as root (the image's default) and touches only its own app folder.
@@ -76,7 +76,7 @@ x-casaos:
 x-compose-app:
   schema_version: 2
   id: homeassistant
-  version: "2026.11.3"
+  version: "2026.12.0"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. Home Assistant refuses proxied requests unless the proxy is
   # trusted, which the `files` entry below sets up.
