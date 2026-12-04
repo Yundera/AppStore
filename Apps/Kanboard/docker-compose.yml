@@ -1,0 +1,296 @@
+name: kanboard
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  kanboard:
+    # Official image: nginx + php-fpm + crond under s6 on Alpine. No `user:`: the
+    # entrypoint starts as root, generates a self-signed cert for its (unused) 443
+    # listener and chowns /var/www/app/data and /var/www/app/plugins to `nginx`;
+    # php-fpm and nginx then run as `nginx`. It touches only its own app folder.
+    image: kanboard/kanboard:v1.2.58
+    container_name: kanboard
+    restart: unless-stopped
+    networks:
+      - pcs
+    expose:
+      - "80"
+    environment:
+      TZ: $TZ
+      # SQLite is Kanboard's default database: data/db.sqlite, next to the
+      # attachments (data/files). Sessions are kept in the database too.
+      DB_DRIVER: sqlite
+    volumes:
+      # All of Kanboard's state: the SQLite database (projects, tasks, users,
+      # settings, sessions) and uploaded attachments.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data/:/var/www/app/data
+      # Plugins an administrator adds (the image declares this path a volume).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/plugins/:/var/www/app/plugins
+    # The image also declares /etc/nginx/ssl a volume. It only holds the
+    # self-signed cert the entrypoint regenerates when it is missing, for a 443
+    # listener nothing routes to, so it lives in memory instead of an anonymous
+    # volume.
+    tmpfs:
+      - /etc/nginx/ssl
+    healthcheck:
+      # Kanboard's own health endpoint: 200 once PHP answers and the database opens.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost/healthcheck.php || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "1.2.58"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: kanboard, name: kanboard, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: kanboard
+  title: &title
+    en_us: Kanboard
+  tagline: &tagline
+    en_us: Simple Kanban boards to organize projects and tasks
+    ko_kr: 프로젝트와 할 일을 정리하는 간단한 칸반 보드
+    zh_cn: 用简单的看板管理项目和任务
+    fr_fr: Des tableaux Kanban simples pour organiser vos projets et vos taches
+    es_es: Tableros Kanban sencillos para organizar proyectos y tareas
+  description: &description
+    en_us: |
+      **Visual project management, without the clutter**
+
+      Kanboard is a free, open-source project management tool built around the Kanban method: every project is a board, every task a card you drag from column to column as the work moves on. It is the software behind Framasoft's *Framaboard*, and it stays deliberately small and fast.
+
+      **What you can do:**
+      - Create projects with their own columns (Backlog, Ready, Work in progress, Done, or your own)
+      - Add tasks with descriptions in Markdown, due dates, assignees, colors, tags, subtasks, comments and attachments
+      - Drag and drop cards, limit work in progress per column, and split the board into swimlanes
+      - Switch a project between board, list, calendar and Gantt views, and search with filters
+      - Automate routine moves with automatic actions, follow analytics (cumulative flow, lead and cycle time)
+      - Invite people and give each one access to specific projects
+
+      **Ready to use:** Kanboard is private as shipped: sign in as `admin` with the password shown when you open the app. Everything is stored in the app's own folder.
+    ko_kr: |
+      **복잡하지 않은 시각적 프로젝트 관리**
+
+      Kanboard는 칸반 방식을 중심으로 만든 무료 오픈소스 프로젝트 관리 도구입니다. 프로젝트마다 보드가 하나 있고, 할 일은 카드가 되어 작업이 진행될 때마다 열에서 열로 끌어 옮깁니다. Framasoft의 *Framaboard*가 바로 이 소프트웨어이며, 일부러 가볍고 빠르게 유지되고 있습니다.
+
+      **할 수 있는 것:**
+      - 프로젝트마다 원하는 열 구성 (Backlog, Ready, Work in progress, Done 또는 직접 정의)
+      - 할 일에 Markdown 설명, 마감일, 담당자, 색상, 태그, 하위 작업, 댓글, 첨부 파일 추가
+      - 카드 끌어서 옮기기, 열마다 진행 중 작업 수 제한, 스윔레인으로 보드 나누기
+      - 보드, 목록, 캘린더, 간트 보기 전환과 필터 검색
+      - 자동 액션으로 반복 작업 자동화, 누적 흐름·리드 타임·사이클 타임 분석
+      - 사람을 초대하고 프로젝트별로 접근 권한 부여
+
+      **바로 사용 가능:** Kanboard는 기본적으로 비공개입니다. 앱을 열 때 표시되는 비밀번호로 `admin` 계정에 로그인하세요. 모든 데이터는 앱 전용 폴더에 저장됩니다.
+    zh_cn: |
+      **简洁的可视化项目管理**
+
+      Kanboard 是一款围绕看板方法打造的免费开源项目管理工具：每个项目是一块看板，每个任务是一张卡片，随着工作推进在列之间拖动。Framasoft 的 *Framaboard* 正是基于它，并且一直保持小巧快速。
+
+      **您可以做的事:**
+      - 为每个项目设置自己的列（Backlog、Ready、Work in progress、Done 或自定义）
+      - 为任务添加 Markdown 描述、截止日期、负责人、颜色、标签、子任务、评论和附件
+      - 拖放卡片，按列限制进行中的任务数，并用泳道划分看板
+      - 在看板、列表、日历和甘特图视图之间切换，并用过滤器搜索
+      - 用自动动作处理重复操作，查看累积流图、前置时间和周期时间分析
+      - 邀请成员，并为每个人分配可访问的项目
+
+      **开箱即用:** Kanboard 默认是私密的：打开应用时使用显示的密码以 `admin` 登录。所有数据都保存在应用自己的文件夹中。
+    fr_fr: |
+      **La gestion de projet visuelle, sans le superflu**
+
+      Kanboard est un outil de gestion de projet libre et gratuit construit autour de la methode Kanban : chaque projet est un tableau, chaque tache une carte que l'on fait glisser de colonne en colonne a mesure que le travail avance. C'est le logiciel derriere le *Framaboard* de Framasoft, volontairement leger et rapide.
+
+      **Ce que vous pouvez faire:**
+      - Creer des projets avec leurs propres colonnes (Backlog, Ready, Work in progress, Done, ou les votres)
+      - Ajouter des taches avec description en Markdown, echeance, responsable, couleur, tags, sous-taches, commentaires et pieces jointes
+      - Glisser-deposer les cartes, limiter le travail en cours par colonne et decouper le tableau en couloirs
+      - Passer d'une vue tableau a une vue liste, calendrier ou Gantt, et rechercher avec des filtres
+      - Automatiser les deplacements courants avec les actions automatiques, suivre les statistiques (flux cumule, delais)
+      - Inviter des personnes et donner a chacune l'acces a des projets precis
+
+      **Pret a l'emploi:** Kanboard est prive par defaut : connectez-vous en `admin` avec le mot de passe affiche a l'ouverture de l'application. Tout est stocke dans le dossier de l'application.
+    es_es: |
+      **Gestion visual de proyectos, sin complicaciones**
+
+      Kanboard es una herramienta de gestion de proyectos libre y gratuita basada en el metodo Kanban: cada proyecto es un tablero y cada tarea una tarjeta que se arrastra de columna en columna a medida que avanza el trabajo. Es el software detras de *Framaboard* de Framasoft, y se mantiene ligero y rapido a proposito.
+
+      **Lo que puedes hacer:**
+      - Crear proyectos con sus propias columnas (Backlog, Ready, Work in progress, Done o las tuyas)
+      - Anadir tareas con descripcion en Markdown, fecha limite, responsable, color, etiquetas, subtareas, comentarios y adjuntos
+      - Arrastrar y soltar tarjetas, limitar el trabajo en curso por columna y dividir el tablero en carriles
+      - Cambiar entre vista de tablero, lista, calendario y Gantt, y buscar con filtros
+      - Automatizar movimientos habituales con acciones automaticas y seguir estadisticas (flujo acumulado, tiempos de ciclo)
+      - Invitar personas y dar a cada una acceso a proyectos concretos
+
+      **Listo para usar:** Kanboard es privado por defecto: inicia sesion como `admin` con la contrasena que se muestra al abrir la app. Todo se guarda en la carpeta propia de la app.
+  developer: Kanboard
+  category: Project Management
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app and sign in as `admin` with the password Maison shows (also in the tile menu under **Credentials**). Kanboard's well-known default password is replaced before the app first starts, so it never works on this server.
+
+      **Private by default:** visitors who are not signed in only see the login page, and there is no self-registration. To work with someone, create an account for them under **Settings (avatar menu) > Users Management**, then add them to a project under the project's **Permissions**.
+
+      **First board:** click **New project**, give it a name, and the board opens with default columns. Use the **+** in a column header to add a task, and drag cards to move them.
+
+      **Email** is not configured, so Kanboard sends no notifications; everything else works without it.
+
+      **Your data** (database and attachments) is stored in `/DATA/AppData/kanboard/data`.
+    ko_kr: |
+      **로그인:** 앱을 열고 Maison이 보여주는 비밀번호로 `admin` 계정에 로그인하세요 (타일 메뉴의 **Credentials**에서도 확인 가능). 널리 알려진 Kanboard 기본 비밀번호는 앱이 처음 시작되기 전에 바뀌므로 이 서버에서는 절대 통하지 않습니다.
+
+      **기본은 비공개:** 로그인하지 않은 방문자는 로그인 페이지만 보며, 자체 회원가입은 없습니다. 다른 사람과 함께 쓰려면 **Settings (아바타 메뉴) > Users Management**에서 계정을 만들고, 프로젝트의 **Permissions**에서 프로젝트에 추가하세요.
+
+      **첫 보드:** **New project**를 눌러 이름을 정하면 기본 열이 있는 보드가 열립니다. 열 머리글의 **+**로 할 일을 추가하고, 카드를 끌어서 옮기세요.
+
+      **이메일**은 설정되어 있지 않아 알림 메일은 보내지 않습니다. 나머지 기능은 모두 이메일 없이 동작합니다.
+
+      **데이터 저장 위치** (데이터베이스와 첨부 파일): `/DATA/AppData/kanboard/data`
+    zh_cn: |
+      **登录:** 打开应用，使用 Maison 显示的密码以 `admin` 登录（也可在磁贴菜单的 **Credentials** 中查看）。Kanboard 众所周知的默认密码在应用首次启动前就已被替换，因此在本服务器上永远无效。
+
+      **默认私密:** 未登录的访客只能看到登录页面，且没有自助注册。要与他人协作，请在 **Settings（头像菜单）> Users Management** 中为其创建账户，然后在项目的 **Permissions** 中把他加入项目。
+
+      **第一块看板:** 点击 **New project** 并命名，看板会带着默认列打开。用列标题上的 **+** 添加任务，拖动卡片即可移动。
+
+      **邮件** 未配置，因此 Kanboard 不发送通知；其他功能都无需邮件即可使用。
+
+      **数据存放位置**（数据库和附件）：`/DATA/AppData/kanboard/data`
+    fr_fr: |
+      **Connexion:** ouvrez l'application et connectez-vous en `admin` avec le mot de passe affiche par Maison (aussi dans le menu de la tuile, sous **Credentials**). Le mot de passe par defaut bien connu de Kanboard est remplace avant le premier demarrage, il ne fonctionne donc jamais sur ce serveur.
+
+      **Prive par defaut:** les visiteurs non connectes ne voient que la page de connexion, et il n'y a pas d'inscription libre. Pour travailler avec quelqu'un, creez-lui un compte sous **Settings (menu de l'avatar) > Users Management**, puis ajoutez-le a un projet dans les **Permissions** du projet.
+
+      **Premier tableau:** cliquez sur **New project**, donnez-lui un nom, et le tableau s'ouvre avec des colonnes par defaut. Le **+** dans l'en-tete d'une colonne ajoute une tache ; faites glisser les cartes pour les deplacer.
+
+      **L'e-mail** n'est pas configure : Kanboard n'envoie pas de notifications, tout le reste fonctionne sans.
+
+      **Vos donnees** (base de donnees et pieces jointes) sont stockees dans `/DATA/AppData/kanboard/data`.
+    es_es: |
+      **Inicio de sesion:** abre la app e inicia sesion como `admin` con la contrasena que muestra Maison (tambien en el menu del icono, en **Credentials**). La conocida contrasena por defecto de Kanboard se reemplaza antes del primer arranque, asi que nunca funciona en este servidor.
+
+      **Privado por defecto:** los visitantes sin sesion solo ven la pagina de inicio de sesion y no hay registro libre. Para trabajar con alguien, crea su cuenta en **Settings (menu del avatar) > Users Management** y anadelo a un proyecto en sus **Permissions**.
+
+      **Primer tablero:** pulsa **New project**, ponle un nombre y el tablero se abre con columnas por defecto. El **+** de la cabecera de una columna anade una tarea; arrastra las tarjetas para moverlas.
+
+      **El correo** no esta configurado, asi que Kanboard no envia notificaciones; todo lo demas funciona sin el.
+
+      **Tus datos** (base de datos y adjuntos) se guardan en `/DATA/AppData/kanboard/data`.
+  secrets:
+    # The administrator's login. Kanboard is its only user of it.
+    KANBOARD_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${KANBOARD_ADMIN_PASSWORD}
+      note:
+        en_us: Kanboard's administrator. If you change the password inside Kanboard instead of here, this one stops working.
+      # A script, not env: Kanboard keeps the password hashed in its own database.
+      # The change goes through Kanboard's documented CLI (`cli user:reset-password`)
+      # in the running container, as `nginx` (the owner of the database). The CLI
+      # asks for the password and its confirmation on stdin, so both lines are piped
+      # in from the variable, which reaches the container with the bare `-e` and
+      # never appears on a command line. The CLI exits 0 even when it refuses, so
+      # success is read from its output.
+      change:
+        apply: script
+        script: |
+          out=$(compose exec -T -u nginx -e KANBOARD_ADMIN_PASSWORD kanboard sh -c \
+            'printf "%s\n%s\n" "$KANBOARD_ADMIN_PASSWORD" "$KANBOARD_ADMIN_PASSWORD" | php /var/www/app/cli user:reset-password admin' 2>&1)
+          echo "$out"
+          case "$out" in *"Password updated successfully"*) ;; *) exit 1 ;; esac
+  # Created before every up with the owner the image's entrypoint gives them anyway
+  # (`chown -R nginx:nginx`; nginx is 100:101 in both the amd64 and arm64 images),
+  # so the setup step below can write data/ as that user before the container ever
+  # starts, and a running container keeps write access to its database directory.
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: "100"
+      group: "101"
+    - path: /DATA/AppData/$AppID/plugins
+      user: "100"
+      group: "101"
+  steps:
+    # Kanboard creates its database on first use with the account admin / admin.
+    # This step creates the database itself, before the web server ever starts,
+    # and sets the administrator's password with Kanboard's own CLI
+    # (`cli user:reset-password`), so the default login never exists on a running
+    # server: there is no window, and nothing to wait for.
+    #
+    # `setup`, so a failure is fatal and the app does not start. Guarded on the
+    # data: once data/db.sqlite exists the database belongs to the user and is left
+    # alone (a reinstall over restored data keeps its own password). A run that
+    # fails removes the database it just created, so the next up starts clean.
+    #
+    # Runs the app's own pinned image with no network, as `nginx` (100:101): the
+    # user that owns every file under data/ (the image's entrypoint enforces it on
+    # each start, and `folders` above creates the folder with that owner). The
+    # password reaches the container with the bare `-e` and the CLI on stdin, never
+    # on a command line. The CLI exits 0 even when it refuses, so success is
+    # checked twice: its own message, then the stored hash must verify the
+    # generated password (one hash verifies one password, so the default one is
+    # gone).
+    - name: admin-password
+      at: setup
+      run: always
+      images: [kanboard/kanboard:v1.2.58]
+      script: |
+        [ -e "$APP_DIR/data/db.sqlite" ] && exit 0
+        docker run --rm -i --network none --user 100:101 --entrypoint sh -e KANBOARD_ADMIN_PASSWORD \
+          -v "$APP_DIR/data:/var/www/app/data" \
+          kanboard/kanboard:v1.2.58 -s <<'SH'
+        set -e
+        cd /var/www/app
+        fail() { echo "$1" >&2; rm -f data/db.sqlite data/db.sqlite-journal; exit 1; }
+        out=$(printf '%s\n%s\n' "$KANBOARD_ADMIN_PASSWORD" "$KANBOARD_ADMIN_PASSWORD" | php cli user:reset-password admin 2>&1) || fail "$out"
+        case "$out" in *"Password updated successfully"*) ;; *) fail "user:reset-password: $out" ;; esac
+        php -r 'require "app/common.php"; $u = $container["userModel"]->getByUsername("admin"); exit($u && password_verify(getenv("KANBOARD_ADMIN_PASSWORD"), $u["password"]) ? 0 : 1);' \
+          || fail "the stored admin password does not match the generated one"
+        SH
+
+x-casaos:
+  store_app_id: kanboard
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: Kanboard
+  category: Project Management
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: kanboard
+  webui_port: 80
+  index: /
