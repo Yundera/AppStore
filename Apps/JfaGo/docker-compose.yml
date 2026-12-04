@@ -1,0 +1,247 @@
+name: jfago
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  jfago-router:
+    # In-app router (see configs below): plain proxy to jfa-go, plus one status fix.
+    image: nginx:1.31.10-alpine
+    container_name: jfago-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: jfago-router
+        target: /etc/nginx/nginx.conf
+      - source: jfago-router-js
+        target: /etc/nginx/jfago-router.js
+    depends_on:
+      - jfago
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - pcs
+
+  jfago:
+    # jfa-go v0.6.0. Upstream publishes no version tags on Docker Hub (only latest,
+    # unstable, testing), so the release is pinned by its multi-arch index digest.
+    image: hrfee/jfa-go@sha256:701cfca823f9278b65f4cf7706b0c7f89b3be33e17ca077f11d89dc119e9f307
+    container_name: jfago
+    restart: unless-stopped
+    environment:
+      TZ: $TZ
+    expose:
+      - 8056
+    volumes:
+      # config.ini, the user/invite database and jfa-go's other state (`-data /data`).
+      # The image runs as root and touches only this folder.
+      - ${DATA_ROOT:-/DATA}/AppData/jfago/data:/data
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # Not routed (the router is), but on `pcs` to reach the Jellyfin it manages
+      # by container name: http://jellyfin:8096.
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+
+configs:
+  jfago-router:
+    # The whole nginx.conf, so it can load njs (in the image) for the restart wait.
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      load_module modules/ngx_http_js_module.so;
+
+      user nginx;
+      worker_processes auto;
+      error_log /var/log/nginx/error.log notice;
+      pid /run/nginx.pid;
+
+      events { worker_connections 1024; }
+
+      http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+        access_log /var/log/nginx/access.log;
+        sendfile on;
+        keepalive_timeout 65;
+
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        resolver_timeout 2s;
+        js_fetch_timeout 2s;
+        js_import router from /etc/nginx/jfago-router.js;
+
+        map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+        # The client is the LAST X-Forwarded-For entry, the one the platform proxy
+        # appended; earlier entries are whatever the client sent.
+        map $$http_x_forwarded_for $$client_ip {
+          "~(?:^|,)\s*(?<last>[^,\s]+)\s*$$" $$last;
+          default $$remote_addr;
+        }
+
+        server {
+          listen 80;
+          absolute_redirect off;
+
+          client_max_body_size 0;
+          proxy_request_buffering off;
+          proxy_buffering off;
+          proxy_read_timeout 3600s;
+
+          proxy_http_version 1.1;
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Real-IP $$client_ip;
+          proxy_set_header X-Forwarded-For $$client_ip;
+          proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+          proxy_set_header X-Forwarded-Host $$http_host;
+          proxy_set_header Upgrade $$http_upgrade;
+          proxy_set_header Connection $$connection_upgrade;
+
+          set $$app jfago:8056;
+
+          location = /_router/health { access_log off; return 204; }
+
+          # jfa-go restarts itself (when the setup wizard finishes, and on some
+          # settings changes), and for a few seconds nothing answers. A GET or HEAD
+          # that lands in that window waits for it (router.wait) instead of failing
+          # with 502.
+          location / {
+            proxy_pass http://$$app;
+            error_page 502 = @wait;
+          }
+          location @wait { js_content router.wait; }
+          location @app { proxy_pass http://$$app; }
+
+          # Every admin and My Account page load first asks to refresh a saved session.
+          # With none (no cookie, an expired one, or one revoked by Logout) jfa-go answers
+          # 4xx, which the browser logs as an error on the login page. The page treats any
+          # non-200 answer as "show the login form", so those answers become 204 (no
+          # session). A valid session still gets jfa-go's own 200 and token.
+          location ~ ^/(my/)?token/refresh$$ {
+            # A refresh replayed after the restart wait (@refresh) still maps 4xx to 204.
+            recursive_error_pages on;
+            proxy_intercept_errors on;
+            error_page 400 401 403 404 = @no_session;
+            error_page 502 = @wait;
+            proxy_pass http://$$app;
+          }
+          location @refresh {
+            proxy_intercept_errors on;
+            error_page 400 401 403 404 = @no_session;
+            proxy_pass http://$$app;
+          }
+          location @no_session { return 204; }
+        }
+      }
+
+  jfago-router-js:
+    content: |
+      // Called on a 502 from jfa-go, i.e. while it restarts. Waits for it to answer
+      // again (up to ~15 s), then replays the request. Only GET and HEAD are
+      // replayed; anything else, or a jfa-go still down, gets the 502.
+      async function wait(r) {
+        if (r.method === 'GET' || r.method === 'HEAD') {
+          for (let i = 0; i < 30; i++) {
+            await new Promise((done) => setTimeout(done, 500));
+            try {
+              await ngx.fetch('http://' + r.variables.app + '/', { method: 'HEAD' });
+            } catch (e) {
+              continue;
+            }
+            r.internalRedirect(/token\/refresh$$/.test(r.uri) ? '@refresh' : '@app');
+            return;
+          }
+        }
+        r.return(502);
+      }
+      export default { wait };
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: jfago-router
+  webui_port: 80
+  index: /
+  category: Media
+  tags: ["media", "jellyfin", "users"]
+  developer: hrfee
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  title:
+    en_us: jfa-go
+  tagline:
+    en_us: Invite-based user management for Jellyfin
+  description:
+    en_us: &desc |
+      jfa-go is a user management app for Jellyfin (and Emby, with fewer features). Instead of creating every account by hand, you send people an invite link: they pick their own username and password on a sign-up page, and jfa-go creates the Jellyfin account with the settings and library access of a profile you chose. It also lets you manage existing users in bulk (enable, disable, expire, delete), apply settings or homescreen layouts from one user to many, let users reset their own password, and notify them by email, Discord, Telegram or Matrix.
+
+      jfa-go needs a Jellyfin server to manage. Install Jellyfin from the App Store first; jfa-go reaches it at `http://jellyfin:8096` on the same server.
+
+      The first visit opens jfa-go's setup wizard, which connects it to Jellyfin and sets the admin login. Once that is done, the admin pages require a login. Invite links you create are public pages on purpose: anyone holding one can create an account, so share them only with the people you mean to invite.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Before you start:** jfa-go manages a Jellyfin server. Install **Jellyfin** from the App Store and finish its own setup (create its admin account) first.
+
+        **First visit = setup:** open jfa-go right after install. Its setup wizard asks:
+        - **External jfa-go URL** (General page): `${APP_URL:-https://jfago-${APP_DOMAIN}}`
+        - **Admin login:** choose *Authorize with Jellyfin* to sign in with your Jellyfin admin account, or set a separate jfa-go username and password.
+        - **Jellyfin server:** server type *Jellyfin*, address `http://jellyfin:8096`, and your Jellyfin admin username and password. Use *Test connection*, then continue.
+          *Server Address (External)* is optional: your Jellyfin address as users open it, so new users are sent there after signing up.
+
+        The other pages (Ombi/Jellyseerr, messages, password rules…) can be left as they are and changed later in Settings. When the wizard finishes, reload the page and sign in. Until the wizard is completed, whoever opens jfa-go first sets it up, so do it right away.
+
+        **Invites:** create them on the *Invites* tab and share the link; each link is a public sign-up page limited by the number of uses and the expiry you set.
+
+x-compose-app:
+  schema_version: 2
+  id: jfago
+  version: "0.6.0"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: jfago-router, name: jfago, upstream-port: 80 }
+  # Shown beside Jellyfin, the app it manages.
+  parent: jellyfin
+  title:
+    en_us: jfa-go
+  tagline:
+    en_us: Invite-based user management for Jellyfin
+  description:
+    en_us: *desc
+  developer: hrfee
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  links:
+    - name:
+        en_us: Documentation
+      url: https://wiki.jfa-go.com
