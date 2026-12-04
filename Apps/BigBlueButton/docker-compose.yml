@@ -369,7 +369,7 @@ services:
   # 3479, not the standard 3478: Nextcloud Talk publishes 3478, and the two must coexist.
   # It relays only to LiveKit, inside the app network; every other peer is denied.
   bigbluebutton-coturn:
-    image: coturn/coturn:4.18.0-alpine
+    image: coturn/coturn:4.19.2-alpine
     container_name: bigbluebutton-coturn
     restart: unless-stopped
     cpu_shares: 80
@@ -395,7 +395,7 @@ services:
       - bigbluebutton
 
   bigbluebutton-redis:
-    image: redis:8.10.3-alpine
+    image: redis:8.12.0-alpine
     container_name: bigbluebutton-redis
     restart: unless-stopped
     cpu_shares: 70
@@ -839,8 +839,8 @@ configs:
 
       keep-address-family
 
+      # DTLS is off unless --dtls is given (coturn 4.18 removed the no-dtls flag).
       no-tls
-      no-dtls
 
       no-multicast-peers
       no-tcp-relay
