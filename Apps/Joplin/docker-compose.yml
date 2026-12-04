@@ -1,0 +1,161 @@
+name: joplin
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  joplin:
+    # Joplin Server, the official image (multi-arch index: amd64 + arm64). It runs as
+    # its own non-root user and keeps no state on disk: with the default
+    # STORAGE_DRIVER (Type=Database) every note, attachment, account and session is
+    # in PostgreSQL below. It creates the schema itself on first start.
+    image: joplin/server:3.7.6
+    container_name: joplin
+    restart: unless-stopped
+    networks:
+      - joplin-internal
+      - pcs
+    expose:
+      - "22300"
+    environment:
+      APP_PORT: "22300"
+      # The address Joplin builds its links from, and the sync URL the Joplin apps use.
+      APP_BASE_URL: ${APP_URL:-https://joplin-${APP_DOMAIN}}
+      # Only read when the database is first created: the password of the built-in
+      # administrator admin@localhost, instead of Joplin's well-known "admin".
+      DEFAULT_ADMIN_PASSWORD: $JOPLIN_ADMIN_PASSWORD
+      # Closed: nobody can create an account on their own (Joplin's default, stated
+      # here). The administrator adds users under Admin > Users.
+      SIGNUP_ENABLED: "false"
+      # Disables Joplin's start-up clock check against pool.ntp.org (UDP 123), which
+      # a box without outbound NTP fails; the host keeps its own clock in sync.
+      MAX_TIME_DRIFT: "0"
+      DB_CLIENT: pg
+      POSTGRES_HOST: joplin-db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DATABASE: joplin
+      POSTGRES_USER: joplin
+      POSTGRES_PASSWORD: $JOPLIN_DB_PASSWORD
+    depends_on:
+      joplin-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+  joplin-db:
+    # No `user:`: the postgres entrypoint starts as root, owns its data directory and
+    # runs the server as `postgres`. It touches only its own app folder.
+    image: postgres:17.12-alpine3.24
+    container_name: joplin-db
+    restart: unless-stopped
+    networks:
+      - joplin-internal
+    environment:
+      POSTGRES_USER: joplin
+      POSTGRES_PASSWORD: $JOPLIN_DB_PASSWORD
+      POSTGRES_DB: joplin
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U joplin -d joplin"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  joplin-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "3.7.6"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI, and also the address the Joplin
+  # desktop and mobile apps synchronise with.
+  routes:
+    - { service: joplin, name: joplin, upstream-port: 22300 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: joplin
+  title: &title
+    en_us: Joplin
+  tagline: &tagline
+    en_us: Note taking and to-do application with synchronisation
+  description: &description
+    en_us: |
+      **Your own sync server for Joplin notes**
+
+      Joplin is a free, open-source note taking and to-do application. This is Joplin Server, its synchronisation server: point the Joplin desktop, mobile and terminal apps at it and your notebooks, notes, to-dos and attachments stay in sync across all your devices, stored on your own server instead of a third-party cloud.
+
+      **What you can do:**
+      - Synchronise Joplin on Windows, macOS, Linux, Android and iOS through your own server
+      - Publish a note as a public web page, and share notebooks with other users of the server
+      - Create accounts for family or team members and set their storage limits
+      - Manage users, see their usage and check the server's status from the web admin panel
+
+      **Ready to use:** open the app and sign in as the administrator with the email and password shown when you open it. Nobody can create an account on their own. Notes are written in the Joplin apps (from joplinapp.org), connected to this server with **Joplin Server** as their synchronisation target. Everything is stored in the app's own folder.
+  developer: Laurent Cozic
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app and sign in with the email `admin@localhost` and the password Maison shows (also in the tile menu under **Credentials**). The email is only the administrator's login name; both can be changed under **Your profile**. Joplin shows a reminder that "the default admin password has not been changed": that password is the one generated for this install, not a shared default, and you can close the reminder.
+
+      **Syncing your notes:** install Joplin from joplinapp.org on your computer or phone. In **Settings > Synchronisation**, choose **Joplin Server** as the target, enter this app's address (the one in your browser's address bar) as the server URL, and sign in with your Joplin Server email and password.
+
+      **More users:** nobody can create an account on their own. Add accounts under **Admin > Users**.
+
+      **Your data:** notes, attachments and accounts are all stored in the database in `/DATA/AppData/joplin/db`.
+  secrets:
+    # Internal: only Joplin talks to its database.
+    JOPLIN_DB_PASSWORD: alnum:32
+    # The administrator's login.
+    JOPLIN_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin@localhost
+      password: ${JOPLIN_ADMIN_PASSWORD}
+      note:
+        en_us: Joplin Server's administrator, created with this password when the app is first installed. Sign in with this email address. If you change the password inside Joplin, this one stops working.
+
+x-casaos:
+  store_app_id: joplin
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: Laurent Cozic
+  category: Productivity
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: joplin
+  webui_port: 22300
+  index: /
