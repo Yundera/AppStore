@@ -41,7 +41,7 @@ services:
     logging: *logging
 
   piwigo-db:
-    image: mariadb:11.8.9
+    image: mariadb:11.8.10
     container_name: piwigo-db
     restart: unless-stopped
     command: >
