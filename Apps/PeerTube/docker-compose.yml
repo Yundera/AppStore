@@ -1,0 +1,331 @@
+name: peertube
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  peertube:
+    # PeerTube's own production image (Framasoft); v8.3.2-trixie is a multi-arch index
+    # (amd64 + arm64). It starts as root, re-owns /data and /config to its `peertube`
+    # user (999) and drops to it with gosu, so it only ever touches its own app folder.
+    # Run without the upstream nginx/certbot containers, as its docker guide allows when
+    # another proxy is in front: PeerTube serves the web client, the API, the video files
+    # and the WebTorrent tracker websocket itself on 9000, behind the PCS HTTPS proxy.
+    image: chocobozzz/peertube:v8.3.2-trixie
+    container_name: peertube
+    restart: unless-stopped
+    networks:
+      - peertube-internal
+      # The route's service, and the way to the PCS SMTP relay (`smtp`).
+      - pcs
+    expose:
+      - "9000"
+    # No `ports:`. Live streaming (RTMP, 1935/tcp) is off by default and stays
+    # unpublished: see tips.
+    environment:
+      # The host PeerTube builds every URL at. Its login only hands out the web client's
+      # OAuth credentials to a request whose Host is exactly this name
+      # (/api/v1/oauth-clients/local), so it must be the address the tile opens. It is
+      # also written into the ActivityPub identity of every account, channel and video
+      # it creates: see rationale.md before changing the box's address. HTTPS on 443 is
+      # already the image's default (webserver.https/port in its docker config), and its
+      # trust_proxy (loopback, linklocal, uniquelocal) covers the PCS proxy on the
+      # private docker network, so the client address and scheme come through.
+      PEERTUBE_WEBSERVER_HOSTNAME: ${APP_HOST:-peertube-${APP_DOMAIN}}
+      PEERTUBE_SECRET: $PEERTUBE_SECRET
+      PEERTUBE_DB_HOSTNAME: peertube-db
+      PEERTUBE_DB_PORT: "5432"
+      PEERTUBE_DB_NAME: peertube
+      PEERTUBE_DB_USERNAME: peertube
+      PEERTUBE_DB_PASSWORD: $PEERTUBE_DB_PASSWORD
+      PEERTUBE_DB_SSL: "false"
+      PEERTUBE_REDIS_HOSTNAME: peertube-redis
+      PEERTUBE_REDIS_PORT: "6379"
+      # The administrator `root` is created on the first start with this password
+      # (documented: support/doc/production.md, "Administrator"). Read only while the
+      # database has no user, so a restored backup keeps its own accounts.
+      PT_INITIAL_ROOT_PASSWORD: $PEERTUBE_ROOT_PASSWORD
+      # Required: the image's docker config leaves it null and the root account is
+      # created with it. A login name, not a mailbox (see tips).
+      PEERTUBE_ADMIN_EMAIL: admin@${APP_DOMAIN}
+      # Email - delivered via the PCS-bundled SMTP relay (no auth, port 587, plain).
+      # Nothing the app needs to start or to be used by the administrator depends on
+      # it: mail is sent by background jobs, so where there is no relay a message
+      # fails in the log and nothing else breaks.
+      PEERTUBE_SMTP_HOSTNAME: smtp
+      PEERTUBE_SMTP_PORT: "587"
+      PEERTUBE_SMTP_TLS: "false"
+      PEERTUBE_SMTP_DISABLE_STARTTLS: "true"
+      PEERTUBE_SMTP_FROM: noreply@${APP_DOMAIN}
+      # Everything else stays at PeerTube's defaults on purpose, so the owner can change
+      # it from Administration > Settings > Configuration (environment variables would override the
+      # admin page): sign-ups closed (signup.enabled: false), live streaming off,
+      # transcoding on with HLS at the original resolution only, 1 thread, 1 job at a
+      # time - light enough for a small box.
+    volumes:
+      # Every video, thumbnail, caption, avatar, torrent, plugin and log (the image's
+      # storage paths, all under /data).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data
+      # local-production.json: what the administrator changes in Administration >
+      # Settings > Configuration is written here.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    depends_on:
+      peertube-db:
+        condition: service_healthy
+      peertube-redis:
+        condition: service_healthy
+    healthcheck:
+      # PeerTube's ping route: answers once migrations are done and the server listens.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:9000/api/v1/ping || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # The first start creates the schema (slow on a small arm64 box).
+      start_period: 300s
+    deploy:
+      resources:
+        limits:
+          # Node server plus ffmpeg transcoding of uploads.
+          memory: 2G
+    # Interactive app with heavy background work (transcoding).
+    cpu_shares: 70
+    logging: *logging
+
+  peertube-db:
+    # No `user:`: the postgres entrypoint starts as root, owns its data directory and
+    # runs the server as `postgres`. It touches only its own app folder.
+    image: postgres:17.12-alpine
+    container_name: peertube-db
+    restart: unless-stopped
+    networks:
+      - peertube-internal
+    environment:
+      POSTGRES_USER: peertube
+      POSTGRES_PASSWORD: $PEERTUBE_DB_PASSWORD
+      POSTGRES_DB: peertube
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U peertube -d peertube"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+  peertube-redis:
+    # Job queues (transcoding, federation, emails) and sessions. Its snapshots are
+    # kept so pending jobs survive a restart. The entrypoint starts as root, owns
+    # /data and runs the server as `redis`.
+    image: redis:8.12.0-alpine
+    container_name: peertube-redis
+    restart: unless-stopped
+    networks:
+      - peertube-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 50
+    logging: *logging
+
+networks:
+  peertube-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "8.3.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: peertube, name: peertube, upstream-port: 9000 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: peertube
+  title: &title
+    en_us: PeerTube
+  tagline: &tagline
+    en_us: Your own video platform, free and federated alternative to YouTube
+    ko_kr: YouTube를 대신하는 나만의 연합형 무료 동영상 플랫폼
+    fr_fr: Votre propre plateforme video, alternative libre et federee a YouTube
+  description: &description
+    en_us: |
+      **Host and share your videos, on your own server**
+
+      PeerTube is a free, open-source video platform made by Framasoft. Upload your videos, organise them in channels and playlists, and share them with a link or an embed, without ads, tracking or a recommendation algorithm deciding who sees them. It is federated (ActivityPub): other PeerTube instances and the wider fediverse (Mastodon and others) can follow your channels and comment on your public videos.
+
+      **What you can do:**
+      - Upload videos (MP4, WebM, MKV, MOV and more) and audio files; PeerTube converts them for smooth streaming in any browser
+      - Organise videos in channels and playlists, with captions, chapters, thumbnails and tags
+      - Publish each video as public, unlisted (only people with the link), private or internal
+      - Embed the player in other websites, and offer downloads
+      - Let viewers help stream popular videos to each other (peer-to-peer in the browser)
+      - Follow other PeerTube instances so their videos show up on yours
+
+      **Ready to use:** sign in as `root` with the password shown when you open the app. Nobody can create an account on their own; public videos you publish are meant to be watched by anyone with the link. Everything is stored in the app's own folder.
+    ko_kr: |
+      **내 서버에서 동영상을 올리고 공유하기**
+
+      PeerTube는 Framasoft가 만든 무료 오픈소스 동영상 플랫폼입니다. 동영상을 올리고 채널과 재생목록으로 정리해서 링크나 임베드로 공유할 수 있습니다. 광고, 추적, 누가 볼지 정하는 추천 알고리즘이 없습니다. 연합형(ActivityPub)이라 다른 PeerTube 인스턴스와 페디버스(Mastodon 등)에서 내 채널을 팔로우하고 공개 동영상에 댓글을 달 수 있습니다.
+
+      **할 수 있는 것:**
+      - 동영상(MP4, WebM, MKV, MOV 등)과 오디오 파일 업로드. 어떤 브라우저에서도 부드럽게 재생되도록 PeerTube가 변환합니다
+      - 자막, 챕터, 썸네일, 태그를 붙여 채널과 재생목록으로 정리
+      - 동영상마다 공개, 링크 공유 전용(링크를 아는 사람만), 비공개, 내부 공개 중 선택
+      - 다른 웹사이트에 플레이어 임베드, 다운로드 제공
+      - 인기 동영상은 시청자끼리 브라우저에서 P2P로 나눠 스트리밍
+      - 다른 PeerTube 인스턴스를 팔로우해 그 동영상도 내 인스턴스에 표시
+
+      **바로 사용 가능:** 앱을 열 때 표시되는 비밀번호로 `root` 계정에 로그인하세요. 아무도 스스로 계정을 만들 수 없습니다. 게시한 공개 동영상은 링크를 가진 누구나 볼 수 있도록 만든 것입니다. 모든 데이터는 앱 전용 폴더에 저장됩니다.
+    fr_fr: |
+      **Hebergez et partagez vos videos, sur votre propre serveur**
+
+      PeerTube est une plateforme video libre et gratuite creee par Framasoft. Envoyez vos videos, rangez-les en chaines et en listes de lecture, et partagez-les par un lien ou une integration, sans publicite, sans pistage et sans algorithme de recommandation qui decide qui les voit. Elle est federee (ActivityPub) : les autres instances PeerTube et le fediverse (Mastodon et d'autres) peuvent suivre vos chaines et commenter vos videos publiques.
+
+      **Ce que vous pouvez faire:**
+      - Envoyer des videos (MP4, WebM, MKV, MOV et d'autres) et des fichiers audio ; PeerTube les convertit pour une lecture fluide dans tout navigateur
+      - Ranger les videos en chaines et listes de lecture, avec sous-titres, chapitres, miniatures et tags
+      - Publier chaque video en public, non listee (seulement avec le lien), privee ou interne
+      - Integrer le lecteur dans d'autres sites, et proposer le telechargement
+      - Laisser les spectateurs s'aider a diffuser les videos populaires (pair-a-pair dans le navigateur)
+      - Suivre d'autres instances PeerTube pour voir leurs videos sur la votre
+
+      **Pret a l'emploi:** connectez-vous en `root` avec le mot de passe affiche a l'ouverture de l'application. Personne ne peut creer de compte de lui-meme ; les videos publiques que vous publiez sont faites pour etre vues par toute personne qui a le lien. Tout est stocke dans le dossier de l'application.
+  developer: Framasoft
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  # Sum of the service limits (~2.75G: PeerTube with transcoding, PostgreSQL, Redis)
+  # plus headroom; transcoding is CPU-bound.
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app, click **Login** and sign in as `root` with the password Maison shows (also in the tile menu under **Credentials**). The account's email `admin@<your domain>` is not a mailbox: to receive PeerTube's notifications, change it to your real address under **My account > Settings** (PeerTube confirms the new address by email).
+
+      **First video:** click **Publish** (top right), drop a video file, fill in the title and choose who can see it, then publish. PeerTube converts the video in the background before it plays everywhere; on a small server this takes a while (roughly as long as the video, or more). The progress is under **Administration > Settings > System > Local jobs**. More resolutions and faster conversion can be turned on under **Administration > Settings > Configuration > VOD**, at the cost of more CPU and disk.
+
+      **Public by design:** like any PeerTube instance, the home page, the search, and the channels and videos you publish as **public** can be watched by anyone, and other fediverse servers can fetch them. Unlisted, private and internal videos, your library and everything you manage stay behind the login. Nobody can create an account on their own: sign-ups are closed. To let people in, create their accounts under **Administration > Overview > Users**, or open sign-ups (optionally with approval) under **Administration > Settings > Configuration > General**.
+
+      **Live streaming** is off. It needs the RTMP port (1935/tcp), which this app does not publish.
+
+      **Email** goes through the server's built-in SMTP relay; nothing you need to sign in or publish depends on it.
+
+      **Your data:** videos and files are stored in `/DATA/AppData/peertube/data`, the database in `/DATA/AppData/peertube/db`, and the settings you change in `/DATA/AppData/peertube/config`. PeerTube writes its address into every account, channel and video it creates, so keep the app on the address it was first opened at.
+    ko_kr: |
+      **로그인:** 앱을 열고 **Login**을 눌러 Maison이 보여주는 비밀번호로 `root` 계정에 로그인하세요 (타일 메뉴의 **Credentials**에서도 확인 가능). 계정 이메일 `admin@<내 도메인>`은 실제 메일함이 아닙니다. PeerTube 알림을 받으려면 **My account > Settings**에서 실제 이메일 주소로 바꾸세요 (새 주소는 이메일로 확인합니다).
+
+      **첫 동영상:** 오른쪽 위 **Publish**를 눌러 동영상 파일을 끌어다 놓고, 제목과 공개 범위를 정한 뒤 게시하세요. PeerTube가 백그라운드에서 동영상을 변환한 뒤에 어디서나 재생됩니다. 작은 서버에서는 시간이 걸립니다 (대략 동영상 길이만큼 또는 그 이상). 진행 상황은 **Administration > Settings > System > Local jobs**에서 볼 수 있습니다. 해상도 추가와 더 빠른 변환은 **Administration > Settings > Configuration > VOD**에서 켤 수 있지만 CPU와 디스크를 더 씁니다.
+
+      **원래 공개되는 앱:** 다른 PeerTube 인스턴스처럼 홈 화면, 검색, **공개**로 게시한 채널과 동영상은 누구나 볼 수 있고 다른 페디버스 서버도 가져갈 수 있습니다. 링크 공유 전용·비공개·내부 공개 동영상, 내 라이브러리, 관리 화면은 모두 로그인 뒤에 있습니다. 가입은 닫혀 있어 아무도 스스로 계정을 만들 수 없습니다. 다른 사람을 들이려면 **Administration > Overview > Users**에서 계정을 만들어 주거나, **Administration > Settings > Configuration > General**에서 가입을 여세요 (승인제로도 가능).
+
+      **라이브 스트리밍**은 꺼져 있습니다. RTMP 포트(1935/tcp)가 필요한데 이 앱은 그 포트를 열지 않습니다.
+
+      **이메일**은 서버 내장 SMTP 릴레이로 보냅니다. 로그인과 게시는 이메일 없이도 됩니다.
+
+      **데이터 저장 위치:** 동영상과 파일은 `/DATA/AppData/peertube/data`, 데이터베이스는 `/DATA/AppData/peertube/db`, 바꾼 설정은 `/DATA/AppData/peertube/config`에 저장됩니다. PeerTube는 만드는 모든 계정, 채널, 동영상에 자기 주소를 기록하므로, 처음 연 주소에서 계속 쓰세요.
+    fr_fr: |
+      **Connexion:** ouvrez l'application, cliquez sur **Login** et connectez-vous en `root` avec le mot de passe affiche par Maison (aussi dans le menu de la tuile, sous **Credentials**). L'adresse du compte `admin@<votre domaine>` n'est pas une boite mail : pour recevoir les notifications de PeerTube, remplacez-la par votre vraie adresse dans **My account > Settings** (PeerTube confirme la nouvelle adresse par e-mail).
+
+      **Premiere video:** cliquez sur **Publish** (en haut a droite), deposez un fichier video, renseignez le titre et qui peut la voir, puis publiez. PeerTube convertit la video en arriere-plan avant qu'elle soit lisible partout ; sur un petit serveur cela prend du temps (a peu pres la duree de la video, ou plus). L'avancement est dans **Administration > Settings > System > Local jobs**. Davantage de resolutions et une conversion plus rapide s'activent dans **Administration > Settings > Configuration > VOD**, au prix de plus de CPU et de disque.
+
+      **Public par nature:** comme toute instance PeerTube, la page d'accueil, la recherche, et les chaines et videos publiees en **public** sont visibles par tous, et les autres serveurs du fediverse peuvent les recuperer. Les videos non listees, privees et internes, votre bibliotheque et tout ce que vous gerez restent derriere la connexion. Personne ne peut creer de compte de lui-meme : les inscriptions sont fermees. Pour faire entrer des personnes, creez leurs comptes dans **Administration > Overview > Users**, ou ouvrez les inscriptions (eventuellement avec approbation) dans **Administration > Settings > Configuration > General**.
+
+      **Le direct (live)** est desactive. Il demande le port RTMP (1935/tcp), que cette application ne publie pas.
+
+      **L'e-mail** passe par le relais SMTP integre du serveur ; rien de ce qu'il faut pour se connecter ou publier n'en depend.
+
+      **Vos donnees:** les videos et fichiers sont dans `/DATA/AppData/peertube/data`, la base de donnees dans `/DATA/AppData/peertube/db`, et les reglages modifies dans `/DATA/AppData/peertube/config`. PeerTube inscrit son adresse dans chaque compte, chaine et video qu'il cree : gardez l'application a l'adresse ou elle a ete ouverte la premiere fois.
+  secrets:
+    # PeerTube's server secret (sessions, signed URLs); upstream: `openssl rand -hex 32`.
+    PEERTUBE_SECRET: hex:32
+    # Internal: only PeerTube talks to its database.
+    PEERTUBE_DB_PASSWORD: alnum:32
+    # The administrator's login.
+    PEERTUBE_ROOT_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+        ko_kr: 관리자
+        fr_fr: Administrateur
+      username: root
+      password: ${PEERTUBE_ROOT_PASSWORD}
+      note:
+        en_us: PeerTube's administrator. Sign in with the user name root. If you change the password inside PeerTube instead of here, this one stops working.
+        ko_kr: PeerTube 관리자입니다. 사용자 이름 root로 로그인하세요. 여기서가 아니라 PeerTube 안에서 비밀번호를 바꾸면 이 비밀번호는 더 이상 통하지 않습니다.
+        fr_fr: L'administrateur de PeerTube. Connectez-vous avec le nom d'utilisateur root. Si vous changez le mot de passe dans PeerTube plutot qu'ici, celui-ci ne fonctionne plus.
+      # A script, not env: PT_INITIAL_ROOT_PASSWORD is read only when the database has
+      # no user, and PeerTube keeps the password hashed in its database. The change goes
+      # through PeerTube's documented CLI (`npm run reset-password -- -u root`, which
+      # reads the new password on stdin, as upstream's own test feeds it) in the
+      # running container as the `peertube` user. The password reaches the container
+      # with the bare `-e` and is piped from a shell builtin, so it is on no command
+      # line. The CLI exits 0 even when saving fails, so success is read from PeerTube
+      # itself: a login as root with the new password must return a token (the OAuth
+      # client is only handed out for PeerTube's own host, hence the Host header).
+      change:
+        apply: script
+        script: |
+          compose exec -T -u peertube -e PEERTUBE_ROOT_PASSWORD peertube sh -s <<'SH'
+          set -e
+          printf '%s\n' "$PEERTUBE_ROOT_PASSWORD" | npm run --silent reset-password -- -u root
+          host="$PEERTUBE_WEBSERVER_HOSTNAME"
+          client=$(curl -fsS -H "Host: $host" http://localhost:9000/api/v1/oauth-clients/local)
+          id=$(printf '%s' "$client" | sed -n 's/.*"client_id":"\([^"]*\)".*/\1/p')
+          secret=$(printf '%s' "$client" | sed -n 's/.*"client_secret":"\([^"]*\)".*/\1/p')
+          curl -fsS -o /dev/null -H "Host: $host" \
+            --data-urlencode "client_id=$id" --data-urlencode "client_secret=$secret" \
+            --data-urlencode grant_type=password --data-urlencode username=root \
+            --data-urlencode "password=$PEERTUBE_ROOT_PASSWORD" \
+            http://localhost:9000/api/v1/users/token \
+            || { echo "login as root with the new password failed" >&2; exit 1; }
+          SH
+  backup:
+    # Regenerable data: restored empty, PeerTube recreates its storage folders on start.
+    exclude:
+      - data/tmp/
+      - data/cache/
+      - data/logs/
+
+x-casaos:
+  store_app_id: peertube
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: Framasoft
+  category: Media
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: peertube
+  webui_port: 9000
+  index: /
