@@ -87,7 +87,7 @@ services:
       - invoiceninja-internal
 
   invoiceninja-db:
-    image: mariadb:11.4.14
+    image: mariadb:11.8.10
     container_name: invoiceninja-db
     restart: unless-stopped
     command: ["mariadbd", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
@@ -96,6 +96,10 @@ services:
       MARIADB_DATABASE: ninja
       MARIADB_USER: ninja
       MARIADB_PASSWORD: "${INVOICENINJA_DB_PASSWORD}"
+      # On a data folder written by an older MariaDB (11.4 before this listing
+      # moved to 11.8), run mariadb-upgrade at start, after a backup of the
+      # system tables. A no-op once the data folder is current.
+      MARIADB_AUTO_UPGRADE: "1"
     volumes:
       # Clients, invoices, payments, users and settings.
       - ${DATA_ROOT:-/DATA}/AppData/invoiceninja/db:/var/lib/mysql
@@ -309,3 +313,4 @@ x-compose-app:
     - path: /DATA/AppData/invoiceninja/db
       user: "999"                  # mariadb's mysql user
       group: "999"
+
