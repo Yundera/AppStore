@@ -1,0 +1,637 @@
+name: umap
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── The app's own router: the only routed service ─────────────────
+  # It sends exactly one path, the PWA manifest, straight to uMap and every
+  # other path to the AppShield gate. Browsers fetch a <link rel="manifest">
+  # without cookies, so behind the gate it was redirected to the SSO and
+  # blocked by CORS (a console error on every load). See rationale.md.
+  umap-router:
+    image: nginx:1.31.10-alpine
+    container_name: umap-router
+    restart: unless-stopped
+    depends_on:
+      - umap
+    expose:
+      - 80
+    configs:
+      - source: umap-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      # 127.0.0.1 and not `localhost`: busybox wget resolves localhost to ::1 first,
+      # and `listen 80` binds IPv4 only.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - pcs
+      - umap-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+  # ── AppShield SSO gate ─────────────────────────────────────────────
+  # Every request but the manifest passes it. uMap's own login protects creating
+  # and editing maps, but not reading: its home page, search, the map viewer and
+  # its ajax proxy answer anonymous visitors by design. The gate closes those, so
+  # a fresh session lands on a login (see rationale.md).
+  umap:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: umap
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: umap
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      # The file server behind the gate, which serves the static files and
+      # proxies the rest to uMap (see umap-paths below).
+      BACKEND_HOST: "umap-paths"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+      # Importing a GPX, KML, CSV or GeoJSON file and saving a layer POST the whole
+      # layer through the gate; a big one is several MB, past nginx's 1m default.
+      CLIENT_MAX_BODY_SIZE: "64m"
+      # No ALLOWED_PATHS: nothing in this app is meant to be reachable without a
+      # session.
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/gate:/data
+    depends_on:
+      - umap-paths
+    networks:
+      # On the shared network to be reached by back-channel logout, and on the
+      # app's own network, where the router and the file server live.
+      - pcs
+      - umap-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # ── File server, behind the gate ───────────────────────────────────
+  # uMap runs with DEBUG off, where Django serves neither /static/ nor uploaded
+  # files, and the image ships no file server: upstream's own compose puts nginx
+  # in front for exactly this. It serves the collected static files and uploaded
+  # pictograms read-only and proxies everything else to uvicorn. Its config ships
+  # inline below (`configs: umap-paths`). On the app's own network only: the gate
+  # is the one way in. The image's default user (root master, `nginx` workers)
+  # touches only the two read-only mounts of this app's folder.
+  umap-paths:
+    image: nginx:1.31.10-alpine
+    container_name: umap-paths
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: umap-paths
+        target: /etc/nginx/conf.d/default.conf
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/static/:/srv/umap/static:ro
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/uploads/:/srv/umap/uploads:ro
+    depends_on:
+      - umap-app
+    healthcheck:
+      # 127.0.0.1 and not `localhost`: busybox wget resolves localhost to ::1 first,
+      # and `listen 80` binds IPv4 only.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - umap-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+  # ── uMap (Django under uvicorn) ────────────────────────────────────
+  # The image's entrypoint runs `umap collectstatic`, waits for the database,
+  # applies migrations, then starts uvicorn on 8000. None of that needs root, so
+  # it runs as the owner of the app folder; `folders` creates both of its
+  # directories with that owner before every up.
+  umap-app:
+    image: umap/umap:3.8.1
+    container_name: umap-app
+    user: $PUID:$PGID
+    restart: unless-stopped
+    expose:
+      - 8000
+    environment:
+      TZ: $TZ
+      # Generated once by x-compose-app.secrets. Django signs sessions and CSRF
+      # tokens with it; uMap has no default and refuses to start without one.
+      SECRET_KEY: ${UMAP_SECRET_KEY}
+      DATABASE_URL: postgis://umap:${UMAP_DB_PASSWORD}@umap-db:5432/umap
+      # The address uMap writes into share links, embeds and permalinks.
+      SITE_URL: ${APP_URL:-https://umap-${APP_DOMAIN}}
+      # Every host the app is served at, plus 127.0.0.1 for the healthcheck and the
+      # admin-account step, which ask uvicorn directly.
+      ALLOWED_HOSTS: ${APP_HOSTS:-umap-${APP_DOMAIN},umap-${APP_PUBLIC_IP_DASH}.sslip.io},127.0.0.1
+      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://umap-${APP_DOMAIN},https://umap-${APP_PUBLIC_IP_DASH}.sslip.io}
+      # uvicorn runs with --proxy-headers but trusts X-Forwarded-Proto only from
+      # 127.0.0.1 by default. Its only clients are the two nginx services of this
+      # app (umap-paths behind the gate, umap-router for the manifest), so their
+      # forwarded scheme (https, from the platform proxy) is trusted; without it
+      # Django builds http:// links.
+      FORWARDED_ALLOW_IPS: "*"
+      # Private by default. Anonymous map creation is off: only signed-in accounts
+      # create maps. The username/password login is on (upstream's default is
+      # OAuth only, and no OAuth provider is configured, so without it nobody could
+      # sign in). uMap has no self-registration: accounts are added by an admin.
+      UMAP_ALLOW_ANONYMOUS: "False"
+      ENABLE_ACCOUNT_LOGIN: "True"
+      DEBUG: "False"
+      STATIC_ROOT: /srv/umap/static
+      MEDIA_ROOT: /srv/umap/uploads
+      # The "proxy remote data" option of a layer caches what it fetches here.
+      # uMap has no default and the view fails without one; it is a cache, so it
+      # lives in the container.
+      AJAX_PROXY_CACHE_DIR: /tmp
+    volumes:
+      # Collected static files, rebuilt by the entrypoint on every start and
+      # served by umap-paths.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/static/:/srv/umap/static
+      # The map data: every layer's GeoJSON and its saved versions, and uploaded
+      # pictograms. Maps, users and settings are in the database.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/uploads/:/srv/umap/uploads
+    depends_on:
+      umap-db:
+        condition: service_healthy
+    healthcheck:
+      # python rather than wget or curl: it is the one client this image is
+      # guaranteed to have. /stats/ answers once migrations are done and uvicorn
+      # is serving, and it reads the database.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/stats/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # The first boot collects the static files and creates the whole schema.
+      start_period: 300s
+    networks:
+      - umap-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # ── PostgreSQL + PostGIS ───────────────────────────────────────────
+  # uMap stores geometry with GeoDjango and needs PostGIS. The official
+  # postgis/postgis image is built for amd64 only, so this is imresamu/postgis:
+  # the same Dockerfiles, built for amd64 and arm64 by a maintainer of the
+  # official image (see rationale.md). Pinned by digest as well as by tag, since
+  # the tag follows PostgreSQL 17 minor releases. The entrypoint starts as root to
+  # own PGDATA and drops to `postgres`; the mount is in this app's folder only.
+  umap-db:
+    image: imresamu/postgis:17-3.6.1-alpine3.23@sha256:dc4d25789608f0b46067879006b4cdb6416cd7c725fb1f3abaef90585b381011
+    container_name: umap-db
+    restart: unless-stopped
+    environment:
+      TZ: $TZ
+      POSTGRES_DB: umap
+      POSTGRES_USER: umap
+      POSTGRES_PASSWORD: ${UMAP_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db/:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umap -d umap"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      # App-private only. A database on the shared network would answer every
+      # other app's lookups.
+      - umap-internal
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  umap-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+configs:
+  umap-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        # The gate caps uploads (CLIENT_MAX_BODY_SIZE); nothing to add here.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate umap:80;
+        set $$app umap-app:8000;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The PWA manifest, and nothing else, bypasses the gate. nginx matches
+        # the normalised path exactly (dot segments and %-escapes resolved), and
+        # the URI sent on is fixed, so no other path can ride this location.
+        location = /manifest.webmanifest {
+          limit_except GET { deny all; }
+          proxy_pass http://$$app/manifest.webmanifest;
+        }
+
+        # Every other path, including the gate's own /AppShield/ endpoints:
+        # through the SSO gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+  umap-paths:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      # uMap's front end is ES modules; older mime.types lack .mjs, and a module
+      # served as application/octet-stream is refused by the browser.
+      types { application/javascript mjs; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # The gate caps uploads (CLIENT_MAX_BODY_SIZE); nothing to add here.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+
+        proxy_http_version 1.1;
+        # The router and the gate already set these from the real client; pass
+        # them on as they are.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$umap umap-app:8000;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Collected by the app on every start; file names carry a content hash.
+        location /static/ {
+          alias /srv/umap/static/;
+          expires 365d;
+          access_log off;
+        }
+
+        # Only the pictograms are served straight from disk. Layer data also lives
+        # under uploads/, but it is served by uMap itself, which checks the map's
+        # permissions first.
+        location /uploads/pictogram/ {
+          alias /srv/umap/uploads/pictogram/;
+          expires 30d;
+        }
+
+        location / { proxy_pass http://$$umap; }
+      }
+
+x-compose-app:
+  schema_version: 2
+  version: "3.8.1"
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: umap-router, name: umap, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: umap
+  title: &title
+    en_us: uMap
+  tagline: &tagline
+    en_us: Create your own maps on OpenStreetMap layers and share them
+    ko_kr: OpenStreetMap 위에 나만의 지도를 만들고 공유하기
+    fr_fr: Créez vos propres cartes sur fond OpenStreetMap et partagez-les
+  description: &description
+    en_us: |
+      **Your own maps, on OpenStreetMap**
+
+      uMap lets you make a custom map in minutes: pick an OpenStreetMap background, drop markers, draw lines and areas, add text, pictures and links in their popups, and organize everything in layers. It is the software behind Framasoft's *Framacarte*, developed by the uMap project and used by thousands of associations, schools and local governments.
+
+      **What you can do:**
+      - Add markers, lines, polygons and routes, each with its own color, icon and popup content
+      - Import data from GPX, KML, GeoJSON, CSV, OSM or a spreadsheet, or link remote data that stays up to date
+      - Organize features in layers, show them as clusters or heatmaps, and filter them
+      - Draw on OpenStreetMap's standard map, or point a map at any other tile server (*Custom background*); an administrator can add more backgrounds for everyone at `/admin/`
+      - Keep a version history of every layer and restore an earlier one
+      - Give other accounts or teams edit rights on a map, and export it as GeoJSON, GPX or KML
+
+      **Ready to use:** uMap is private as shipped. Open the app (your server sign-in protects it), then use **Log in** in uMap with the `admin` account and the password shown when you open the app. Everything is stored in the app's own folder.
+    ko_kr: |
+      **OpenStreetMap 위에 그리는 나만의 지도**
+
+      uMap으로 몇 분 만에 맞춤 지도를 만들 수 있습니다. OpenStreetMap 배경을 고르고, 마커를 찍고, 선과 영역을 그리고, 팝업에 글·사진·링크를 넣고, 모든 것을 레이어로 정리하세요. Framasoft의 *Framacarte*가 바로 이 소프트웨어이며, 수많은 단체·학교·지자체가 사용하고 있습니다.
+
+      **할 수 있는 것:**
+      - 마커, 선, 다각형, 경로 추가 (각각 색상, 아이콘, 팝업 내용 지정)
+      - GPX, KML, GeoJSON, CSV, OSM, 스프레드시트에서 데이터 가져오기, 또는 자동으로 갱신되는 원격 데이터 연결
+      - 레이어로 정리하고 클러스터·히트맵으로 표시하거나 필터링
+      - OpenStreetMap 기본 지도 위에 그리거나, 지도마다 다른 타일 서버 지정 (*Custom background*). 관리자는 `/admin/`에서 모두가 쓸 배경 지도를 추가할 수 있습니다
+      - 레이어마다 버전 기록을 남기고 이전 버전으로 복원
+      - 다른 계정이나 팀에게 지도 편집 권한을 주고, GeoJSON·GPX·KML로 내보내기
+
+      **바로 사용 가능:** uMap은 기본적으로 비공개입니다. 앱을 열면 서버 로그인으로 보호되며, uMap의 **Log in**에서 `admin` 계정과 앱을 열 때 표시되는 비밀번호로 로그인하세요. 모든 데이터는 앱 전용 폴더에 저장됩니다.
+    fr_fr: |
+      **Vos propres cartes, sur OpenStreetMap**
+
+      uMap permet de créer une carte personnalisée en quelques minutes : choisissez un fond OpenStreetMap, placez des marqueurs, tracez des lignes et des zones, ajoutez textes, images et liens dans leurs infobulles, et rangez le tout en calques. C'est le logiciel derrière *Framacarte* de Framasoft, développé par le projet uMap et utilisé par des milliers d'associations, d'écoles et de collectivités.
+
+      **Ce que vous pouvez faire :**
+      - Ajouter marqueurs, lignes, polygones et itinéraires, chacun avec sa couleur, son icône et son infobulle
+      - Importer des données GPX, KML, GeoJSON, CSV, OSM ou d'un tableur, ou lier des données distantes tenues à jour
+      - Organiser les éléments en calques, les afficher en clusters ou en carte de chaleur, et les filtrer
+      - Dessiner sur le fond OpenStreetMap standard, ou utiliser un autre serveur de tuiles pour une carte (*fond personnalisé*) ; un administrateur peut ajouter d'autres fonds pour tous dans `/admin/`
+      - Garder l'historique des versions de chaque calque et en restaurer une ancienne
+      - Donner les droits d'édition d'une carte à d'autres comptes ou équipes, et l'exporter en GeoJSON, GPX ou KML
+
+      **Prêt à l'emploi :** uMap est privé par défaut. Ouvrez l'application (la connexion de votre serveur la protège), puis utilisez **Connexion** dans uMap avec le compte `admin` et le mot de passe affiché à l'ouverture de l'application. Tout est stocké dans le dossier de l'application.
+  developer: uMap project
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  tips: &tips
+    en_us: |
+      **Two sign-ins:** the app sits behind your server's sign-in (single sign-on), so opening the tile first asks for your server account, or, on a server without single sign-on, the *App password* in the tile menu under **Credentials**. Inside uMap, click **Log in** and sign in as `admin` with the *uMap administrator* password Maison shows (also under **Credentials**). Without that second sign-in you can look around but not save a map.
+
+      **Making a map:** click **Create a map**, draw or import your data, then **Save**. New maps are listed under **My maps**.
+
+      **Who sees your maps:** only people who can pass the server sign-in reach uMap at all, so the *Everyone (public)* visibility and embedding a map on another website do not work for outside visitors as shipped.
+
+      **More accounts:** uMap has no sign-up page. Add people from the Django administration at `/admin/` (**Users > Add**), then give them edit rights on a map from its **Permissions** panel.
+
+      **Background maps** are loaded by the browser from OpenStreetMap's tile servers, so the map needs an internet connection.
+
+      **Your data** (database and map layers) is stored in `/DATA/AppData/umap/`.
+    ko_kr: |
+      **로그인은 두 번:** 앱은 서버 로그인(SSO) 뒤에 있어서, 타일을 열면 먼저 서버 계정을 묻습니다. SSO가 없는 서버라면 타일 메뉴의 **Credentials**에 있는 *App password*를 쓰세요. uMap 안에서는 **Log in**을 눌러 `admin` 계정과 Maison이 보여주는 *uMap administrator* 비밀번호로 로그인하세요 (역시 **Credentials**에 있음). 이 두 번째 로그인 없이는 둘러볼 수만 있고 지도를 저장할 수 없습니다.
+
+      **지도 만들기:** **Create a map**을 누르고 데이터를 그리거나 가져온 뒤 **Save**를 누르세요. 새 지도는 **My maps**에 표시됩니다.
+
+      **지도를 볼 수 있는 사람:** 서버 로그인을 통과한 사람만 uMap에 들어올 수 있습니다. 그래서 *Everyone (public)* 공개 설정이나 다른 웹사이트에 지도를 삽입하는 기능은 기본 상태에서는 외부 방문자에게 동작하지 않습니다.
+
+      **계정 추가:** uMap에는 회원가입 페이지가 없습니다. `/admin/`의 Django 관리 화면(**Users > Add**)에서 사람을 추가하고, 지도의 **Permissions** 패널에서 편집 권한을 주세요.
+
+      **배경 지도**는 브라우저가 OpenStreetMap 타일 서버에서 불러오므로 인터넷 연결이 필요합니다.
+
+      **데이터 저장 위치** (데이터베이스와 지도 레이어): `/DATA/AppData/umap/`
+    fr_fr: |
+      **Deux connexions :** l'application est derrière la connexion de votre serveur (authentification unique) : ouvrir la tuile demande d'abord votre compte serveur ou, sur un serveur sans authentification unique, le *App password* du menu de la tuile, sous **Credentials**. Dans uMap, cliquez sur **Connexion** et connectez-vous en `admin` avec le mot de passe *uMap administrator* affiché par Maison (aussi sous **Credentials**). Sans cette seconde connexion, vous pouvez parcourir uMap mais pas enregistrer de carte.
+
+      **Créer une carte :** cliquez sur **Créer une carte**, dessinez ou importez vos données, puis **Enregistrer**. Les nouvelles cartes apparaissent dans **Mes cartes**.
+
+      **Qui voit vos cartes :** seules les personnes qui passent la connexion du serveur atteignent uMap ; la visibilité *Tout le monde (public)* et l'intégration d'une carte sur un autre site ne fonctionnent donc pas pour des visiteurs extérieurs dans la configuration livrée.
+
+      **Autres comptes :** uMap n'a pas de page d'inscription. Ajoutez des personnes depuis l'administration Django à `/admin/` (**Utilisateurs > Ajouter**), puis donnez-leur les droits d'édition d'une carte depuis son panneau **Permissions**.
+
+      **Les fonds de carte** sont chargés par le navigateur depuis les serveurs de tuiles d'OpenStreetMap : la carte a besoin d'une connexion internet.
+
+      **Vos données** (base de données et calques) sont stockées dans `/DATA/AppData/umap/`.
+  # One secret per purpose: the login passwords are never the database password
+  # or the signing key.
+  secrets:
+    # Django's signing key (sessions, CSRF tokens).
+    UMAP_SECRET_KEY: alnum:64
+    # Internal: uMap's connection to its database. Nobody types it.
+    UMAP_DB_PASSWORD: alnum:32
+    # uMap's administrator account (see the admin-account step below).
+    UMAP_ADMIN_PASSWORD: password:24
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: uMap administrator
+      username: admin
+      password: ${UMAP_ADMIN_PASSWORD}
+      note:
+        en_us: Use it with "Log in" inside uMap to create and edit maps, and at /admin/ to add accounts. If you change it inside uMap, this one stops working.
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the app on a server without single sign-on. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates with their owner before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    # Written by umap-app, which runs as $PUID:$PGID.
+    - path: /DATA/AppData/$AppID/static
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/uploads
+      user: $PUID
+      group: $PGID
+    # Not /DATA/AppData/$AppID/db: umap-db starts as root and its image hands that
+    # directory to its own `postgres` user; chowning it to $PUID here would leave
+    # the running database unable to write there.
+  backup:
+    exclude:
+      # Rebuilt by `collectstatic` on every start.
+      - static/
+  steps:
+    # uMap ships with no account at all, and with anonymous map creation off
+    # nobody can save a map until one exists. This step creates the administrator
+    # with Django's documented non-interactive command (`createsuperuser
+    # --noinput`, which reads DJANGO_SUPERUSER_USERNAME / _PASSWORD / _EMAIL), so
+    # the first visit can sign in with the password shown under credentials.
+    # Until it has run there is no account to guess: no default login ever exists.
+    #
+    # Guarded on the data: once an `admin` user is in the database it belongs to
+    # the user and is left alone (a reinstall over restored data keeps its own
+    # password). The check asks the database directly, which is healthy by the time
+    # `docker compose up` returns (umap-app waits for it), so later starts exit at
+    # once.
+    #
+    # `started`, because the account lives in uMap's database and uMap creates its
+    # schema on first boot: the step waits, with a bounded loop, until uMap answers
+    # on 127.0.0.1:8000 (migrations done), then runs the command in the running
+    # container. The password reaches it with the bare `-e` and never appears on a
+    # command line. Success is checked on the data afterwards.
+    - name: admin-account
+      at: started
+      run: always
+      timeout: 15m
+      script: |
+        has_admin() {
+          [ "$(compose exec -T umap-db psql -U umap -d umap -tAc "SELECT 1 FROM auth_user WHERE username = 'admin'" 2>/dev/null)" = 1 ]
+        }
+        has_admin && exit 0
+        ready=
+        for i in $(seq 180); do
+          if compose exec -T umap-app python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/stats/', timeout=5)" >/dev/null 2>&1; then
+            ready=1
+            break
+          fi
+          sleep 3
+        done
+        [ -n "$ready" ] || { echo "uMap did not answer on http://127.0.0.1:8000/stats/" >&2; exit 1; }
+        export DJANGO_SUPERUSER_USERNAME=admin
+        export DJANGO_SUPERUSER_PASSWORD="$UMAP_ADMIN_PASSWORD"
+        export DJANGO_SUPERUSER_EMAIL="${APP_EMAIL:-admin@$APP_DOMAIN}"
+        compose exec -T -e DJANGO_SUPERUSER_USERNAME -e DJANGO_SUPERUSER_PASSWORD -e DJANGO_SUPERUSER_EMAIL \
+          umap-app umap createsuperuser --noinput
+        has_admin || { echo "the admin account was not created" >&2; exit 1; }
+    # The only background uMap ships (migration 0003) is "Positron" from CARTO,
+    # whose tile server now answers every keyless request with an "API key
+    # required" image, so a new map would have no usable background. This step
+    # adds OpenStreetMap's standard tiles, which need no key, as the default
+    # layer, and removes that stock Positron row. No map points at a tile layer row
+    # (uMap dropped Map.tilelayer in migration 0005: a map keeps its own copy of
+    # its background in its settings), so nothing breaks.
+    #
+    # It goes through uMap's own model (`umap shell`), not SQL. uMap's default
+    # layer is TileLayer.get_default(): the lowest `rank` (NULL last), so the new
+    # layer gets a rank below every other one.
+    #
+    # Guarded on the data: it acts only while there is no OpenStreetMap layer and
+    # the default is the stock Positron (or there is no layer at all). A restored
+    # install that already has the OpenStreetMap layer, or whose default layer
+    # its owner chose, is left alone; so is a later removal of the OpenStreetMap
+    # layer, unless no layer is left at all.
+    # The fast check asks the database; the model check below repeats it. Success
+    # is checked on the data: the default layer afterwards must be OpenStreetMap.
+    - name: osm-tiles
+      at: started
+      run: always
+      timeout: 15m
+      script: |
+        osm='https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+        positron='https://cartodb-basemaps-{s}.global.ssl.fastly.net/light_all/{z}/{x}/{y}.png'
+        default=$(compose exec -T umap-db psql -U umap -d umap -tAc "SELECT url_template FROM umap_tilelayer ORDER BY rank LIMIT 1" 2>/dev/null)
+        case "$default" in
+          "$osm") exit 0 ;;
+          ""|"$positron") ;;
+          *) exit 0 ;;
+        esac
+        ready=
+        for i in $(seq 180); do
+          if compose exec -T umap-app python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/stats/', timeout=5)" >/dev/null 2>&1; then
+            ready=1
+            break
+          fi
+          sleep 3
+        done
+        [ -n "$ready" ] || { echo "uMap did not answer on http://127.0.0.1:8000/stats/" >&2; exit 1; }
+        compose exec -T umap-app umap shell -c '
+        import sys
+        from umap.models import TileLayer
+        OSM = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        POSITRON = "https://cartodb-basemaps-{s}.global.ssl.fastly.net/light_all/{z}/{x}/{y}.png"
+        layers = TileLayer.objects.all()
+        default = layers.order_by("rank").first()
+        if not layers.filter(url_template=OSM).exists() and (default is None or default.url_template == POSITRON):
+            ranks = [r for r in layers.values_list("rank", flat=True) if r is not None]
+            TileLayer.objects.create(
+                name="OpenStreetMap",
+                url_template=OSM,
+                attribution="Map data \u00a9 [[https://www.openstreetmap.org/copyright|OpenStreetMap]] contributors",
+                minZoom=0,
+                maxZoom=19,
+                rank=min(ranks, default=1) - 1,
+            )
+            TileLayer.objects.filter(url_template=POSITRON).delete()
+            if TileLayer.get_default().url_template != OSM:
+                sys.exit("OpenStreetMap is not the default tile layer")
+        '
+
+x-casaos:
+  store_app_id: umap
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: uMap project
+  category: Utilities
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: umap-router
+  webui_port: 80
+  index: /
