@@ -1,0 +1,175 @@
+name: homepage
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  homepage:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: homepage
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: homepage
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "homepage-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/homepage/gate:/data
+    depends_on:
+      - homepage-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the
+      # app's own network to reach the backend.
+      - pcs
+      - homepage-internal
+
+  homepage-backend:
+    image: ghcr.io/gethomepage/homepage:v2.9.1
+    container_name: homepage-backend
+    restart: unless-stopped
+    environment:
+      # The image starts as root, takes ownership of /app/config and drops to this user.
+      PUID: $PUID
+      PGID: $PGID
+      # Homepage answers only on the host names listed here (it refuses any other Host).
+      HOMEPAGE_ALLOWED_HOSTS: "${APP_HOSTS:-homepage-${APP_DOMAIN}}"
+    expose:
+      - 3000
+    volumes:
+      # settings.yaml, services.yaml, bookmarks.yaml, widgets.yaml, ... (seeded by the
+      # image on first start) and logs/.
+      - ${DATA_ROOT:-/DATA}/AppData/homepage/config:/app/config
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - homepage-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  homepage-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: homepage
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["dashboard", "homepage", "utilities"]
+  developer: gethomepage
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Homepage
+  tagline:
+    en_us: A fast, highly customizable dashboard for your services
+  description:
+    en_us: &desc |
+      Homepage is a modern, fast and highly customizable application dashboard. Group your services and bookmarks on one page, show live information from over 100 integrations (media servers, download clients, monitoring and many more) and add information widgets such as weather, search, date and time, and server resources. It is translated into many languages.
+
+      The whole dashboard is a handful of YAML files (`settings.yaml`, `services.yaml`, `bookmarks.yaml`, `widgets.yaml`) in the app's `config` folder. Edit them with the Files app (from the App Store) and reload the page. Every option is described in the Homepage documentation.
+
+      Docker integration and docker label discovery are not available: this listing deliberately does not give Homepage access to the server's Docker socket.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** Homepage is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Your dashboard:** it starts with a few sample services, bookmarks and widgets. To make it yours, edit the YAML files in the app's `config` folder (`/DATA/AppData/homepage/config/`) with the Files app (from the App Store), then reload the page. The options are documented at https://gethomepage.dev/configs/
+
+        Access via: `${APP_URL:-https://homepage-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: homepage
+  version: "2.9.1"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: homepage, name: homepage, upstream-port: 80 }
+  # The backend runs as PUID:PGID, so its config folder must exist with that owner.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/$AppID/config
+  title:
+    en_us: Homepage
+  tagline:
+    en_us: A fast, highly customizable dashboard for your services
+  description:
+    en_us: *desc
+  developer: gethomepage
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
