@@ -22,6 +22,9 @@ services:
       # All state: configuration.yaml, the user/auth store (.storage/), the
       # recorder database, custom components and backups.
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+      # Media uploaded in Media > My media: in Docker, Home Assistant's default
+      # local media directory is /media (media_dirs: {local: /media}).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/media:/media
     expose:
       - 8123
     cpu_shares: 70
@@ -68,7 +71,7 @@ x-casaos:
 
         **Networking:** this listing runs Home Assistant on the box's internal network, without host networking or extra privileges. Cloud and IP-based integrations work normally; local auto-discovery (mDNS/UPnP) and Bluetooth do not, so add network devices by their IP address.
 
-        **Data:** configuration, users, history and backups are kept in `/DATA/AppData/homeassistant/config`.
+        **Data:** configuration, users, history and backups are kept in `/DATA/AppData/homeassistant/config`, and media you upload under Media > My media in `/DATA/AppData/homeassistant/media`.
 
 x-compose-app:
   schema_version: 2
@@ -101,7 +104,7 @@ x-compose-app:
 
       **Networking:** this listing runs Home Assistant on the box's internal network, without host networking or extra privileges. Cloud and IP-based integrations work normally; local auto-discovery (mDNS/UPnP) and Bluetooth do not, so add network devices by their IP address.
 
-      **Data:** configuration, users, history and backups are kept in `/DATA/AppData/homeassistant/config`.
+      **Data:** configuration, users, history and backups are kept in `/DATA/AppData/homeassistant/config`, and media you upload under Media > My media in `/DATA/AppData/homeassistant/media`.
   # Home Assistant answers every request that comes through a reverse proxy with
   # "400: Bad Request" unless the proxy is trusted. Since 2026.x the HTTP settings
   # live in config/.storage/http (an `http:` block in configuration.yaml is a
