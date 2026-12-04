@@ -15,7 +15,7 @@ services:
   # there only /admin is gated, here everything but the download page is.
   # See rationale.md.
   jirafeau-router:
-    image: nginx:1.31.9-alpine
+    image: nginx:1.31.10-alpine
     container_name: jirafeau-router
     restart: unless-stopped
     cpu_shares: 80
