@@ -1,0 +1,311 @@
+name: invoiceninja
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The web front: serves Invoice Ninja's public/ folder and hands PHP to the
+  # app's php-fpm over FastCGI. The image ships php-fpm only, no web server.
+  invoiceninja-router:
+    image: nginx:1.31.10-alpine
+    container_name: invoiceninja-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: invoiceninja-router
+        target: /etc/nginx/conf.d/default.conf
+    volumes:
+      # Read-only: static assets, and storage/app/public behind public/storage.
+      - ${DATA_ROOT:-/DATA}/AppData/invoiceninja/public:/var/www/app/public:ro
+      - ${DATA_ROOT:-/DATA}/AppData/invoiceninja/storage:/var/www/app/storage:ro
+    depends_on:
+      - invoiceninja
+    cpu_shares: 80
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    logging: *logging
+    networks:
+      - pcs
+      - invoiceninja-internal
+
+  # php-fpm plus Invoice Ninja's scheduler and queue workers (supervisord).
+  # Runs as the image's own user 1500; its entrypoint migrates the database and,
+  # while no account exists, creates the first one from IN_USER_EMAIL / IN_PASSWORD.
+  invoiceninja:
+    image: invoiceninja/invoiceninja:5.14.1
+    container_name: invoiceninja-app
+    restart: unless-stopped
+    environment:
+      APP_URL: "${APP_URL:-https://invoiceninja-${APP_DOMAIN}}"
+      # Laravel's encryption key: exactly 32 characters, the AES-256-CBC key length.
+      APP_KEY: "${INVOICENINJA_APP_KEY}"
+      APP_CIPHER: AES-256-CBC
+      APP_DEBUG: "false"
+      # TLS ends at the platform's proxy; the router passes X-Forwarded-Proto on.
+      REQUIRE_HTTPS: "false"
+      TRUSTED_PROXIES: "*"
+      IS_DOCKER: "true"
+      DB_TYPE: mysql
+      DB_HOST: invoiceninja-db
+      DB_PORT: "3306"
+      DB_DATABASE: ninja
+      DB_USERNAME: ninja
+      DB_PASSWORD: "${INVOICENINJA_DB_PASSWORD}"
+      QUEUE_CONNECTION: database
+      PDF_GENERATOR: snappdf
+      # No mail server is configured: mail is written to the log until the user
+      # sets one up (see tips).
+      MAIL_MAILER: log
+      # The first account, created on first boot only.
+      IN_USER_EMAIL: admin@invoiceninja.local
+      IN_PASSWORD: "${INVOICENINJA_ADMIN_PASSWORD}"
+    expose:
+      - 9000
+    volumes:
+      # Logos and the web assets the entrypoint refreshes on each version.
+      - ${DATA_ROOT:-/DATA}/AppData/invoiceninja/public:/var/www/app/public
+      # Uploaded documents, generated PDFs, logs and framework state.
+      - ${DATA_ROOT:-/DATA}/AppData/invoiceninja/storage:/var/www/app/storage
+    depends_on:
+      invoiceninja-db:
+        condition: service_healthy
+    cpu_shares: 70
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    logging: *logging
+    networks:
+      # App-private: only the router reaches php-fpm.
+      - invoiceninja-internal
+
+  invoiceninja-db:
+    image: mariadb:11.4.14
+    container_name: invoiceninja-db
+    restart: unless-stopped
+    command: ["mariadbd", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MARIADB_ROOT_PASSWORD: "${INVOICENINJA_DB_ROOT_PASSWORD}"
+      MARIADB_DATABASE: ninja
+      MARIADB_USER: ninja
+      MARIADB_PASSWORD: "${INVOICENINJA_DB_PASSWORD}"
+    volumes:
+      # Clients, invoices, payments, users and settings.
+      - ${DATA_ROOT:-/DATA}/AppData/invoiceninja/db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    cpu_shares: 70
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    logging: *logging
+    networks:
+      # App-private: only Invoice Ninja talks to its database.
+      - invoiceninja-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  invoiceninja-internal:
+    driver: bridge
+
+configs:
+  invoiceninja-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      map $$fwd_proto $$fwd_https { https on; default ""; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge. Laravel reads it from there.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        root /var/www/app/public;
+        index index.php;
+        charset utf-8;
+
+        # Logos and documents are uploaded through here: no size cap at the router
+        # (PHP's own upload_max_filesize still applies). PHP is reached over FastCGI,
+        # not proxy_pass, so the proxy_* buffering settings have no counterpart to
+        # turn off; the app uses no websockets.
+        client_max_body_size 0;
+
+        set $$php invoiceninja:9000;
+
+        location / {
+          try_files $$uri $$uri/ /index.php?$$query_string;
+        }
+
+        location ~ \.php$$ {
+          try_files $$fastcgi_script_name =404;
+          fastcgi_split_path_info ^(.+\.php)(/.+)$$;
+          include fastcgi_params;
+          fastcgi_param SCRIPT_FILENAME $$document_root$$fastcgi_script_name;
+          # Host, scheme and client address as the platform's proxy sent them.
+          fastcgi_param HTTP_HOST $$http_host;
+          fastcgi_param HTTP_X_FORWARDED_PROTO $$fwd_proto;
+          fastcgi_param HTTP_X_FORWARDED_FOR $$client_ip;
+          fastcgi_param HTTPS $$fwd_https if_not_empty;
+          fastcgi_read_timeout 600s;
+          fastcgi_buffer_size 32k;
+          fastcgi_buffers 16 16k;
+          fastcgi_pass $$php;
+        }
+
+        location ~ /\.(?!well-known) { deny all; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: invoiceninja-router
+  webui_port: 80
+  category: Finance
+  tags: ["invoicing", "finance", "business"]
+  developer: Invoice Ninja
+  store_app_id: invoiceninja
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  title:
+    en_us: Invoice Ninja
+  tagline:
+    en_us: Invoices, quotes, expenses and payments for freelancers and small businesses
+  description:
+    en_us: |
+      **Self-hosted invoicing and expense management**
+
+      Invoice Ninja is a free and open-source invoice and expense management system. It is a
+      web-based application that allows you to create, manage, and track invoices and expenses.
+
+      **Key features:**
+      - Clients, products, invoices, quotes, credits and recurring invoices
+      - Expenses, vendors, purchase orders, projects, tasks and time tracking
+      - A client portal where your customers view and pay their invoices
+      - PDF invoices with customisable designs, many currencies and languages
+      - Payment gateways (Stripe, PayPal and more) and a REST API
+
+      Free to use. An optional paid white-label licence from Invoice Ninja removes its
+      branding from invoices and the client portal.
+
+      **Sign-in:** sign in with the administrator account Maison shows on first open
+      (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Invoice Ninja has its own login. Sign in as `admin@invoiceninja.local` with
+        the password Maison shows on first open (also in the tile menu under **Credentials**).
+        The first start sets up the database and takes a minute or two; until then the page
+        may answer with an error.
+
+        **First steps:** set your company details under **Settings**, and change the
+        administrator's email and password under **Settings → User Details**; the Credentials
+        dialog keeps showing the initial password.
+
+        **Email:** no mail server is configured, so invoices cannot be emailed yet. Set one up
+        under **Settings → Email Settings** (or the app's `MAIL_*` variables).
+
+x-compose-app:
+  schema_version: 2
+  version: "5.14.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: invoiceninja-router, name: invoiceninja, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: invoiceninja
+  title:
+    en_us: Invoice Ninja
+  tagline:
+    en_us: Invoices, quotes, expenses and payments for freelancers and small businesses
+  description:
+    en_us: |
+      **Self-hosted invoicing and expense management**
+
+      Invoice Ninja is a free and open-source invoice and expense management system. It is a
+      web-based application that allows you to create, manage, and track invoices and expenses.
+
+      **Key features:**
+      - Clients, products, invoices, quotes, credits and recurring invoices
+      - Expenses, vendors, purchase orders, projects, tasks and time tracking
+      - A client portal where your customers view and pay their invoices
+      - PDF invoices with customisable designs, many currencies and languages
+      - Payment gateways (Stripe, PayPal and more) and a REST API
+
+      Free to use. An optional paid white-label licence from Invoice Ninja removes its
+      branding from invoices and the client portal.
+
+      **Sign-in:** sign in with the administrator account Maison shows on first open
+      (also in the tile menu under **Credentials**).
+  developer: Invoice Ninja
+  category: Finance
+  # Free to use; Invoice Ninja sells an optional white-label licence that removes
+  # its branding from invoices and the client portal.
+  cost: freemium
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Invoice Ninja has its own login. Sign in as `admin@invoiceninja.local` with
+      the password Maison shows on first open (also in the tile menu under **Credentials**).
+      The first start sets up the database and takes a minute or two; until then the page
+      may answer with an error.
+
+      **First steps:** set your company details under **Settings**, and change the
+      administrator's email and password under **Settings → User Details**; the Credentials
+      dialog keeps showing the initial password.
+
+      **Email:** no mail server is configured, so invoices cannot be emailed yet. Set one up
+      under **Settings → Email Settings** (or the app's `MAIL_*` variables).
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin@invoiceninja.local
+      password: ${INVOICENINJA_ADMIN_PASSWORD}
+      note:
+        en_us: The initial Invoice Ninja administrator. Change the email and password under Settings → User Details.
+  secrets:
+    # The first account's password, read only while no account exists.
+    # Alphanumeric: the image passes it to its CLI unquoted.
+    INVOICENINJA_ADMIN_PASSWORD: alnum:24
+    # Laravel APP_KEY: exactly 32 characters, the AES-256-CBC key length.
+    INVOICENINJA_APP_KEY: alnum:32
+    # MariaDB: the app's own user, and root (used only inside the database container).
+    INVOICENINJA_DB_PASSWORD: alnum:32
+    INVOICENINJA_DB_ROOT_PASSWORD: alnum:32
+  # Directories Maison creates before every `up`. The app runs as the image's
+  # user 1500, so its two folders belong to it; the database's belongs to MariaDB.
+  folders:
+    - path: /DATA/AppData/invoiceninja/public
+      user: "1500"
+      group: "1500"
+    - path: /DATA/AppData/invoiceninja/storage
+      user: "1500"
+      group: "1500"
+    - path: /DATA/AppData/invoiceninja/db
+      user: "999"                  # mariadb's mysql user
+      group: "999"
