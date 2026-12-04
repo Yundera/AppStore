@@ -42,9 +42,8 @@ services:
       # live in the container's settings.json and vanish on the next recreate,
       # so the page is hidden.
       SHOW_SETTINGS_IN_ADMIN_PAGE: "false"
-      # The store updates the image; Etherpad's own "update available" banner
-      # would ask for a docker pull the user cannot do here.
-      UPDATES_TIER: "off"
+      # UPDATES_TIER is left at Etherpad's default (notify, read-only): "off"
+      # unregisters /api/version-status, which every pad page still fetches (404).
     volumes:
       # The SQLite database (every pad, revision, chat and author) and the
       # installed-plugins list.
