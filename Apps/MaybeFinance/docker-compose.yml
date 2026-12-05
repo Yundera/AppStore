@@ -174,7 +174,7 @@ services:
       - maybefinance-internal
 
   maybefinance-redis:
-    image: redis:7.4.6-alpine
+    image: redis:7.4.12-alpine
     container_name: maybefinance-redis
     restart: unless-stopped
     volumes:
@@ -372,3 +372,4 @@ x-compose-app:
     - path: /DATA/AppData/$AppID/storage
       user: "1000"
       group: "1000"
+
