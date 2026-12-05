@@ -1,0 +1,228 @@
+name: libredesk
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  libredesk-db:
+    image: postgres:17.12-alpine
+    container_name: libredesk-db
+    restart: unless-stopped
+    # Starts as root; the image's entrypoint hands its data directory to its own
+    # postgres user (which is why that directory is not under `folders`).
+    environment:
+      POSTGRES_USER: libredesk
+      POSTGRES_PASSWORD: ${LIBREDESK_DB_PASSWORD}
+      POSTGRES_DB: libredesk
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U libredesk -d libredesk"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/postgres:/var/lib/postgresql/data
+    networks:
+      - libredesk-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+  libredesk-redis:
+    image: redis:7.4.12-alpine
+    container_name: libredesk-redis
+    restart: unless-stopped
+    # Not root: the image would drop to its own uid 999 and take /data at start,
+    # while `folders:` hands the directory back to $PUID:$PGID on every up.
+    user: $PUID:$PGID
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/redis:/data
+    networks:
+      - libredesk-internal
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 50
+    logging: *logging
+
+  libredesk:
+    image: libredesk/libredesk:v2.10.0
+    container_name: libredesk
+    restart: unless-stopped
+    user: $PUID:$PGID
+    depends_on:
+      libredesk-db:
+        condition: service_healthy
+      libredesk-redis:
+        condition: service_started
+    # Upstream's documented start: install the schema only when the database is
+    # empty (idempotent), apply pending upgrades, then serve.
+    command: [sh, -c, "./libredesk --install --idempotent-install --yes && ./libredesk --upgrade --yes && ./libredesk"]
+    expose:
+      - 9000
+    environment:
+      # Libredesk reads any config.toml key from LIBREDESK_<SECTION>__<KEY>; the
+      # bundled config.toml supplies the rest of the defaults.
+      LIBREDESK_APP__ENV: prod
+      LIBREDESK_APP__LOG_LEVEL: info
+      LIBREDESK_APP__ENCRYPTION_KEY: ${LIBREDESK_ENCRYPTION_KEY}
+      # The platform proxy sets this to the client's address; rate limits key on it.
+      LIBREDESK_APP__SERVER__CLIENT_IP_HEADER: X-Forwarded-For
+      LIBREDESK_DB__HOST: libredesk-db
+      LIBREDESK_DB__PORT: "5432"
+      LIBREDESK_DB__USER: libredesk
+      LIBREDESK_DB__PASSWORD: ${LIBREDESK_DB_PASSWORD}
+      LIBREDESK_DB__DATABASE: libredesk
+      LIBREDESK_DB__SSL_MODE: disable
+      LIBREDESK_REDIS__ADDRESS: libredesk-redis:6379
+      # Password of the built-in "System" admin, applied by --install on first boot.
+      LIBREDESK_SYSTEM_USER_PASSWORD: ${LIBREDESK_ADMIN_PASSWORD}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/uploads:/libredesk/uploads
+    networks:
+      - pcs
+      - libredesk-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  libredesk-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  id: libredesk
+  version: "2.10.0"
+  routes:
+    - { service: libredesk, name: libredesk, upstream-port: 9000 }
+  title:
+    en_us: Libredesk
+  tagline:
+    en_us: Open source, self-hosted customer support desk
+  description:
+    en_us: |
+      Libredesk is an open source, self-hosted customer support desk: a shared inbox for your team.
+
+      - Email and live-chat inboxes in one place, with teams, assignment and SLAs
+      - Canned responses, macros, automation rules and tags
+      - Private notes, mentions and conversation history per contact
+      - CSAT surveys, reports and a help center
+      - Roles and permissions for agents, OIDC single sign-on
+
+      Everything (database, uploads, sessions) stays on your box.
+  developer: Libredesk
+  category: Business
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      Sign in with the email **System** and the password shown in **Credentials** (tile menu). This is the built-in administrator.
+
+      Create your agents under **Admin → Teammates** and add an email or live-chat inbox under **Admin → Channel**. The Root URL (Admin → General) is set to this app's address on first start.
+  credentials:
+    - label:
+        en_us: Administrator
+      username: System
+      password: ${LIBREDESK_ADMIN_PASSWORD}
+      note:
+        en_us: Type "System" in the email field. The password is applied on the first install only.
+  # One secret per purpose. Libredesk requires an encryption key of exactly 32
+  # characters.
+  secrets:
+    LIBREDESK_ENCRYPTION_KEY: alnum:32
+    LIBREDESK_DB_PASSWORD: alnum:32
+    LIBREDESK_SYSTEM_PASSWORD: password:24
+  # Libredesk refuses an administrator password without a symbol and a digit, and
+  # `password:N` draws only from [A-Za-z0-9] with no guaranteed digit: the login is
+  # the generated secret plus "!1". Derived on every up, so it follows the secret.
+  variables:
+    LIBREDESK_ADMIN_PASSWORD: ${LIBREDESK_SYSTEM_PASSWORD}!1
+    LIBREDESK_URL: ${APP_URL:-https://libredesk-${APP_DOMAIN}}
+  steps:
+    # Libredesk keeps its Root URL in its database, and its schema ships it as
+    # http://localhost:9000: attachment and image links, email links and the
+    # live-chat widget would all point there. Once the schema exists, replace that
+    # shipped default (and the favicon URL built on it, whose /favicon.ico does not
+    # exist) with the app's own address, then restart so the server reloads it.
+    # Guarded on the stored value: a Root URL the owner set in Admin > General is
+    # never touched, and every later run changes nothing.
+    - name: root-url
+      at: started
+      run: always
+      script: |
+        for i in $(seq 100); do
+          compose exec libredesk-db psql -U libredesk -d libredesk -tAc 'SELECT 1 FROM settings LIMIT 1' >/dev/null 2>&1 && break
+          sleep 3
+        done
+        changed=$(compose exec -e LIBREDESK_URL libredesk-db sh -c 'psql -U libredesk -d libredesk -tA -v ON_ERROR_STOP=1 -v url="$LIBREDESK_URL"' <<'SQL'
+        UPDATE settings SET value = to_jsonb(:'url'::text)
+          WHERE key = 'app.root_url' AND value = '"http://localhost:9000"'::jsonb RETURNING key;
+        UPDATE settings SET value = to_jsonb(:'url' || '/images/pwa-icon-192.png')
+          WHERE key = 'app.favicon_url' AND value = '"http://localhost:9000/favicon.ico"'::jsonb RETURNING key;
+        SQL
+        )
+        case "$changed" in
+          *app.root_url*) compose restart libredesk ;;
+        esac
+  folders:
+    - path: /DATA/AppData/$AppID/uploads
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/redis
+      user: $PUID
+      group: $PGID
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: libredesk
+  webui_port: 9000
+  index: /
+  store_app_id: libredesk
+  category: Business
+  developer: Libredesk
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Libredesk
+  tagline:
+    en_us: Open source, self-hosted customer support desk
+  description:
+    en_us: |
+      Libredesk is an open source, self-hosted customer support desk: a shared inbox for your team.
+
+      - Email and live-chat inboxes in one place, with teams, assignment and SLAs
+      - Canned responses, macros, automation rules and tags
+      - Private notes, mentions and conversation history per contact
+      - CSAT surveys, reports and a help center
+      - Roles and permissions for agents, OIDC single sign-on
+
+      Everything (database, uploads, sessions) stays on your box.
+  tips:
+    before_install:
+      en_us: |
+        Sign in with the email **System** and the password shown in **Credentials** (tile menu). This is the built-in administrator.
+
+        Create your agents under **Admin → Teammates** and add an email or live-chat inbox under **Admin → Channel**. The Root URL (Admin → General) is set to this app's address on first start.
