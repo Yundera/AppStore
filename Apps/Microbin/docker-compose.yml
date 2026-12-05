@@ -1,0 +1,218 @@
+name: microbin
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The AppShield SSO gate: the only routed service. MicroBin has no login for
+  # creating or reading pastas (only its /admin page has a password), so every
+  # request goes through here.
+  microbin:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: microbin
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: microbin
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "microbin-backend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/microbin/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - microbin-backend
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On the shared network to be routed and reached by back-channel logout, and on
+      # the app's own network, where the backend lives.
+      - pcs
+      - microbin-internal
+
+  microbin-backend:
+    image: danielszabo99/microbin:2.1.4
+    container_name: microbin-backend
+    restart: unless-stopped
+    user: "$PUID:$PGID"
+    environment:
+      MICROBIN_PORT: "8080"
+      MICROBIN_BIND: "0.0.0.0"
+      # Relative to the image's working directory: /app/microbin_data, the mapped volume.
+      MICROBIN_DATA_DIR: "microbin_data"
+      # The address MicroBin writes into the links and QR codes it shows.
+      MICROBIN_PUBLIC_PATH: "${APP_URL:-https://microbin-${APP_DOMAIN}}/"
+      MICROBIN_QR: "true"
+      # The /admin page: upstream's default password is a published constant, so it
+      # gets a generated one (shown under Credentials in the tile menu).
+      MICROBIN_ADMIN_USERNAME: "admin"
+      MICROBIN_ADMIN_PASSWORD: "${MICROBIN_ADMIN_PASSWORD:-}"
+      MICROBIN_HIGHLIGHTSYNTAX: "true"
+      MICROBIN_PRIVATE: "true"
+      MICROBIN_ENABLE_BURN_AFTER: "true"
+      MICROBIN_ENCRYPTION_CLIENT_SIDE: "true"
+      MICROBIN_ENCRYPTION_SERVER_SIDE: "true"
+      MICROBIN_DEFAULT_EXPIRY: "24hour"
+      # A self-hosted instance does not phone home: no telemetry, no public listing,
+      # no update check from the admin page (the store ships updates).
+      MICROBIN_DISABLE_TELEMETRY: "true"
+      MICROBIN_LIST_SERVER: "false"
+      MICROBIN_DISABLE_UPDATE_CHECKING: "true"
+    volumes:
+      # The SQLite database and every uploaded attachment.
+      - ${DATA_ROOT:-/DATA}/AppData/microbin/data:/app/microbin_data
+    expose:
+      - 8080
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # App-private: reached only through the gate.
+      - microbin-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and MicroBin.
+  microbin-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: microbin
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["pastebin", "files", "sharing", "productivity"]
+  developer: Daniel Szabo
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: MicroBin
+  tagline:
+    en_us: Self-hosted, encrypted pastebin and file sharing
+  description:
+    en_us: |
+      MicroBin is a small, self-hosted pastebin and file-sharing web app. Paste text or code (with syntax highlighting), upload files, and get a short link and QR code to open them anywhere.
+
+      Each upload can be public, unlisted, read-only, server-side encrypted or end-to-end encrypted with a password, and can expire after a set time or burn after a number of reads. Everything is stored on your server.
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** MicroBin has no accounts of its own, so it is protected by your server account (single sign-on). Links to pastes open for people signed in to this server; on a server without single sign-on, use the app password shown under **Credentials** in the tile menu.
+
+        **Admin page:** `${APP_URL:-https://microbin-${APP_DOMAIN}}/admin` lists and deletes every upload. Sign in there with the **Admin page** credentials from the tile menu.
+
+        **Expiry:** uploads expire after 24 hours by default; choose another expiry when you create one. Uploads nobody opens for 90 days are removed.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+    - label:
+        en_us: Admin page
+      username: admin
+      password: ${MICROBIN_ADMIN_PASSWORD}
+      note:
+        en_us: Signs in to MicroBin's own admin page at /admin, where every upload can be listed and deleted.
+      prompt: false
+      # MicroBin reads MICROBIN_ADMIN_PASSWORD on every start.
+      change:
+        apply: env
+  version: "2.1.4"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: microbin, name: microbin, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: microbin
+  title:
+    en_us: MicroBin
+  tagline:
+    en_us: Self-hosted, encrypted pastebin and file sharing
+  description:
+    en_us: |
+      MicroBin is a small, self-hosted pastebin and file-sharing web app. Paste text or code (with syntax highlighting), upload files, and get a short link and QR code to open them anywhere.
+
+      Each upload can be public, unlisted, read-only, server-side encrypted or end-to-end encrypted with a password, and can expire after a set time or burn after a number of reads. Everything is stored on your server.
+  developer: Daniel Szabo
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** MicroBin has no accounts of its own, so it is protected by your server account (single sign-on). Links to pastes open for people signed in to this server; on a server without single sign-on, use the app password shown under **Credentials** in the tile menu.
+
+      **Admin page:** `${APP_URL:-https://microbin-${APP_DOMAIN}}/admin` lists and deletes every upload. Sign in there with the **Admin page** credentials from the tile menu.
+
+      **Expiry:** uploads expire after 24 hours by default; choose another expiry when you create one. Uploads nobody opens for 90 days are removed.
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # MicroBin's /admin page.
+    MICROBIN_ADMIN_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/microbin/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/microbin/data
+      user: $PUID
+      group: $PGID
