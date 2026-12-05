@@ -1,0 +1,207 @@
+name: matterbridge
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The AppShield SSO gate: the route's service and the only way to the web UI.
+  # Matterbridge's own frontend password is off by default, so every request is gated.
+  matterbridge:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: matterbridge
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: matterbridge
+    restart: unless-stopped
+    expose:
+      - 80
+    # The backend is host-networked (see matterbridge-app); the gate reaches it on the
+    # Docker host-gateway address, the only address its frontend listens on.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      BACKEND_HOST: "host.docker.internal"
+      BACKEND_PORT: "8283"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's provider
+      # from x-compose-app.oidc below and writes into the app's .env. Where the box has
+      # no SSO they are empty and the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/gate:/data
+    depends_on:
+      - matterbridge-app
+    networks:
+      - pcs
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # Matterbridge runs in the HOST network namespace: Matter controllers (Apple Home,
+  # Google Home, Alexa, Home Assistant) find the bridge by its mDNS advertisement on the
+  # LAN and then dial its Matter port (5540/udp) at the host's LAN address. Neither works
+  # from a Docker bridge network (see rationale.md). A host-networked container cannot be
+  # a route's upstream, so the web UI is reached through the gate above.
+  matterbridge-app:
+    image: luligu/matterbridge:3.11.6
+    container_name: matterbridge-app
+    restart: unless-stopped
+    # Root (the image's default), touching only its own app folder.
+    network_mode: host
+    # Resolves to the Docker host-gateway address, the same one the gate dials.
+    # `--bind` makes the frontend listen there only, so port 8283 is not reachable from
+    # the LAN or the internet, only through the gate.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    command: ["matterbridge", "--docker", "--bind", "host.docker.internal"]
+    # The image's health check probes localhost:8283, where nothing listens with --bind.
+    healthcheck:
+      test: ["CMD-SHELL", "mb_health http://host.docker.internal:8283/health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+    stop_grace_period: 60s
+    environment:
+      TZ: $TZ
+    volumes:
+      # Plugins and their configuration.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/Matterbridge:/root/Matterbridge
+      # Matter storage: fabrics (pairings), passcode, discriminator, settings.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/.matterbridge:/root/.matterbridge
+      # Matter certificates.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/.mattercert:/root/.mattercert
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: matterbridge
+  webui_port: 80
+  index: /
+  store_app_id: matterbridge
+  category: Home Automation
+  tags: ["smart-home", "matter", "iot"]
+  developer: Luligu
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Matterbridge
+  tagline:
+    en_us: Bring your devices to any Matter ecosystem.
+  description:
+    en_us: |
+      Matterbridge is a Matter plugin manager that gets all your devices up and running in a couple of minutes, without pairing each one on its own. It creates a single Matter bridge that you pair once with any ecosystem: Apple Home, Google Home, Amazon Alexa, SmartThings, Home Assistant or any other platform that supports Matter.
+
+      From its web UI you install and configure plugins (Shelly, Zigbee2MQTT, Somfy Tahoma, Home Assistant and many more), see the bridged devices, read the logs and get the QR code that pairs the bridge.
+
+      **Network:** Matter finds the bridge on the local network, so Matterbridge runs with host networking (see the Tips). Pairing needs your controller on the same LAN as this server, with IPv6 enabled on the LAN.
+  tips:
+    before_install:
+      en_us: |
+        **Getting started:** open Matterbridge from its tile. It is protected by your server's single sign-on; on a server without it, use the app password from the tile menu (**Credentials**).
+
+        **Pairing:** the Matterbridge home page shows a QR code and a manual pairing code, generated at first start. In your controller (Apple Home, Google Home, Alexa, Home Assistant, ...) choose *Add device* and scan it. The controller must be on the **same local network** as this server, with IPv6 enabled on that LAN: Matter finds the bridge by mDNS, which does not cross the internet. A server hosted in a data centre runs Matterbridge but cannot be paired.
+
+        **Plugins:** add them from the *Plugins* panel of the home page; they are kept with the app's data and reinstalled when the container is recreated.
+
+        **Host networking:** Matterbridge runs in the host's network namespace so controllers can find it, and listens for Matter on UDP port 5540 (and the next ports, one per child bridge). Matter traffic is encrypted and accepted only from controllers paired with the bridge's code. The web UI is reachable only through this app's HTTPS address, not on the server's LAN or public IP.
+
+        **Data:** plugins, pairings and settings are kept in `/DATA/AppData/matterbridge`.
+
+x-compose-app:
+  schema_version: 2
+  id: matterbridge
+  version: "3.11.6"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The gate is the route's service; Matterbridge itself is host-networked.
+  routes:
+    - { service: matterbridge, name: matterbridge, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it with these paths on every address of
+  # the app and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into .env.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  title:
+    en_us: Matterbridge
+  tagline:
+    en_us: Bring your devices to any Matter ecosystem.
+  description:
+    en_us: |
+      Matterbridge is a Matter plugin manager that gets all your devices up and running in a couple of minutes, without pairing each one on its own. It creates a single Matter bridge that you pair once with any ecosystem: Apple Home, Google Home, Amazon Alexa, SmartThings, Home Assistant or any other platform that supports Matter.
+
+      From its web UI you install and configure plugins (Shelly, Zigbee2MQTT, Somfy Tahoma, Home Assistant and many more), see the bridged devices, read the logs and get the QR code that pairs the bridge.
+
+      **Network:** Matter finds the bridge on the local network, so Matterbridge runs with host networking (see the Tips). Pairing needs your controller on the same LAN as this server, with IPv6 enabled on the LAN.
+  developer: Luligu
+  category: Home Automation
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Getting started:** open Matterbridge from its tile. It is protected by your server's single sign-on; on a server without it, use the app password from the tile menu (**Credentials**).
+
+      **Pairing:** the Matterbridge home page shows a QR code and a manual pairing code, generated at first start. In your controller (Apple Home, Google Home, Alexa, Home Assistant, ...) choose *Add device* and scan it. The controller must be on the **same local network** as this server, with IPv6 enabled on that LAN: Matter finds the bridge by mDNS, which does not cross the internet. A server hosted in a data centre runs Matterbridge but cannot be paired.
+
+      **Plugins:** add them from the *Plugins* panel of the home page; they are kept with the app's data and reinstalled when the container is recreated.
+
+      **Host networking:** Matterbridge runs in the host's network namespace so controllers can find it, and listens for Matter on UDP port 5540 (and the next ports, one per child bridge). Matter traffic is encrypted and accepted only from controllers paired with the bridge's code. The web UI is reachable only through this app's HTTPS address, not on the server's LAN or public IP.
+
+      **Data:** plugins, pairings and settings are kept in `/DATA/AppData/matterbridge`.
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates and owns before every `up`. Matterbridge runs as root and
+  # needs none declared; the gate runs as nobody and must be able to write its state.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
