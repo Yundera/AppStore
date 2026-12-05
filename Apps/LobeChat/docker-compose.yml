@@ -1,0 +1,182 @@
+name: lobechat
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The AppShield SSO gate: the only routed service, in front of every path.
+  lobechat:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: lobechat
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: lobechat
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "lobechat-app"
+      BACKEND_PORT: "3210"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/lobechat/gate:/data
+    depends_on:
+      - lobechat-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` for the platform proxy and back-channel logout; on the app's own
+      # network to reach the backend.
+      - pcs
+      - lobechat-internal
+
+  lobechat-app:
+    # Next.js server on port 3210. 1.143.3 is the last release of this image (the
+    # browser-database edition of LobeChat). No volume: conversations, settings and
+    # provider API keys live in the browser (IndexedDB), never on the server (see rationale.md).
+    image: lobehub/lobe-chat:1.143.3
+    container_name: lobechat-app
+    restart: unless-stopped
+    expose:
+      - 3210
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      # Reached only by the gate.
+      - lobechat-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  lobechat-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: lobechat
+  webui_port: 80
+  index: /
+  category: AI
+  tags: ["ai", "chat", "llm"]
+  developer: LobeHub
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: LobeChat
+  tagline:
+    en_us: A modern chat UI for many AI models
+  description:
+    en_us: &desc |
+      LobeChat is an open-source, extensible chatbot framework: one polished chat interface for many AI providers, including OpenAI, Anthropic Claude, Google Gemini, Mistral, DeepSeek, OpenRouter and Ollama.
+
+      Keep many conversations, give each assistant its own model, system prompt and parameters, browse the assistant market, extend chats with plugins (function calling), send images to vision models, and read answers rendered as Markdown, code and maths.
+
+      You bring the AI: add your provider's API key in LobeChat's **Settings > Language Model** (any OpenAI-compatible endpoint works too). Conversations, settings and keys are stored in your browser, not on the server, so each browser keeps its own.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** LobeChat is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **First use:** before your first message, click the avatar at the top left > **Settings** > **Language Model**, pick a provider such as **OpenAI**, paste its API key and check it with **Check**. Then start a chat and choose a model at the top of the conversation. A message sent before any key is set is answered with a request for one.
+
+        **Your data stays in your browser:** conversations, settings and API keys are kept in the browser you use, not on the server. Another browser or device starts empty, and clearing the site's data deletes them. Use **Settings > Data Storage > Export** to keep a copy or move it to another device.
+
+        Access via: `${APP_URL:-https://lobechat-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: lobechat
+  version: "1.143.3"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # The first route is the web UI.
+  routes:
+    - { service: lobechat, name: lobechat, upstream-port: 80 }
+  # Maison reads x-compose-app only: x-casaos is kept for CasaOS and older Maison, and must match.
+  title:
+    en_us: LobeChat
+  tagline:
+    en_us: A modern chat UI for many AI models
+  description:
+    en_us: *desc
+  developer: LobeHub
+  category: AI
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Chatting needs an API key from an AI provider, with paid API credit.
+  cost: paid
+  accounts:
+    - provider: OpenAI
+      url: https://platform.openai.com/
+    - provider: Anthropic
+      url: https://console.anthropic.com/
+    - provider: Google AI Studio
+      url: https://aistudio.google.com/
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
