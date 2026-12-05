@@ -1,0 +1,166 @@
+name: nekofirefox
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nekofirefox:
+    image: ghcr.io/m1k1o/neko/firefox:3.2.0
+    container_name: nekofirefox
+    # Fixed hostname: the Firefox profile lock records the host it was taken on.
+    hostname: nekofirefox
+    restart: unless-stopped
+    # No `user:`: the image's supervisord starts as root (X server, PulseAudio) and runs
+    # Firefox and the window manager as its own user `neko` (uid 1000). It touches only
+    # the app folder below.
+    environment:
+      TZ: $TZ
+      NEKO_DESKTOP_SCREEN: "1920x1080@30"
+      # The image's own login: a name of your choice plus one of these passwords. The
+      # admin password gives control of the session and member management.
+      NEKO_MEMBER_PROVIDER: multiuser
+      NEKO_MEMBER_MULTIUSER_ADMIN_PASSWORD: "${NEKO_ADMIN_PASSWORD}"
+      NEKO_MEMBER_MULTIUSER_USER_PASSWORD: "${NEKO_USER_PASSWORD}"
+      # Behind the platform's proxy: trust its X-Forwarded-* headers.
+      NEKO_SERVER_PROXY: "true"
+      # WebRTC media: all peers multiplexed on one UDP port (and one TCP port for
+      # networks that block UDP), both published below.
+      NEKO_WEBRTC_UDPMUX: "52000"
+      NEKO_WEBRTC_TCPMUX: "52000"
+      NEKO_WEBRTC_ICELITE: "true"
+      # The address browsers dial for the media. Maison provides the box's public IPv4;
+      # when it is empty, neko looks its public address up itself.
+      NEKO_WEBRTC_NAT1TO1: "${APP_PUBLIC_IPV4:-}"
+    volumes:
+      # The Firefox profile: bookmarks, history, cookies, saved sessions and add-ons.
+      - ${DATA_ROOT:-/DATA}/AppData/nekofirefox/profile:/home/neko/.mozilla/firefox/profile.default
+      # Files Firefox downloads.
+      - ${DATA_ROOT:-/DATA}/AppData/nekofirefox/downloads:/home/neko/Downloads
+    # Web client, API and WebSocket signalling (plain HTTP).
+    expose:
+      - 8080
+    ports:
+      - "52000:52000/udp"   # WebRTC media (video, audio, input), all viewers multiplexed on one UDP port
+      - "52000:52000/tcp"   # WebRTC media over ICE-TCP, for viewers whose network blocks UDP (not HTTP)
+    # Firefox crashes tabs with Docker's 64M default /dev/shm.
+    shm_size: "2gb"
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 3G
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  id: nekofirefox
+  title:
+    en_us: Neko Firefox
+  tagline:
+    en_us: A shared Firefox browser on your server, streamed to any browser over WebRTC.
+  description:
+    en_us: |
+      Neko runs a full Firefox browser in a container on your server and streams it to your own browser over WebRTC, with sound and low latency. You can browse the web from your server's connection on any device, and several people can watch the same browser together and pass control between them, for watch parties, co-browsing or presentations.
+
+      Your Firefox profile (bookmarks, history, cookies, add-ons) and the files you download are kept in the app folder and survive restarts, updates and reinstalls.
+
+      The video stream reaches your browser directly on port 52000 (UDP, and TCP as a fallback), which this app publishes on your server, so it needs a server with a public IP address. Signing in takes a display name of your choice and the admin or viewer password Maison generates for the app.
+  developer: m1k1o
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # The media port must be dialled from the internet by every viewer's browser.
+  requires: [public-ip]
+  # 3G browser limit plus room for the OS; CPU-bound because every frame is encoded
+  # on the server.
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: |
+      Sign in with any display name and the **admin password** (tile menu, **Credentials**). Share the **viewer password** with people you want to invite: they can watch and ask for control, while the admin can take control and manage members.
+
+      Click the video to take control of the browser, or use the keyboard icon under the video. Files Firefox downloads are kept in the app folder, `AppData/nekofirefox/downloads`.
+
+      The video needs port 52000 (UDP, or TCP as a fallback) to be reachable from the viewer's network. If the page loads but the video stays black, check that this port is open in your server's firewall.
+  routes:
+    - { service: nekofirefox, name: nekofirefox, upstream-port: 8080 }
+  secrets:
+    # Neko's admin login (control and member management).
+    NEKO_ADMIN_PASSWORD: password:24
+    # Neko's viewer login, to share with guests.
+    NEKO_USER_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Admin password
+      username: admin
+      password: ${NEKO_ADMIN_PASSWORD}
+      note:
+        en_us: Any display name works as the username. This password signs in as an admin, who controls the browser and manages viewers.
+    - label:
+        en_us: Viewer password
+      username: guest
+      password: ${NEKO_USER_PASSWORD}
+      note:
+        en_us: Share it with people you invite. Any display name works; they can watch and ask the admin for control.
+      prompt: false
+  folders:
+    # Firefox runs as the image's user neko (1000) and must own its profile and downloads.
+    - path: /DATA/AppData/nekofirefox/profile
+      user: "1000"
+      group: "1000"
+      mode: "0700"
+    - path: /DATA/AppData/nekofirefox/downloads
+      user: "1000"
+      group: "1000"
+      mode: "0755"
+
+x-casaos:
+  store_app_id: nekofirefox
+  main: nekofirefox
+  webui_port: 8080
+  index: /
+  title:
+    en_us: Neko Firefox
+  tagline:
+    en_us: A shared Firefox browser on your server, streamed to any browser over WebRTC.
+  description:
+    en_us: |
+      Neko runs a full Firefox browser in a container on your server and streams it to your own browser over WebRTC, with sound and low latency. You can browse the web from your server's connection on any device, and several people can watch the same browser together and pass control between them, for watch parties, co-browsing or presentations.
+
+      Your Firefox profile (bookmarks, history, cookies, add-ons) and the files you download are kept in the app folder and survive restarts, updates and reinstalls.
+
+      The video stream reaches your browser directly on port 52000 (UDP, and TCP as a fallback), which this app publishes on your server, so it needs a server with a public IP address. Signing in takes a display name of your choice and the admin or viewer password Maison generates for the app.
+  developer: m1k1o
+  author: Yundera
+  category: Utilities
+  # `needs-public-ip`: the WebRTC media port 52000 is dialled directly by every
+  # viewer's browser. Mirror of `requires: [public-ip]`.
+  tags: ["browser", "webrtc", "needs-public-ip"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with any display name and the **admin password** (tile menu, **Credentials**). Share the **viewer password** with people you want to invite: they can watch and ask for control, while the admin can take control and manage members.
+
+        Click the video to take control of the browser, or use the keyboard icon under the video. Files Firefox downloads are kept in the app folder, `AppData/nekofirefox/downloads`.
+
+        The video needs port 52000 (UDP, or TCP as a fallback) to be reachable from the viewer's network. If the page loads but the video stays black, check that this port is open in your server's firewall.
