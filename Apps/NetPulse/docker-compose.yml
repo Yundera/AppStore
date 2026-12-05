@@ -1,0 +1,182 @@
+name: netpulse
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  netpulse-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: netpulse
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: netpulse
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "netpulse-backend"
+      BACKEND_PORT: "8077"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/netpulse/gate:/data
+    expose:
+      - 80
+    depends_on:
+      netpulse-backend:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout, and on the
+      # app's own network, where the backend lives.
+      - pcs
+      - netpulse-internal
+
+  netpulse-backend:
+    # Upstream publishes only commit tags; sha-8922b29 is the current build (= :latest).
+    image: ghcr.io/bentfender/netpulse:sha-8922b29
+    container_name: netpulse-backend
+    restart: unless-stopped
+    environment:
+      # Minutes between full Ookla speedtests. Each test moves a few hundred MB;
+      # upstream's 10-minute default can use ~90 GB a day, so this listing tests hourly.
+      SPEEDTEST_INTERVAL_MIN: "60"
+      # Seconds between the lightweight ICMP uptime pings, and the host pinged.
+      PING_INTERVAL_SEC: "60"
+      PING_HOST: "1.1.1.1"
+      # NETPULSE_PASSWORD is left unset: the app's own Basic Auth stays off because
+      # the backend is reachable only through the AppShield gate above.
+      TZ: ${TZ:-UTC}
+    volumes:
+      # NetPulse's whole state: the SQLite database /data/netpulse.db (pings, speedtests).
+      - ${DATA_ROOT:-/DATA}/AppData/netpulse/data:/data
+    expose:
+      - 8077
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private only: reached solely through the gate.
+      - netpulse-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  netpulse-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: netpulse-proxy
+  webui_port: 80
+  category: Network
+  developer: BentFender
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  store_app_id: netpulse
+  title:
+    en_us: NetPulse
+  tagline:
+    en_us: Internet speed and uptime history
+  description:
+    en_us: &desc |
+      NetPulse is a self-hosted network monitoring dashboard. It runs real Ookla speedtests on a schedule, pings continuously to track uptime, and keeps the history as graphs you can look back on, not just a live number that resets on every refresh.
+
+      **Key features:**
+      • Full speedtest (download, upload, latency) every hour, and a "Run speedtest now" button
+      • A lightweight ping every 60 seconds for fine-grained uptime tracking
+      • A 7-day outage heatmap: one cell per check, green, amber or red
+      • Speed and latency history charts over 1 hour to 30 days, with averages and deviations
+      • All data stays in a local SQLite database on your server: no cloud service, no telemetry
+
+      Speedtests use real bandwidth (a few hundred MB each), so avoid it on a metered connection. The bundled Ookla Speedtest CLI is licensed for personal, non-commercial use.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** NetPulse is protected by your server account (single sign-on).
+        On a server without single sign-on, use the app password Maison shows on first
+        open (also in the tile menu under **Credentials**).
+        -----------------------------
+        **Bandwidth:** a full speedtest runs every hour and uses a few hundred MB each
+        time. To test more or less often, change `SPEEDTEST_INTERVAL_MIN` (minutes) in the
+        app's compose settings. A test also runs each time the app starts, so the first
+        result appears within a minute; **Run speedtest now** runs one on demand.
+x-compose-app:
+  schema_version: 2
+  id: netpulse
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  routes:
+    - { service: netpulse-proxy, name: netpulse, upstream-port: 80 }
+  title:
+    en_us: NetPulse
+  tagline:
+    en_us: Internet speed and uptime history
+  description:
+    en_us: *desc
+  developer: BentFender
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`. The backend runs as
+  # root in its own app folder; only the gate (nobody) needs its directory owned.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
