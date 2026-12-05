@@ -1,0 +1,28 @@
+# NetAlertX starting configuration, written by the store listing on first install only
+# (create-if-absent): settings changed in the UI are kept. Anything not set here takes the
+# app's own default. This file is Python syntax.
+
+BACKEND_API_URL='/server'
+DISCOVER_PLUGINS=True
+# The primary network interface's subnet. The image's own first-run detection would also
+# list every Docker network on the server (each a /16), and arp-scan then times out before
+# it reports the LAN. Add subnets or interfaces in Settings > Core > SCAN_SUBNETS.
+SCAN_SUBNETS=['--localnet']
+TIMEZONE='${TZ}'
+LOADED_PLUGINS=['ARPSCAN', 'AVAHISCAN', 'CSVBCKP','DBCLNP', 'DIGSCAN', 'INTRNT', 'MAINT', 'NEWDEV', 'NBTSCAN', 'NSLOOKUP','NTFPRCS', 'SETPWD', 'SMTP', 'SYNC', 'VNDRPDT', 'WORKFLOWS', 'UI']
+
+DAYS_TO_KEEP_EVENTS=90
+# Used for links in notifications.
+REPORT_DASHBOARD_URL='${APP_URL:-https://netalertx-${APP_DOMAIN}}'
+
+INTRNT_RUN='schedule'
+ARPSCAN_RUN='schedule'
+NSLOOKUP_RUN='before_name_updates'
+DIGSCAN_RUN='before_name_updates'
+AVAHISCAN_RUN='before_name_updates'
+NBTSCAN_RUN='before_name_updates'
+
+GRAPHQL_PORT=20212
+# The API's bearer token, generated once per install (x-compose-app.secrets). Without it
+# here the app would generate a new token on every start until Settings are first saved.
+API_TOKEN='t_${NETALERTX_API_TOKEN}'
