@@ -1,0 +1,136 @@
+name: minio
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  minio:
+    image: bigbeartechworld/big-bear-minio:RELEASE.2025-10-15T17-29-55Z
+    container_name: minio
+    restart: unless-stopped
+    command: ["minio", "server", "/data", "--console-address", ":9001"]
+    # The image's entrypoint starts as root, re-owns /data (its own app folder only)
+    # and drops to the user named below with su-exec, so MinIO runs as the box user.
+    environment:
+      TZ: $TZ
+      MINIO_USERNAME: minio
+      MINIO_GROUPNAME: minio
+      MINIO_UID: $PUID
+      MINIO_GID: $PGID
+      # The root account. MinIO reads both on every start, so a change made from the
+      # app's Security tab in Maison takes effect on the next start.
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      # Where the console is reached, for its redirects.
+      MINIO_BROWSER_REDIRECT_URL: ${APP_URL:-https://minio-${APP_DOMAIN}}
+    expose:
+      - "9001" # web console
+      - "9000" # S3 API (every request is signed with an access key)
+    volumes:
+      # Buckets, objects and MinIO's own state (.minio.sys: users, policies, config).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: minio
+  store_app_id: minio
+  webui_port: 9001
+  index: /
+  category: Cloud
+  developer: MinIO
+  tags: ["storage", "s3", "object-storage", "developer"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Minio
+  tagline:
+    en_us: S3-compatible object storage for your apps and scripts
+  description:
+    en_us: &description |
+      **Your own S3-compatible object storage**
+
+      MinIO is a high-performance object storage server that speaks the Amazon S3 API. Any tool, backup program or application that can write to S3 can store its data on your box instead.
+
+      **What you can do:**
+      - Create buckets and upload, browse and download objects in the web console (MinIO Community Edition's object browser)
+      - Store the data of your scripts, backup tools (restic, rclone, Kopia, Duplicati…) and apps
+      - Point any S3 client (AWS CLI, `mc`, SDKs) at the S3 API address
+
+      The web console and the S3 API are separate addresses: the console opens from the tile, and the S3 API is at `${ROUTE_MINIO_API_URL:-https://minio-api-${APP_DOMAIN}}`. Everything is kept in the app's own folder.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        The console's root account (username `admin`) and its password are shown when you open the app (tile menu → Credentials). Change it from the app's Security tab in Maison: MinIO reads it again on the next start.
+
+        # Use it from an S3 client
+
+        The S3 API is at `${ROUTE_MINIO_API_URL:-https://minio-api-${APP_DOMAIN}}` (path-style addressing, region `us-east-1`). The console in this edition only browses buckets and objects, so create access keys with the MinIO client:
+
+        1. `mc alias set mybox ${ROUTE_MINIO_API_URL:-https://minio-api-${APP_DOMAIN}} admin <the password>`
+        2. `mc admin accesskey create mybox` prints a new access key and secret key for your app or backup tool.
+
+        You can also give a client the root account directly, though a separate key per client is safer.
+
+x-compose-app:
+  schema_version: 2
+  version: "RELEASE.2025-10-15T17-29-55Z"
+  # How the app is reached; the box's routing setting decides the rest.
+  # The web console first (the tile), then the S3 API.
+  routes:
+    - { service: minio, name: minio, upstream-port: 9001 }
+    - { service: minio, name: minio-api, upstream-port: 9000 }
+  id: minio
+  title:
+    en_us: Minio
+  tagline:
+    en_us: S3-compatible object storage for your apps and scripts
+  description:
+    en_us: *description
+  developer: MinIO
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # MinIO runs as $PUID:$PGID and writes its data folder on first boot.
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    # The root (console admin) password; MinIO reads MINIO_ROOT_PASSWORD on every start.
+    MINIO_ROOT_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${MINIO_ROOT_PASSWORD}
+      change:
+        apply: env
