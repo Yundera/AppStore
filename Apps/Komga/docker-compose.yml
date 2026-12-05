@@ -1,0 +1,134 @@
+name: komga
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  komga:
+    image: ghcr.io/gotson/komga:1.30.2
+    container_name: komga
+    restart: unless-stopped
+    # The image runs as root by default; Komga runs fine as the box user, which
+    # owns its config folder and the library folders below.
+    user: "$PUID:$PGID"
+    environment:
+      TZ: $TZ
+    expose:
+      - 25600
+    volumes:
+      # The database (users, libraries, read progress), the search index,
+      # application.yml and logs.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+      # The user's libraries. Komga only reads them.
+      - ${DATA_ROOT:-/DATA}/Media/Comics:/data/comics:ro
+      - ${DATA_ROOT:-/DATA}/Media/Manga:/data/manga:ro
+      - ${DATA_ROOT:-/DATA}/Media/Books:/data/books:ro
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: komga
+  webui_port: 25600
+  category: Media
+  tags: ["media", "comics", "manga", "books", "reader"]
+  developer: gotson
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  store_app_id: komga
+  title:
+    en_us: Komga
+  tagline:
+    en_us: A media server for your comics, mangas, BDs, magazines and eBooks
+  description:
+    en_us: |
+      Komga is a media server for your comics, mangas, BDs, magazines and eBooks. It organises your files into libraries, series and books, and lets you read them in the browser on any device, with your progress kept on the server.
+
+      **Key features:**
+      • Reads CBZ/CBR archives, PDF and EPUB in a web reader (paged, continuous and webtoon modes)
+      • Libraries scanned into series, with metadata from ComicInfo.xml, EPUB and local artwork
+      • Collections, read lists, read progress and search, per user
+      • Several users, each limited to the libraries the admin chooses
+      • OPDS feed and a REST API, used by e-reader and mobile apps (Tachiyomi/Mihon, Paperback, KOReader…)
+
+      **Your files:** Komga reads (never writes) `/DATA/Media/Comics`, `/DATA/Media/Manga` and `/DATA/Media/Books`. Its database, search index and settings stay in the app's own folder.
+  tips:
+    before_install:
+      en_us: |
+        **First visit:** Komga asks you to create its **admin account** (email and password). Only this first account can be created that way; afterwards everyone signs in, and further users are added by the admin in **Server › Users**.
+        -----------------------------
+        **Libraries:** put comics in `/DATA/Media/Comics`, manga in `/DATA/Media/Manga` and books in `/DATA/Media/Books`, then in Komga add a library (the **+** next to **Libraries**) with the root folder `/data/comics`, `/data/manga` or `/data/books`.
+x-compose-app:
+  schema_version: 2
+  version: "1.30.2"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: komga, name: komga, upstream-port: 25600 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: komga
+  title:
+    en_us: Komga
+  tagline:
+    en_us: A media server for your comics, mangas, BDs, magazines and eBooks
+  description:
+    en_us: |
+      Komga is a media server for your comics, mangas, BDs, magazines and eBooks. It organises your files into libraries, series and books, and lets you read them in the browser on any device, with your progress kept on the server.
+
+      **Key features:**
+      • Reads CBZ/CBR archives, PDF and EPUB in a web reader (paged, continuous and webtoon modes)
+      • Libraries scanned into series, with metadata from ComicInfo.xml, EPUB and local artwork
+      • Collections, read lists, read progress and search, per user
+      • Several users, each limited to the libraries the admin chooses
+      • OPDS feed and a REST API, used by e-reader and mobile apps (Tachiyomi/Mihon, Paperback, KOReader…)
+
+      **Your files:** Komga reads (never writes) `/DATA/Media/Comics`, `/DATA/Media/Manga` and `/DATA/Media/Books`. Its database, search index and settings stay in the app's own folder.
+  developer: gotson
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **First visit:** Komga asks you to create its **admin account** (email and password). Only this first account can be created that way; afterwards everyone signs in, and further users are added by the admin in **Server › Users**.
+      -----------------------------
+      **Libraries:** put comics in `/DATA/Media/Comics`, manga in `/DATA/Media/Manga` and books in `/DATA/Media/Books`, then in Komga add a library (the **+** next to **Libraries**) with the root folder `/data/comics`, `/data/manga` or `/data/books`.
+  # Created and owned by the box user before every start: Komga runs as
+  # $PUID:$PGID and writes its config folder on first boot.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Media/Comics
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Manga
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Books
+      user: $PUID
+      group: $PGID
