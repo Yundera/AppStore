@@ -1,0 +1,205 @@
+name: mumbleserver
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mumbleserver:
+    image: mumblevoip/mumble-server:v1.6.1001-0
+    container_name: mumbleserver
+    hostname: mumbleserver
+    # No user: the entrypoint starts as root, re-owns /data to PUID:PGID and drops to
+    # that user (su-exec) before the server runs.
+    cpu_shares: 50
+    logging: *logging
+    restart: unless-stopped
+    ports:
+      - "64738:64738/tcp"               # Mumble control channel (TLS), what clients connect to
+      - "64738:64738/udp"               # Mumble voice packets
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Password every user types to join. The entrypoint rebuilds the server config from
+      # MUMBLE_CONFIG_* on every start, so a new value here is applied by a restart.
+      MUMBLE_CONFIG_SERVER_PASSWORD: ${MUMBLE_SERVER_PASSWORD}
+      # Admin account (SuperUser). Re-applied with --set-su-pw on every start.
+      MUMBLE_SUPERUSER_PASSWORD: ${MUMBLE_SUPERUSER_PASSWORD}
+    volumes:
+      # Database (users, channels, ACLs, bans, the server's certificate) and the generated config.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data
+    # Listening on 64738 (0xFCE2), read from /proc rather than by connecting: every probe
+    # connection would be a "New connection" line in the server log.
+    healthcheck:
+      test: ["CMD-SHELL", "grep -qE ':FCE2 [0-9A-F]+:0000 0A' /proc/net/tcp /proc/net/tcp6"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  category: Chat
+  tags: ["chat", "voice", "games", "personal", "family", "business", "needs-public-ip"]
+  developer: Mumble
+  store_app_id: mumbleserver
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Mumble Server
+  tagline:
+    en_us: Low-latency, high-quality voice chat server for your group
+  description:
+    en_us: |
+      Mumble is a free, open source, low latency, high quality voice chat application,
+      popular with gaming groups, clubs and teams.
+
+      This app runs the official Mumble server (formerly called Murmur). It has no web
+      page: everyone joins with the free Mumble client for Windows, macOS, Linux, Android
+      or iOS, by adding this server's address.
+
+      • Low-latency Opus voice, positional audio for games, push-to-talk
+      • Encrypted connections (TLS control channel, encrypted voice)
+      • Channels, registered users, groups and fine-grained permissions (ACLs)
+      • Protected by a generated server password; a SuperUser admin account manages it
+      • Database and settings are in /DATA/AppData/mumbleserver/data
+
+      Clients connect on port 64738 (TCP and UDP), so the PCS needs a public IP address.
+  tips:
+    before_install:
+      en_us: |
+        **Joining.** Install the Mumble client from https://www.mumble.info/downloads/.
+        Server → Connect → Add New…: address `${APP_PUBLIC_IP}`, port `64738`, any
+        username. When asked, enter the **server password** from the tile menu → Credentials.
+
+        **Certificate warning.** The server makes its own self-signed certificate on first
+        start, so the client asks you to accept it the first time. That is expected.
+
+        **Admin.** Connect with the username `SuperUser` and the **SuperUser password** from
+        Credentials. SuperUser can create channels, register users, edit permissions (right
+        click a channel → Edit) and ban people.
+
+        **Server settings.** Any setting of the Mumble server configuration
+        (https://www.mumble.info/documentation/administration/config-file/) can be set as an
+        environment variable `MUMBLE_CONFIG_<setting>` in the app's settings → Config → Env,
+        for example `MUMBLE_CONFIG_WELCOMETEXT` or `MUMBLE_CONFIG_USERS` (100 by default).
+        Restart the app after a change.
+
+        **Only over a VPN.** The port is open to the whole internet, behind the server
+        password. To reach it only through a VPN, open the app's settings → Config → Ports
+        and prefix both `64738` rows with your VPN address, for example
+        `10.9.0.1:64738:64738/tcp` and `10.9.0.1:64738:64738/udp` with WireGuard Easy - Host.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.6.1001"
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Mumble Server
+  tagline:
+    en_us: Low-latency, high-quality voice chat server for your group
+  description:
+    en_us: |
+      Mumble is a free, open source, low latency, high quality voice chat application,
+      popular with gaming groups, clubs and teams.
+
+      This app runs the official Mumble server (formerly called Murmur). It has no web
+      page: everyone joins with the free Mumble client for Windows, macOS, Linux, Android
+      or iOS, by adding this server's address.
+
+      • Low-latency Opus voice, positional audio for games, push-to-talk
+      • Encrypted connections (TLS control channel, encrypted voice)
+      • Channels, registered users, groups and fine-grained permissions (ACLs)
+      • Protected by a generated server password; a SuperUser admin account manages it
+      • Database and settings are in /DATA/AppData/mumbleserver/data
+
+      Clients connect on port 64738 (TCP and UDP), so the PCS needs a public IP address.
+  developer: Mumble
+  category: Chat
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  # Raw TCP/UDP must be dialled from the internet: hidden on a box behind NAT or the tunnel.
+  requires: [public-ip]
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Joining.** Install the Mumble client from https://www.mumble.info/downloads/.
+      Server → Connect → Add New…: address `${APP_PUBLIC_IP}`, port `64738`, any
+      username. When asked, enter the **server password** from the tile menu → Credentials.
+
+      **Certificate warning.** The server makes its own self-signed certificate on first
+      start, so the client asks you to accept it the first time. That is expected.
+
+      **Admin.** Connect with the username `SuperUser` and the **SuperUser password** from
+      Credentials. SuperUser can create channels, register users, edit permissions (right
+      click a channel → Edit) and ban people.
+
+      **Server settings.** Any setting of the Mumble server configuration
+      (https://www.mumble.info/documentation/administration/config-file/) can be set as an
+      environment variable `MUMBLE_CONFIG_<setting>` in the app's settings → Config → Env,
+      for example `MUMBLE_CONFIG_WELCOMETEXT` or `MUMBLE_CONFIG_USERS` (100 by default).
+      Restart the app after a change.
+
+      **Only over a VPN.** The port is open to the whole internet, behind the server
+      password. To reach it only through a VPN, open the app's settings → Config → Ports
+      and prefix both `64738` rows with your VPN address, for example
+      `10.9.0.1:64738:64738/tcp` and `10.9.0.1:64738:64738/udp` with WireGuard Easy - Host.
+  folders:
+    - /DATA/AppData/$AppID/data
+  secrets:
+    # Shared with everyone who joins; alnum keeps it easy to read out.
+    MUMBLE_SERVER_PASSWORD: alnum:16
+    # The SuperUser (admin) account, kept separate from the join password.
+    MUMBLE_SUPERUSER_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Server password
+      password: ${MUMBLE_SERVER_PASSWORD}
+      note:
+        en_us: Everyone enters it when connecting, with any username.
+      # The entrypoint rewrites the config from the environment on every start.
+      change:
+        apply: env
+        policy:
+          min_length: 8
+          max_length: 64
+    - label:
+        en_us: SuperUser (admin)
+      username: SuperUser
+      password: ${MUMBLE_SUPERUSER_PASSWORD}
+      note:
+        en_us: Connect with the username SuperUser to administer channels, users and permissions.
+      # The entrypoint re-applies it with --set-su-pw on every start.
+      change:
+        apply: env
+        policy:
+          min_length: 8
+          max_length: 64
+  steps:
+    # On a fresh database the entrypoint applies MUMBLE_SUPERUSER_PASSWORD before the
+    # server has created its default instance, which then replaces it: the SuperUser
+    # login only works from the second start. Wait for the first start to finish, then
+    # restart once. Harmless if it runs again (an existing database keeps the password).
+    - name: apply-superuser-password
+      at: started
+      run: once
+      script: |
+        for _ in {1..90}; do
+          docker exec mumbleserver grep -qE ':FCE2 [0-9A-F]+:0000 0A' /proc/net/tcp /proc/net/tcp6 && break
+          sleep 2
+        done
+        docker restart mumbleserver
