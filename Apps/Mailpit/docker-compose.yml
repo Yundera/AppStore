@@ -1,0 +1,241 @@
+name: mailpit
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mailpit:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: mailpit
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: mailpit
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "mailpit-backend"
+      BACKEND_PORT: "8025"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/mailpit/gate:/data
+    depends_on:
+      - mailpit-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the app's own
+      # network to reach the backend.
+      - pcs
+      - mailpit-internal
+
+  mailpit-backend:
+    image: axllent/mailpit:v1.34.1
+    container_name: mailpit-backend
+    restart: unless-stopped
+    user: "$PUID:$PGID"
+    expose:
+      - 8025
+      - 1025
+    environment:
+      TZ: "${TZ:-UTC}"
+      # Without a database path Mailpit keeps every message in a temporary file
+      # that is lost on restart.
+      MP_DATABASE: /data/mailpit.db
+      # Keep the newest 500 messages (Mailpit's default), so a chatty app cannot fill the disk.
+      MP_MAX_MESSAGES: "500"
+      # Accept any SMTP login, over plain SMTP too, so apps configured with a
+      # username and password deliver here unchanged. Mailpit relays nothing.
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      # No call to GitHub for release checks.
+      MP_DISABLE_VERSION_CHECK: "true"
+    volumes:
+      # The message database (mailpit.db).
+      - ${DATA_ROOT:-/DATA}/AppData/mailpit/data:/data
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # App-private: the web UI and API (8025) are reached only through the gate.
+      - mailpit-internal
+
+  # SMTP for other apps: a plain TCP relay, reachable on the shared network as
+  # mailpit-smtp:1025, to Mailpit's SMTP port. It carries no HTTP, so the web UI
+  # and API stay behind the gate.
+  mailpit-smtp:
+    image: nginx:1.31.10-alpine
+    container_name: mailpit-smtp
+    restart: unless-stopped
+    depends_on:
+      - mailpit-backend
+    expose:
+      - 1025
+    configs:
+      - source: mailpit-smtp
+        target: /etc/nginx/nginx.conf
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 32M
+    networks:
+      - pcs
+      - mailpit-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate, the SMTP relay and Mailpit.
+  mailpit-internal:
+    driver: bridge
+
+configs:
+  mailpit-smtp:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      worker_processes 1;
+      error_log /dev/stderr warn;
+      events { worker_connections 256; }
+      stream {
+        # Resolved per connection, so nginx starts before Mailpit exists.
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        server {
+          listen 1025;
+          set $$mailpit mailpit-backend:1025;
+          proxy_pass $$mailpit;
+          proxy_timeout 10m;
+        }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: mailpit
+  webui_port: 80
+  index: /
+  category: Developer
+  tags: ["developer", "email", "testing"]
+  developer: Ralph Slooten
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Mailpit
+  tagline:
+    en_us: Catch and inspect the emails your apps send
+  description:
+    en_us: |
+      Mailpit is an email testing tool and API for developers. It runs an SMTP server that accepts every message sent to it and never delivers anything onward, and a web interface where you read what arrived: HTML and plain-text views, headers, attachments, the raw source, an HTML compatibility check, link checks and a spam score. New messages appear live, and a REST API lets tests fetch and delete them.
+
+      Point an app you are building or testing at it instead of a real mail server, and see exactly what it would have sent, without any of it reaching a real inbox. Other apps on this server reach it at `mailpit-smtp`, port `1025`. It keeps the newest 500 messages.
+
+      The web interface is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Send mail to it:** from another app on this server, use SMTP host `mailpit-smtp`, port `1025`, no TLS. Any username and password are accepted, or none. Mail is kept here and never delivered.
+
+        **Sign-in:** the web interface is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        Access via: `${APP_URL:-https://mailpit-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: mailpit
+  version: "1.34.1"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. SMTP is not routed: other apps reach mailpit-smtp:1025 on the
+  # shared network.
+  routes:
+    - { service: mailpit, name: mailpit, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Mailpit
+  tagline:
+    en_us: Catch and inspect the emails your apps send
+  description:
+    en_us: |
+      Mailpit is an email testing tool and API for developers. It runs an SMTP server that accepts every message sent to it and never delivers anything onward, and a web interface where you read what arrived: HTML and plain-text views, headers, attachments, the raw source, an HTML compatibility check, link checks and a spam score. New messages appear live, and a REST API lets tests fetch and delete them.
+
+      Point an app you are building or testing at it instead of a real mail server, and see exactly what it would have sent, without any of it reaching a real inbox. Other apps on this server reach it at `mailpit-smtp`, port `1025`. It keeps the newest 500 messages.
+
+      The web interface is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: Ralph Slooten
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: |
+      **Send mail to it:** from another app on this server, use SMTP host `mailpit-smtp`, port `1025`, no TLS. Any username and password are accepted, or none. Mail is kept here and never delivered.
+
+      **Sign-in:** the web interface is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      Access via: `${APP_URL:-https://mailpit-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
