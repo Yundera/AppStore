@@ -1,0 +1,12 @@
+{
+  "core": {
+    "webserver": {
+      "domain": "webserver",
+      "values": {
+        "bind_ip": "172.17.0.1",
+        "base_url": "${APP_URL:-https://musicassistant-${APP_DOMAIN}}"
+      }
+    }
+  },
+  "smart_fades_below_recommended_migrated": true
+}
