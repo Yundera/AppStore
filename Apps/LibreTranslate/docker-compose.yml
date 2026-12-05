@@ -1,0 +1,216 @@
+name: libretranslate
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The AppShield SSO gate: the only routed service. LibreTranslate has no login
+  # of its own (its web UI and API are open), so every request goes through here.
+  libretranslate-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: libretranslate
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: libretranslate
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "libretranslate-backend"
+      BACKEND_PORT: "5000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/libretranslate/gate:/data
+    expose:
+      - 80
+    depends_on:
+      # The first start downloads the language models before LibreTranslate
+      # listens; waiting for its healthcheck keeps the install from settling on a
+      # gate that can only answer 502.
+      libretranslate-backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On the shared network to be routed and reached by back-channel logout, and on
+      # the app's own network, where the backend lives.
+      - pcs
+      - libretranslate-internal
+
+  libretranslate-backend:
+    image: libretranslate/libretranslate:v1.10.0
+    container_name: libretranslate-backend
+    restart: unless-stopped
+    user: "$PUID:$PGID"
+    environment:
+      # Languages whose models are downloaded and loaded (each to/from English).
+      # Every extra language costs about 200 MB of disk and memory; change the
+      # list in the app's settings and restart to add or drop some.
+      LT_LOAD_ONLY: "en,fr,es,de,it,pt"
+      LT_HOST: "0.0.0.0"
+      # The image's home belongs to its own user (1032); running as $PUID, Argos
+      # Translate keeps its settings and download cache in the mapped volume instead.
+      XDG_CONFIG_HOME: "/home/libretranslate/.local/config"
+      XDG_CACHE_HOME: "/home/libretranslate/.local/cache"
+      LT_PORT: "5000"
+    volumes:
+      # Downloaded Argos Translate language models (~/.local/share/argos-translate).
+      - ${DATA_ROOT:-/DATA}/AppData/libretranslate/models:/home/libretranslate/.local
+      # API key and suggestion databases, used when LT_API_KEYS / LT_SUGGESTIONS are on.
+      - ${DATA_ROOT:-/DATA}/AppData/libretranslate/db:/app/db
+    healthcheck:
+      # Upstream's scripts/healthcheck.py reports healthy while the models are still
+      # downloading (/tmp/booting.flag); this asks the API itself.
+      test: ["CMD", "./venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=10)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      # The first boot downloads the models (a few hundred MB).
+      start_period: 30m
+    deploy:
+      resources:
+        limits:
+          memory: 3G
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # App-private: reached only through the gate.
+      - libretranslate-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and LibreTranslate.
+  libretranslate-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: libretranslate-proxy
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["translation", "productivity", "developer"]
+  developer: LibreTranslate
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: LibreTranslate
+  tagline:
+    en_us: Free and open source machine translation, entirely self-hosted
+  description:
+    en_us: |
+      LibreTranslate is a free and open source machine translation service, entirely self-hosted. Unlike other translation APIs, it doesn't rely on proprietary providers such as Google or Azure: its translation engine is powered by the open source Argos Translate library, and all text is translated on your server.
+
+      Translate text and documents from the web page, or call its REST API from your own tools. This listing downloads the models for English, French, Spanish, German, Italian and Portuguese on first start; more languages can be added from the app's settings.
+  tips:
+    before_install:
+      en_us: |
+        **First start:** LibreTranslate downloads its language models (a few hundred MB) before it opens, so the first install takes a few minutes.
+
+        **Sign-in:** LibreTranslate has no accounts of its own, so it is protected by your server account (single sign-on). On a server without single sign-on, use the app password shown under **Credentials** in the tile menu.
+
+        **Languages:** English, French, Spanish, German, Italian and Portuguese. To change them, edit `LT_LOAD_ONLY` (comma-separated language codes such as `en,ja,zh`) in the app's **Settings → Compose** and save; new models download on the next start.
+
+        **API:** the API is served at `${APP_URL:-https://libretranslate-${APP_DOMAIN}}/translate`, behind the same sign-in as the web page.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  version: "1.10.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: libretranslate-proxy, name: libretranslate, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: libretranslate
+  title:
+    en_us: LibreTranslate
+  tagline:
+    en_us: Free and open source machine translation, entirely self-hosted
+  description:
+    en_us: |
+      LibreTranslate is a free and open source machine translation service, entirely self-hosted. Unlike other translation APIs, it doesn't rely on proprietary providers such as Google or Azure: its translation engine is powered by the open source Argos Translate library, and all text is translated on your server.
+
+      Translate text and documents from the web page, or call its REST API from your own tools. This listing downloads the models for English, French, Spanish, German, Italian and Portuguese on first start; more languages can be added from the app's settings.
+  developer: LibreTranslate
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Translation models are held in memory and translation is CPU-bound.
+  resources:
+    recommended: { memory: 4G, cpu: 2 }
+  tips:
+    en_us: |
+      **First start:** LibreTranslate downloads its language models (a few hundred MB) before it opens, so the first install takes a few minutes.
+
+      **Sign-in:** LibreTranslate has no accounts of its own, so it is protected by your server account (single sign-on). On a server without single sign-on, use the app password shown under **Credentials** in the tile menu.
+
+      **Languages:** English, French, Spanish, German, Italian and Portuguese. To change them, edit `LT_LOAD_ONLY` (comma-separated language codes such as `en,ja,zh`) in the app's **Settings → Compose** and save; new models download on the next start.
+
+      **API:** the API is served at `${APP_URL:-https://libretranslate-${APP_DOMAIN}}/translate`, behind the same sign-in as the web page.
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/libretranslate/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/libretranslate/models
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/libretranslate/db
+      user: $PUID
+      group: $PGID
