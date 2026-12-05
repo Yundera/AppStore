@@ -1,0 +1,240 @@
+name: monica
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Settings the web app and its scheduler share.
+x-monica-env: &monica-env
+  APP_ENV: production
+  APP_URL: "${APP_URL:-https://monica-${APP_DOMAIN}}"
+  # Laravel's encryption key: exactly 32 characters, the AES-256-CBC key length.
+  APP_KEY: "${MONICA_APP_KEY}"
+  # Salt for the ids in Monica's URLs. Never change it once data exists.
+  HASH_SALT: "${MONICA_HASH_SALT}"
+  # TLS ends at the platform's proxy, which sends X-Forwarded-Proto.
+  APP_TRUSTED_PROXIES: "*"
+  # Only the first visitor may create an account (the owner); later sign-ups
+  # are refused.
+  APP_DISABLE_SIGNUP: "true"
+  DB_CONNECTION: mysql
+  DB_HOST: monica-db
+  DB_PORT: "3306"
+  DB_DATABASE: monica
+  DB_USERNAME: monica
+  DB_PASSWORD: "${MONICA_DB_PASSWORD}"
+  # Logs go to the container log (bounded above), not to growing files in storage.
+  LOG_CHANNEL: stderr
+  CACHE_DRIVER: database
+  SESSION_DRIVER: database
+  QUEUE_CONNECTION: sync
+  # No mail server is configured: mail is written to the log until the user
+  # sets one up (see tips).
+  MAIL_MAILER: log
+  CHECK_VERSION: "false"
+
+services:
+  # Apache + PHP. Its entrypoint (as root) creates and chowns storage, waits for
+  # the database, runs the migrations and creates the API keys once; Apache then
+  # serves as www-data.
+  monica:
+    image: monica:4.1.2-apache
+    container_name: monica
+    restart: unless-stopped
+    environment: *monica-env
+    expose:
+      - 80
+    volumes:
+      # Uploaded photos and documents, the OAuth/API keys, framework state.
+      - ${DATA_ROOT:-/DATA}/AppData/monica/storage:/var/www/html/storage
+    depends_on:
+      monica-db:
+        condition: service_healthy
+    # Apache starts only after the migrations, so the app is ready once it answers.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 120s
+    cpu_shares: 80
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    logging: *logging
+    networks:
+      - pcs
+      - monica-internal
+
+  # Laravel's scheduler (busybox crond, running `artisan schedule:run` every
+  # minute as www-data): sends reminders and runs Monica's periodic jobs.
+  monica-cron:
+    image: monica:4.1.2-apache
+    container_name: monica-cron
+    restart: unless-stopped
+    command: ["cron.sh"]
+    environment: *monica-env
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/monica/storage:/var/www/html/storage
+    depends_on:
+      monica:
+        condition: service_healthy
+    cpu_shares: 30
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    logging: *logging
+    networks:
+      # App-private: only reaches the database.
+      - monica-internal
+
+  monica-db:
+    image: mariadb:11.8.10
+    container_name: monica-db
+    restart: unless-stopped
+    command: ["mariadbd", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MARIADB_ROOT_PASSWORD: "${MONICA_DB_ROOT_PASSWORD}"
+      MARIADB_DATABASE: monica
+      MARIADB_USER: monica
+      MARIADB_PASSWORD: "${MONICA_DB_PASSWORD}"
+    volumes:
+      # Contacts, activities, reminders, notes, accounts and settings.
+      - ${DATA_ROOT:-/DATA}/AppData/monica/db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    cpu_shares: 70
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    logging: *logging
+    networks:
+      # App-private: only Monica talks to its database.
+      - monica-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  monica-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: monica
+  webui_port: 80
+  category: Productivity
+  tags: ["crm", "contacts", "productivity"]
+  developer: Monica
+  store_app_id: monica
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  title:
+    en_us: Monica
+  tagline:
+    en_us: Personal relationship manager for your friends and family
+  description:
+    en_us: |
+      **Remember what matters about the people you care about**
+
+      Monica is an open-source web application to organize and record your interactions
+      with your loved ones. It is a PRM, a Personal Relationship Manager: think of it as a
+      CRM (the tool sales teams use) for your friends and family.
+
+      **Key features:**
+      - Contacts with relationships, family trees, how you met and what they like
+      - Activities, conversations, phone calls, notes and a personal journal
+      - Reminders for birthdays and anything else, gift ideas and debts
+      - Tasks, documents and photos per contact
+      - Several users per account, CardDAV/CalDAV sync and a REST API
+
+      **Sign-in:** the first person to open Monica creates the owner account. After that,
+      sign-up is closed, so nobody else can create an account.
+  tips:
+    before_install:
+      en_us: |
+        **First visit:** open Monica: its first screen asks you to create the owner account
+        (email, name and password of your choice). After that, sign-up is closed and Monica
+        opens on its login.
+
+        **Email:** no mail server is configured, so Monica sends no email: reminders are not
+        emailed (upcoming ones are listed on the dashboard) and users cannot be invited by email.
+
+x-compose-app:
+  schema_version: 2
+  version: "4.1.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: monica, name: monica, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: monica
+  title:
+    en_us: Monica
+  tagline:
+    en_us: Personal relationship manager for your friends and family
+  description:
+    en_us: |
+      **Remember what matters about the people you care about**
+
+      Monica is an open-source web application to organize and record your interactions
+      with your loved ones. It is a PRM, a Personal Relationship Manager: think of it as a
+      CRM (the tool sales teams use) for your friends and family.
+
+      **Key features:**
+      - Contacts with relationships, family trees, how you met and what they like
+      - Activities, conversations, phone calls, notes and a personal journal
+      - Reminders for birthdays and anything else, gift ideas and debts
+      - Tasks, documents and photos per contact
+      - Several users per account, CardDAV/CalDAV sync and a REST API
+
+      **Sign-in:** the first person to open Monica creates the owner account. After that,
+      sign-up is closed, so nobody else can create an account.
+  developer: Monica
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **First visit:** open Monica: its first screen asks you to create the owner account
+      (email, name and password of your choice). After that, sign-up is closed and Monica
+      opens on its login.
+
+      **Email:** no mail server is configured, so Monica sends no email: reminders are not
+      emailed (upcoming ones are listed on the dashboard) and users cannot be invited by email.
+  secrets:
+    # Laravel APP_KEY: exactly 32 characters, the AES-256-CBC key length.
+    MONICA_APP_KEY: alnum:32
+    # Hashids salt for the ids in Monica's URLs.
+    MONICA_HASH_SALT: alnum:32
+    # MariaDB: the app's own user, and root (used only inside the database container).
+    MONICA_DB_PASSWORD: alnum:32
+    MONICA_DB_ROOT_PASSWORD: alnum:32
+  # Directories Maison creates before every `up`. Storage belongs to Apache's
+  # www-data (the entrypoint re-owns it as well); the database's to MariaDB.
+  folders:
+    - path: /DATA/AppData/monica/storage
+      user: "33"                   # www-data
+      group: "33"
+    - path: /DATA/AppData/monica/db
+      user: "999"                  # mariadb's mysql user
+      group: "999"
