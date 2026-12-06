@@ -1,0 +1,111 @@
+name: octoprint
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  octoprint:
+    image: octoprint/octoprint:2.0.2
+    container_name: octoprint
+    restart: unless-stopped
+    # Root (the image's default, an s6-overlay init), touching only its own app folder.
+    networks:
+      - pcs
+    # The image's built-in HAProxy serves the web UI (and the optional webcam stream) on 80.
+    expose:
+      - "80"
+    environment:
+      TZ: $TZ
+    volumes:
+      # All state: config.yaml, the users and access-control store, uploaded G-code,
+      # timelapses, logs and plugins installed through the Plugin Manager.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/octoprint:/octoprint
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: octoprint
+  webui_port: 80
+  index: /
+  store_app_id: octoprint
+  category: Utilities
+  tags: ["3d-printing", "maker", "iot"]
+  developer: OctoPrint
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: OctoPrint
+  tagline:
+    en_us: The snappy web interface for your 3D printer
+  description:
+    en_us: |
+      OctoPrint is the snappy web interface for your 3D printer. Upload G-code and STL files, start, pause and cancel prints, watch the temperatures in real time, move the print head, send commands from the terminal and follow the print on a webcam, all from your browser.
+
+      Hundreds of plugins from the built-in Plugin Manager add slicing, timelapses, notifications, bed levelling visualisation and much more.
+
+      **Printer connection:** OctoPrint talks to a printer over a USB serial port of the machine it runs on. This listing does not pass a USB device through by default (see the Tips); OctoPrint's built-in Virtual Printer lets you try everything without one.
+  tips:
+    before_install:
+      en_us: |
+        **Getting started:** open OctoPrint right after installation. The first visit runs its setup wizard, where you create the administrator account; from then on OctoPrint asks for that login, and further users can only be added by an administrator.
+
+        **Connecting a USB printer:** the printer must be plugged into this server. OctoPrint lists the serial ports it can see in the *Connection* panel; this listing passes none through by default, because a missing device would stop the app from starting. To connect one, add it in the app's settings (Compose), for example `devices: ["/dev/ttyACM0:/dev/ttyACM0"]` under the `octoprint` service, and restart the app.
+
+        **Trying it without a printer:** in *Settings → Virtual Printer*, enable the virtual printer, then choose *VIRTUAL* as the port in the *Connection* panel.
+
+        **Data:** configuration, accounts, uploaded files, timelapses and plugins are kept in `/DATA/AppData/octoprint/octoprint`.
+
+x-compose-app:
+  schema_version: 2
+  id: octoprint
+  version: "2.0.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides.
+  routes:
+    - { service: octoprint, name: octoprint, upstream-port: 80 }
+  title:
+    en_us: OctoPrint
+  tagline:
+    en_us: The snappy web interface for your 3D printer
+  description:
+    en_us: |
+      OctoPrint is the snappy web interface for your 3D printer. Upload G-code and STL files, start, pause and cancel prints, watch the temperatures in real time, move the print head, send commands from the terminal and follow the print on a webcam, all from your browser.
+
+      Hundreds of plugins from the built-in Plugin Manager add slicing, timelapses, notifications, bed levelling visualisation and much more.
+
+      **Printer connection:** OctoPrint talks to a printer over a USB serial port of the machine it runs on. This listing does not pass a USB device through by default (see the Tips); OctoPrint's built-in Virtual Printer lets you try everything without one.
+  developer: OctoPrint
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Getting started:** open OctoPrint right after installation. The first visit runs its setup wizard, where you create the administrator account; from then on OctoPrint asks for that login, and further users can only be added by an administrator.
+
+      **Connecting a USB printer:** the printer must be plugged into this server. OctoPrint lists the serial ports it can see in the *Connection* panel; this listing passes none through by default, because a missing device would stop the app from starting. To connect one, add it in the app's settings (Compose), for example `devices: ["/dev/ttyACM0:/dev/ttyACM0"]` under the `octoprint` service, and restart the app.
+
+      **Trying it without a printer:** in *Settings → Virtual Printer*, enable the virtual printer, then choose *VIRTUAL* as the port in the *Connection* panel.
+
+      **Data:** configuration, accounts, uploaded files, timelapses and plugins are kept in `/DATA/AppData/octoprint/octoprint`.
