@@ -80,7 +80,7 @@ services:
     logging: *logging
 
   nocodb-redis:
-    image: redis:8.2.2-alpine
+    image: redis:8.12.1-alpine
     container_name: nocodb-redis
     restart: unless-stopped
     # Not root: the image would otherwise take /data for its own uid 999 at start,
