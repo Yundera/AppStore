@@ -1,0 +1,238 @@
+name: paperclip
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  paperclip-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: paperclip
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: paperclip
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "paperclip-backend"
+      BACKEND_PORT: "3100"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/paperclip/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - paperclip-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network to be routed and reached by back-channel logout, and on
+      # the app's own network, where the backend lives.
+      - pcs
+      - paperclip-internal
+
+  paperclip-backend:
+    image: ghcr.io/paperclipai/paperclip:2026.1202.0
+    container_name: paperclip-backend
+    restart: unless-stopped
+    # The image starts as root only to remap its `node` user to USER_UID/USER_GID,
+    # then runs the server as that user (gosu): the data folder is owned by $PUID:$PGID.
+    environment:
+      USER_UID: "${PUID:-1000}"
+      USER_GID: "${PGID:-1000}"
+      HOST: "0.0.0.0"
+      PORT: "3100"
+      SERVE_UI: "true"
+      PAPERCLIP_HOME: /paperclip
+      # Login required (Better Auth). In `private` exposure the first account to sign
+      # in claims the instance admin from the browser; later accounts get no access
+      # until that admin invites them.
+      PAPERCLIP_DEPLOYMENT_MODE: authenticated
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: private
+      # The board's own address (auth callbacks, links), and every host it answers on:
+      # the private-host guard rejects any other Host header.
+      PAPERCLIP_PUBLIC_URL: "${APP_URL:-https://paperclip-${APP_DOMAIN}}"
+      PAPERCLIP_ALLOWED_HOSTNAMES: "${APP_HOSTS:-paperclip-${APP_DOMAIN}}"
+      # One generated secret per purpose (x-compose-app.secrets).
+      BETTER_AUTH_SECRET: "${PAPERCLIP_AUTH_SECRET}"
+      PAPERCLIP_AGENT_JWT_SECRET: "${PAPERCLIP_AGENT_JWT_SECRET}"
+      PAPERCLIP_TOOL_ACTION_SIGNING_SECRET: "${PAPERCLIP_TOOL_ACTION_SIGNING_SECRET}"
+      # Optional provider keys for the bundled agent CLIs (x-compose-app.inputs).
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+    volumes:
+      # Everything Paperclip keeps: embedded PostgreSQL, uploads, the secrets master
+      # key, agent workspaces, and the agent CLIs' own logins (HOME=/paperclip).
+      - ${DATA_ROOT:-/DATA}/AppData/paperclip/data:/paperclip
+    expose:
+      - 3100
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      # App-private: reachable only through the gate.
+      - paperclip-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the backend.
+  paperclip-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: paperclip-proxy
+  webui_port: 80
+  index: /
+  store_app_id: paperclip
+  category: AI
+  tags: ["ai", "developer", "agents"]
+  developer: Paperclip
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Paperclip
+  tagline:
+    en_us: Self-hosted board for managing AI coding agents
+  description:
+    en_us: &description |
+      Paperclip is an open-source, self-hosted board for running AI coding agents such as Claude Code, Codex, OpenCode and Gemini CLI. Create a company, hire agents, assign them tasks, and follow their runs, output and spend from one dashboard.
+
+      The agent CLIs come bundled in the image. To let agents actually work you need an account with at least one AI provider (Anthropic, OpenAI or Google): enter its API key at install, or sign the CLI in from Paperclip later. Provider usage is billed by that provider.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in (two steps):**
+        1. The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password in the tile menu under **Credentials**.
+        2. Paperclip then asks for its own account. **The first account you create becomes the instance admin**, so open the app right after install. Accounts created later get no access until the admin invites them.
+
+        **Getting started:** create your company, then add an agent. Agents need a provider key (Anthropic, OpenAI or Google): enter it in the install dialog, or later in the app's settings.
+
+        All data (database, uploads, agent workspaces) lives in `/DATA/AppData/paperclip/data`.
+
+x-compose-app:
+  schema_version: 2
+  id: paperclip
+  version: "2026.1202.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: paperclip-proxy, name: paperclip, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it with these paths on every address of
+  # the app and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into .env.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Signs Better Auth sessions.
+    PAPERCLIP_AUTH_SECRET: hex:32
+    # Signs the short-lived JWTs agents call the API with.
+    PAPERCLIP_AGENT_JWT_SECRET: hex:32
+    # Signs tool-action approvals.
+    PAPERCLIP_TOOL_ACTION_SIGNING_SECRET: hex:32
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the gate in front of Paperclip. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable. Paperclip itself then asks you to create its own account; the first one becomes the admin.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  cost: paid
+  accounts:
+    - provider: Anthropic
+      url: https://console.anthropic.com/
+    - provider: OpenAI
+      url: https://platform.openai.com/
+    - provider: Google AI Studio
+      url: https://aistudio.google.com/
+  inputs:
+    - env: ANTHROPIC_API_KEY
+      label: { en_us: "Anthropic API key (Claude Code agents)" }
+      description: { en_us: "Optional. Any one provider key is enough to run agents." }
+      secret: true
+      required: false
+    - env: OPENAI_API_KEY
+      label: { en_us: "OpenAI API key (Codex agents)" }
+      description: { en_us: "Optional. Any one provider key is enough to run agents." }
+      secret: true
+      required: false
+    - env: GEMINI_API_KEY
+      label: { en_us: "Gemini API key (Gemini CLI agents)" }
+      description: { en_us: "Optional. Must be restricted to the Gemini API in Google Cloud." }
+      secret: true
+      required: false
+  audience: technical
+  title:
+    en_us: Paperclip
+  tagline:
+    en_us: Self-hosted board for managing AI coding agents
+  description:
+    en_us: *description
+  developer: Paperclip
+  category: AI
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  # The backend may use up to 4G (embedded PostgreSQL plus agent CLIs running in it).
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: *tips
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
