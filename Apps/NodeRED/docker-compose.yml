@@ -1,0 +1,194 @@
+name: nodered
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nodered-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: nodered
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: nodered
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "nodered-app"
+      BACKEND_PORT: "1880"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc and writes into the app's .env. Where the
+      # box has no SSO they stay empty and the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/nodered/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - nodered-app
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network to reach Node-RED.
+      - pcs
+      - nodered-internal
+
+  nodered-app:
+    image: nodered/node-red:5.0.10
+    container_name: nodered-app
+    restart: unless-stopped
+    user: "$PUID:$PGID"
+    environment:
+      TZ: "${TZ:-UTC}"
+    volumes:
+      # Everything Node-RED keeps: flows, credentials and their key, settings.js,
+      # and the nodes installed from the palette (node_modules).
+      - ${DATA_ROOT:-/DATA}/AppData/nodered/data:/data
+    expose:
+      - "1880"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    # No route and no published port: reachable only through the AppShield gate.
+    # Node-RED ships with no login of its own (adminAuth is off by default), so
+    # the gate is what keeps the editor and its HTTP endpoints private.
+    networks:
+      - nodered-internal
+    cpu_shares: 50
+    logging: *logging
+
+networks:
+  nodered-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: nodered-proxy
+  webui_port: 80
+  store_app_id: nodered
+  category: Developer
+  developer: OpenJS Foundation
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Node-RED
+  tagline:
+    en_us: Low-code programming for event-driven applications
+  description:
+    en_us: |
+      Node-RED is a programming tool for wiring together hardware devices, APIs and
+      online services in new and interesting ways. It provides a browser-based editor
+      that makes it easy to wire together flows using the wide range of nodes in the
+      palette that can be deployed to its runtime in a single click.
+
+      Flows, credentials, settings and the extra nodes you install from the palette
+      are kept in the app folder.
+  tips:
+    before_install:
+      en_us: |
+        Node-RED is behind your server's sign-in (AppShield). On a server without
+        single sign-on, use the app password from the tile menu's **Credentials**.
+
+        The editor opens straight away: drag nodes from the palette, wire them and
+        press **Deploy**. Extra nodes are installed from **Menu > Manage palette**.
+
+        Every path goes through the same sign-in, including the endpoints your flows
+        publish with **http in** nodes, so devices or services outside this server
+        cannot call them without signing in.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  id: nodered
+  version: "5.0.10"
+  routes:
+    - { service: nodered-proxy, name: nodered, upstream-port: 80 }
+  title:
+    en_us: Node-RED
+  tagline:
+    en_us: Low-code programming for event-driven applications
+  description:
+    en_us: |
+      Node-RED is a programming tool for wiring together hardware devices, APIs and
+      online services in new and interesting ways. It provides a browser-based editor
+      that makes it easy to wire together flows using the wide range of nodes in the
+      palette that can be deployed to its runtime in a single click.
+
+      Flows, credentials, settings and the extra nodes you install from the palette
+      are kept in the app folder.
+  developer: OpenJS Foundation
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: |
+      Node-RED is behind your server's sign-in (AppShield). On a server without
+      single sign-on, use the app password from the tile menu's **Credentials**.
+
+      The editor opens straight away: drag nodes from the palette, wire them and
+      press **Deploy**. Extra nodes are installed from **Menu > Manage palette**.
+
+      Every path goes through the same sign-in, including the endpoints your flows
+      publish with **http in** nodes, so devices or services outside this server
+      cannot call them without signing in.
+  # The gate's OIDC client: Maison registers it with these paths on every address
+  # of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET
+  # into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to the gate in front of Node-RED. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`: the gate runs as
+  # 65534, Node-RED as $PUID:$PGID.
+  folders:
+    - path: /DATA/AppData/nodered/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/nodered/data
+      user: $PUID
+      group: $PGID
