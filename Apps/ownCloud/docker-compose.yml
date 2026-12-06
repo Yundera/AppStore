@@ -1,0 +1,219 @@
+name: owncloud
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  owncloud:
+    image: owncloud/server:10.16.8
+    container_name: owncloud
+    restart: unless-stopped
+    # The image starts as root: its entrypoint renders config/overwrite.config.php
+    # from the environment, chowns /mnt/data to www-data and runs Apache as
+    # www-data. It touches only its own app folder.
+    cpu_shares: 80
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    depends_on:
+      owncloud-db:
+        condition: service_healthy
+      owncloud-redis:
+        condition: service_healthy
+    expose:
+      - 8080
+    logging: *logging
+    environment:
+      - TZ=$TZ
+      # The app's own address. The image re-renders these into overwrite.config.php
+      # on every start, so an address the box gains later is trusted too.
+      - OWNCLOUD_DOMAIN=${APP_HOST:-owncloud-${APP_DOMAIN}}
+      - OWNCLOUD_TRUSTED_DOMAINS=localhost,${APP_HOSTS:-owncloud-${APP_DOMAIN}}
+      - OWNCLOUD_OVERWRITE_CLI_URL=${APP_URL:-https://owncloud-${APP_DOMAIN}}
+      # TLS ends at the platform's proxy; links and redirects must stay on https.
+      - OWNCLOUD_OVERWRITE_PROTOCOL=https
+      # First-run auto-install: no setup wizard, log in as admin.
+      - OWNCLOUD_ADMIN_USERNAME=admin
+      - OWNCLOUD_ADMIN_PASSWORD=${OWNCLOUD_ADMIN_PASSWORD}
+      - OWNCLOUD_DB_TYPE=mysql
+      - OWNCLOUD_DB_HOST=owncloud-db
+      - OWNCLOUD_DB_NAME=owncloud
+      - OWNCLOUD_DB_USERNAME=owncloud
+      - OWNCLOUD_DB_PASSWORD=${OWNCLOUD_DB_PASSWORD}
+      - OWNCLOUD_MYSQL_UTF8MB4=true
+      - OWNCLOUD_REDIS_ENABLED=true
+      - OWNCLOUD_REDIS_HOST=owncloud-redis
+      - OWNCLOUD_REDIS_PASSWORD=${OWNCLOUD_REDIS_PASSWORD}
+    volumes:
+      # Everything ownCloud keeps: config, user files, extra apps, sessions, log.
+      - ${DATA_ROOT:-/DATA}/AppData/owncloud/data:/mnt/data
+    networks:
+      - owncloud-internal
+      - pcs
+    healthcheck:
+      test: ["CMD", "/usr/bin/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  owncloud-db:
+    image: mariadb:10.11.20
+    container_name: owncloud-db
+    restart: unless-stopped
+    user: $PUID:$PGID
+    cpu_shares: 70
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    command: ["--max-allowed-packet=128M", "--innodb-log-file-size=64M"]
+    logging: *logging
+    environment:
+      - TZ=$TZ
+      - MARIADB_ROOT_PASSWORD=${OWNCLOUD_DB_ROOT_PASSWORD}
+      - MARIADB_DATABASE=owncloud
+      - MARIADB_USER=owncloud
+      - MARIADB_PASSWORD=${OWNCLOUD_DB_PASSWORD}
+      - MARIADB_AUTO_UPGRADE=1
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/owncloud/db:/var/lib/mysql
+    networks:
+      - owncloud-internal
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  owncloud-redis:
+    image: redis:8.12.1-alpine3.23
+    container_name: owncloud-redis
+    restart: unless-stopped
+    user: $PUID:$PGID
+    cpu_shares: 70
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    command: ["redis-server", "--requirepass", "${OWNCLOUD_REDIS_PASSWORD}"]
+    logging: *logging
+    environment:
+      - TZ=$TZ
+      - REDISCLI_AUTH=${OWNCLOUD_REDIS_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/owncloud/redis:/data
+    networks:
+      - owncloud-internal
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  owncloud-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  store_app_id: owncloud
+  main: owncloud
+  webui_port: 8080
+  index: /
+  title:
+    en_us: ownCloud
+  tagline:
+    en_us: File sync, sharing and collaboration on your own server
+  description:
+    en_us: |
+      **ownCloud** is a self-hosted file sync and share platform, trusted by more than 200 million users worldwide.
+
+      - Store your files on your own server and reach them from any browser
+      - Sync them to your computers and phones with the official ownCloud desktop and mobile apps
+      - Share files and folders with other users or by public link, with passwords and expiry dates
+      - Access everything over WebDAV, with versions and a trash bin to undo mistakes
+
+      This listing runs ownCloud Server with MariaDB as its database and Redis for caching and file locking. An administrator account is created on first start; its password is shown when you open the app.
+  developer: ownCloud GmbH
+  category: Cloud
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: [amd64, arm64]
+  tags: ["files", "sync", "productivity"]
+  tips:
+    before_install:
+      en_us: |
+        **Login**
+
+        Log in as `admin`. The password is shown the first time you open the app, and any time from the tile menu → Credentials.
+
+        The first start sets up the database and takes one to three minutes. If the page shows an error or a gateway timeout, wait a minute and refresh.
+
+        To sync from your computer or phone, point the ownCloud desktop or mobile app at the app's address.
+
+x-compose-app:
+  schema_version: 2
+  id: owncloud
+  version: "10.16.8"
+  routes:
+    - { service: owncloud, name: owncloud, upstream-port: 8080 }
+  title:
+    en_us: ownCloud
+  tagline:
+    en_us: File sync, sharing and collaboration on your own server
+  description:
+    en_us: |
+      **ownCloud** is a self-hosted file sync and share platform, trusted by more than 200 million users worldwide.
+
+      - Store your files on your own server and reach them from any browser
+      - Sync them to your computers and phones with the official ownCloud desktop and mobile apps
+      - Share files and folders with other users or by public link, with passwords and expiry dates
+      - Access everything over WebDAV, with versions and a trash bin to undo mistakes
+
+      This listing runs ownCloud Server with MariaDB as its database and Redis for caching and file locking. An administrator account is created on first start; its password is shown when you open the app.
+  developer: ownCloud GmbH
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: [amd64, arm64]
+  tips:
+    en_us: |
+      **Login**
+
+      Log in as `admin`. The password is shown the first time you open the app, and any time from the tile menu → Credentials.
+
+      The first start sets up the database and takes one to three minutes. If the page shows an error or a gateway timeout, wait a minute and refresh.
+
+      To sync from your computer or phone, point the ownCloud desktop or mobile app at the app's address.
+  secrets:
+    OWNCLOUD_ADMIN_PASSWORD: password:24
+    OWNCLOUD_DB_PASSWORD: alnum:32
+    OWNCLOUD_DB_ROOT_PASSWORD: alnum:32
+    OWNCLOUD_REDIS_PASSWORD: alnum:32
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${OWNCLOUD_ADMIN_PASSWORD}
+      note:
+        en_us: Set at first start only. To change it later, use ownCloud's own Settings → Personal page.
+  # MariaDB and Redis run as $PUID:$PGID and need their directories to exist with
+  # that owner before the first start. ownCloud's own folder is chowned by its
+  # entrypoint (it starts as root).
+  folders:
+    - path: /DATA/AppData/owncloud/db
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/owncloud/redis
+      user: $PUID
+      group: $PGID
