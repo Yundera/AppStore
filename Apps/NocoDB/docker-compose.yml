@@ -1,0 +1,252 @@
+name: nocodb
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nocodb-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: nocodb
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: nocodb
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "nocodb-app"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc and writes into the app's .env. Where the
+      # box has no SSO they stay empty and the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/nocodb/gate:/data
+    expose:
+      - 80
+    depends_on:
+      nocodb-app:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network to reach NocoDB.
+      - pcs
+      - nocodb-internal
+
+  nocodb-db:
+    image: postgres:16.15-alpine
+    container_name: nocodb-db
+    restart: unless-stopped
+    # Root at start: the image's entrypoint hands the data directory to its own
+    # postgres user, so it is not declared under `folders`.
+    user: "0:0"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/nocodb/pgdata/:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: nocodb
+      POSTGRES_USER: nocodb
+      POSTGRES_PASSWORD: ${NOCODB_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nocodb -d nocodb"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - nocodb-internal
+    cpu_shares: 50
+    logging: *logging
+
+  nocodb-redis:
+    image: redis:8.2.2-alpine
+    container_name: nocodb-redis
+    restart: unless-stopped
+    # Not root: the image would otherwise take /data for its own uid 999 at start,
+    # while `folders:` hands it back to $PUID:$PGID on every later up (Apps/Docmost).
+    user: "$PUID:$PGID"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/nocodb/redis/:/data
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      - nocodb-internal
+    cpu_shares: 30
+    logging: *logging
+
+  nocodb-app:
+    image: nocodb/nocodb:2026.11.0
+    container_name: nocodb-app
+    restart: unless-stopped
+    depends_on:
+      nocodb-db:
+        condition: service_healthy
+      nocodb-redis:
+        condition: service_started
+    expose:
+      - "8080"
+    volumes:
+      # Attachments and other uploads (the image's NC_TOOL_DIR); tables and
+      # metadata live in nocodb-db. Not /usr/src/app/data: nothing is kept there.
+      - ${DATA_ROOT:-/DATA}/AppData/nocodb/data/:/usr/app/data
+    environment:
+      NC_DB: "pg://nocodb-db:5432?u=nocodb&p=${NOCODB_DB_PASSWORD}&d=nocodb"
+      NC_AUTH_JWT_SECRET: ${NOCODB_JWT_SECRET}
+      NC_REDIS_URL: redis://nocodb-redis:6379
+      NC_PUBLIC_URL: ${APP_URL:-https://nocodb-${APP_DOMAIN}}
+      NC_SITE_URL: ${APP_URL:-https://nocodb-${APP_DOMAIN}}
+      NC_DISABLE_TELE: "true"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    # No route and no published port: reachable only through the AppShield gate.
+    # NocoDB's own sign-up stays open once the first account exists (its
+    # invite-only switch lives in its database, and NC_INVITE_ONLY_SIGNUP is no
+    # longer read), so the gate is what keeps strangers out.
+    networks:
+      - nocodb-internal
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  nocodb-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: nocodb-proxy
+  webui_port: 80
+  store_app_id: nocodb
+  category: Database
+  developer: NocoDB
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: NocoDB
+  tagline:
+    en_us: Open-source Airtable alternative - turn a database into a smart spreadsheet
+  description:
+    en_us: |
+      NocoDB allows building no-code database solutions with the ease of a spreadsheet.
+      Create tables, link records and switch between grid, gallery, form, kanban and
+      calendar views, collaborate with your team, and automate with webhooks and a
+      REST API. Millions of rows? Not a problem. Your data, your rules.
+
+      This listing stores everything in its own PostgreSQL database, with Redis as a
+      cache; uploaded attachments are kept in the app folder.
+  tips:
+    before_install:
+      en_us: |
+        NocoDB is behind your server's sign-in (AppShield). On a server without single
+        sign-on, use the app password from the tile menu's **Credentials**.
+
+        **First visit:** NocoDB then asks you to create its own account with an email
+        and a password. That first account becomes the super admin; invite your team
+        from **Members & teams**.
+
+        Every NocoDB page and API path goes through the same sign-in, so scripts or
+        services outside this server cannot call the NocoDB API with a token.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  id: nocodb
+  version: "2026.11.0"
+  routes:
+    - { service: nocodb-proxy, name: nocodb, upstream-port: 80 }
+  title:
+    en_us: NocoDB
+  tagline:
+    en_us: Open-source Airtable alternative - turn a database into a smart spreadsheet
+  description:
+    en_us: |
+      NocoDB allows building no-code database solutions with the ease of a spreadsheet.
+      Create tables, link records and switch between grid, gallery, form, kanban and
+      calendar views, collaborate with your team, and automate with webhooks and a
+      REST API. Millions of rows? Not a problem. Your data, your rules.
+
+      This listing stores everything in its own PostgreSQL database, with Redis as a
+      cache; uploaded attachments are kept in the app folder.
+  developer: NocoDB
+  category: Database
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      NocoDB is behind your server's sign-in (AppShield). On a server without single
+      sign-on, use the app password from the tile menu's **Credentials**.
+
+      **First visit:** NocoDB then asks you to create its own account with an email
+      and a password. That first account becomes the super admin; invite your team
+      from **Members & teams**.
+
+      Every NocoDB page and API path goes through the same sign-in, so scripts or
+      services outside this server cannot call the NocoDB API with a token.
+  # The gate's OIDC client: Maison registers it with these paths on every address
+  # of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET
+  # into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to the gate in front of NocoDB. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    NOCODB_JWT_SECRET: hex:32
+    NOCODB_DB_PASSWORD: alnum:32
+  # Directories Maison creates and chowns before every `up`. Not pgdata (the
+  # postgres image hands it to its own user) nor data (NocoDB runs as root).
+  folders:
+    - path: /DATA/AppData/nocodb/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/nocodb/redis
+      user: $PUID
+      group: $PGID
