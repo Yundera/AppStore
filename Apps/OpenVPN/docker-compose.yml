@@ -1,0 +1,174 @@
+name: openvpn
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  openvpn:
+    image: openvpn/openvpn-as:3.2.4-f3c295a7-Ubuntu26
+    container_name: openvpn
+    # Access Server ties its node identity to the hostname; keep it stable across recreations.
+    hostname: openvpn
+    restart: unless-stopped
+    networks:
+      - pcs
+    # 943: Admin and Client web UI (self-signed HTTPS), reached through the platform's router.
+    expose:
+      - 943
+    ports:
+      # OpenVPN tunnel (UDP). Not HTTP: VPN clients dial it directly from the internet.
+      - target: 1194
+        published: 1194
+        protocol: udp
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/openvpn/data:/openvpn
+    # NET_ADMIN: create the tun interface, routes and NAT rules for VPN clients (rationale.md).
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+    cpu_shares: 50
+    mem_limit: 1g
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: openvpn
+  store_app_id: openvpn
+  webui_port: 943
+  index: /admin/
+  developer: OpenVPN Inc.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  category: Network
+  # needs-public-ip: a VPN server is useless unless inbound UDP 1194 from the internet
+  # reaches the host (a CGNAT/tunnelled PCS never accepts a client).
+  tags: ["privacy", "personal", "needs-public-ip"]
+  title:
+    en_us: OpenVPN Access Server
+  tagline:
+    en_us: Self-hosted OpenVPN server with a web admin and client portal
+  description:
+    en_us: &description |
+      **OpenVPN Access Server** is OpenVPN Inc.'s self-hosted VPN server. It implements virtual private network techniques to create secure point-to-point or site-to-site connections in routed or bridged configurations, and remote access for your devices.
+
+      **What you can do:**
+      - Manage the VPN, users, groups and access rules from the Admin web UI
+      - Let users sign in to the Client web UI to download the OpenVPN Connect app or their connection profile
+      - Connect laptops and phones back to your home network from anywhere
+
+      **Licensing:** Access Server is commercial software. Its Admin web UI asks for a **licence activation key** on first sign-in: create a free account on the Access Server Hub (openvpn.net) to get one. The free key allows **2 simultaneous VPN connections**; more need a subscription.
+
+      The VPN listens on **UDP port 1194**, which must be reachable from the internet.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign-in
+
+        The Admin web UI opens at `/admin/`. Its username (`openvpn`) and password are shown when you open the app (tile menu → Credentials). The same account signs in to the Client web UI at `/`.
+
+        # Activation (first sign-in)
+
+        Access Server asks for a **licence activation key** before the Admin web UI can be used. Follow *Go to Access Server Hub* on that screen, create a free openvpn.net account, copy the key from your subscription page and paste it in. The free key allows 2 simultaneous VPN connections.
+
+        # VPN port
+
+        Clients connect on **UDP 1194**; make sure it is forwarded/open to this box. On first start the address written into client profiles is set to this box's public IP; to use a hostname instead, change it under *Configuration → Network Settings* in the Admin web UI.
+
+        Profiles also list a TCP 443 fallback, which is not published here (the box's own web proxy uses 443): clients use UDP 1194.
+
+x-compose-app:
+  schema_version: 2
+  version: "3.2.4"
+  # The Admin/Client web UI only speaks self-signed HTTPS on 943.
+  routes:
+    - { service: openvpn, name: openvpn, upstream-port: 943, upstream-scheme: https, insecure-upstream: true, path: /admin/ }
+  id: openvpn
+  title:
+    en_us: OpenVPN Access Server
+  tagline:
+    en_us: Self-hosted OpenVPN server with a web admin and client portal
+  description:
+    en_us: *description
+  developer: OpenVPN Inc.
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Free for 2 simultaneous connections; more need an openvpn.net subscription.
+  cost: freemium
+  # Raw UDP must be dialled from the internet: hidden on a box behind NAT or the tunnel.
+  requires: [public-ip]
+  # Access Server's admin UI stays locked until a licence activation key from the
+  # Access Server Hub (free account on openvpn.net) is entered on its first screen.
+  accounts:
+    - provider: openvpn.net (Access Server Hub)
+      url: https://openvpn.net/access-server/
+  tips:
+    en_us: *tips
+  folders:
+    - { path: /DATA/AppData/openvpn/data, user: 0, group: 0, mode: "0700" }
+  secrets:
+    OPENVPN_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: openvpn
+      password: ${OPENVPN_ADMIN_PASSWORD}
+      # Access Server's documented CLI for a local user's password.
+      change:
+        apply: script
+        script: |
+          compose exec -T -e OPENVPN_ADMIN_PASSWORD openvpn sh -c \
+            '/usr/local/openvpn_as/scripts/sacli --user openvpn --new_pass "$OPENVPN_ADMIN_PASSWORD" SetLocalPassword'
+  steps:
+    # First boot of the image (ovpn-init --batch) leaves two things a listing must fix, both
+    # through Access Server's documented CLI, sacli, once the server answers:
+    # - the `openvpn` admin gets a random password that is only printed in the container log:
+    #   set it to this app's generated secret (shown in the Credentials dialog);
+    # - the address written into client profiles (`host.name`) is the container's own bridge
+    #   IP, which no client can reach: set it to the box's public IP, but only while it is
+    #   still such a private address, so an address the admin chose later is never clobbered.
+    # Safe to rerun on a reinstall over kept data: the password is set to the same value.
+    - name: first-boot
+      at: started
+      run: once
+      script: |
+        ready=
+        for i in $(seq 1 90); do
+          if compose exec -T openvpn /usr/local/openvpn_as/scripts/sacli Status >/dev/null 2>&1; then
+            ready=1; break
+          fi
+          sleep 2
+        done
+        [ -n "$ready" ] || { echo "openvpn: Access Server did not answer sacli" >&2; exit 1; }
+        compose exec -T -e OPENVPN_ADMIN_PASSWORD -e APP_PUBLIC_IP openvpn sh -s <<'SH'
+        set -e
+        S=/usr/local/openvpn_as/scripts/sacli
+        $S --user openvpn --new_pass "$OPENVPN_ADMIN_PASSWORD" SetLocalPassword >/dev/null
+        echo "openvpn: admin password set"
+        [ -n "${APP_PUBLIC_IP:-}" ] || exit 0
+        cur=$($S ConfigQuery | sed -n 's/.*"host.name": *"\([^"]*\)".*/\1/p')
+        case "$cur" in
+          ""|10.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
+          *) exit 0 ;;
+        esac
+        $S --key host.name --value "$APP_PUBLIC_IP" ConfigPut >/dev/null
+        $S start >/dev/null
+        echo "openvpn: client profiles now point at $APP_PUBLIC_IP"
+        SH
