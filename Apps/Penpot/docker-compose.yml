@@ -53,11 +53,14 @@ services:
       - penpot-internal
 
   penpot-frontend:
-    image: penpotapp/frontend:2.17.0
+    image: penpotapp/frontend:2.19.5
     container_name: penpot-frontend
     restart: unless-stopped
     environment:
-      PENPOT_FLAGS: &penpot-flags "enable-registration enable-login-with-password disable-email-verification disable-onboarding"
+      # Since 2.19 the Admin Console is on by default and needs a service of its own;
+      # this listing does not run one, so it is turned off as upstream documents
+      # (help.penpot.app technical guide, "Upgrade to 2.19").
+      PENPOT_FLAGS: &penpot-flags "enable-registration enable-login-with-password disable-email-verification disable-onboarding disable-admin-console"
       PENPOT_PUBLIC_URI: &penpot-public-uri "${APP_URL:-https://penpot-${APP_DOMAIN}}"
       PENPOT_BACKEND_URI: "http://penpot-backend:6060"
       PENPOT_EXPORTER_URI: "http://penpot-exporter:6061"
@@ -85,7 +88,7 @@ services:
       - penpot-internal
 
   penpot-backend:
-    image: penpotapp/backend:2.17.0
+    image: penpotapp/backend:2.19.5
     container_name: penpot-backend
     restart: unless-stopped
     environment:
@@ -128,7 +131,7 @@ services:
       - penpot-internal
 
   penpot-exporter:
-    image: penpotapp/exporter:2.17.0
+    image: penpotapp/exporter:2.19.5
     container_name: penpot-exporter
     restart: unless-stopped
     environment:
@@ -183,7 +186,7 @@ services:
       - penpot-internal
 
   penpot-redis:
-    image: redis:7.4.6
+    image: redis:7.4.12
     container_name: penpot-redis
     restart: unless-stopped
     # Message bus and rate-limit counters only: nothing here outlives a restart,
@@ -251,7 +254,7 @@ x-casaos:
 x-compose-app:
   schema_version: 2
   id: penpot
-  version: "2.17.0"
+  version: "2.19.5"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI.
   routes:
