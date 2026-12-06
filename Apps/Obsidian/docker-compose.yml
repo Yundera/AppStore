@@ -1,0 +1,207 @@
+name: obsidian
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  obsidian:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: obsidian
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: obsidian
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "obsidian-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/obsidian/gate:/data
+    depends_on:
+      - obsidian-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - obsidian-internal
+
+  obsidian-backend:
+    image: lscr.io/linuxserver/obsidian:v1.15.1-ls156
+    container_name: obsidian-backend
+    # Fixed hostname: Electron's profile lock names the host it was taken on.
+    hostname: obsidian-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and Obsidian as that user. It touches only
+    # the app folder below.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: Obsidian
+    volumes:
+      # The whole home of the desktop user: the vaults (notes), Obsidian's
+      # settings, plugins and themes, and desktop settings.
+      - ${DATA_ROOT:-/DATA}/AppData/obsidian/config:/config
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used).
+    expose:
+      - 3000
+    # Electron crashes renderers with Docker's 64M default /dev/shm.
+    shm_size: "1gb"
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    networks:
+      # App-private: reached only through the gate.
+      - obsidian-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  obsidian-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: obsidian
+  title:
+    en_us: Obsidian
+  tagline:
+    en_us: The Obsidian note-taking app, running on your server and used from any browser.
+  description:
+    en_us: |
+      Obsidian is a note-taking app that lets you create, link and organize your notes as plain Markdown files, with hundreds of community plugins and themes to customize your workflow. This app runs the Obsidian desktop app on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      Your vaults, settings, plugins and themes are kept in the app folder and survive restarts, updates and reinstalls.
+
+      The app is protected by your server's single sign-on. Obsidian Sync and Obsidian Publish are optional paid services of Obsidian and are not needed to use the app.
+  developer: linuxserver.io
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # 2G desktop limit plus the gate and room for the OS; CPU-bound because every
+  # frame is encoded on the server.
+  resources:
+    recommended: { cpu: 2, memory: 3G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      On first start, choose **Quick start** (or **Create new vault** with a location under `/config`, the desktop user's home): vaults there are stored in the app folder, `AppData/obsidian/config`, and are kept on reinstall.
+
+      The Selkies side panel (the handle on the left edge of the screen) lets you upload files to the remote desktop, download them to your device, and share the clipboard.
+
+      If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again.
+  routes:
+    - { service: obsidian, name: obsidian, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/obsidian/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/obsidian/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+
+x-casaos:
+  store_app_id: obsidian
+  main: obsidian
+  webui_port: 80
+  index: /
+  title:
+    en_us: Obsidian
+  tagline:
+    en_us: The Obsidian note-taking app, running on your server and used from any browser.
+  description:
+    en_us: |
+      Obsidian is a note-taking app that lets you create, link and organize your notes as plain Markdown files, with hundreds of community plugins and themes to customize your workflow. This app runs the Obsidian desktop app on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      Your vaults, settings, plugins and themes are kept in the app folder and survive restarts, updates and reinstalls.
+
+      The app is protected by your server's single sign-on. Obsidian Sync and Obsidian Publish are optional paid services of Obsidian and are not needed to use the app.
+  developer: linuxserver.io
+  author: Yundera
+  category: Productivity
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        On first start, choose **Quick start** (or **Create new vault** with a location under `/config`, the desktop user's home): vaults there are stored in the app folder, `AppData/obsidian/config`, and are kept on reinstall.
+
+        The Selkies side panel (the handle on the left edge of the screen) lets you upload files to the remote desktop, download them to your device, and share the clipboard.
+
+        If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again.
