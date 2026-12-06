@@ -1,0 +1,197 @@
+name: onedev
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  onedev:
+    # OneDev server, the official image (multi-arch index: amd64 + arm64). It runs as
+    # root and installs itself into /opt/onedev on first start: configuration, Git
+    # repositories, LFS objects, attachments, build logs and the search index all live
+    # there. Accounts, issues and settings are in PostgreSQL below.
+    #
+    # No /var/run/docker.sock: the socket would hand OneDev root on the host. CI jobs
+    # run on OneDev agents instead (see tips).
+    image: 1dev/server:17.2.8
+    container_name: onedev
+    restart: unless-stopped
+    networks:
+      - onedev-internal
+      - pcs
+    # 6610 is the web UI and Git over HTTPS. OneDev's SSH server (6611) is not
+    # published: Git over HTTPS works through the box's router with no open port.
+    expose:
+      - "6610"
+    environment:
+      hibernate_dialect: io.onedev.server.persistence.PostgreSQLDialect
+      hibernate_connection_driver_class: org.postgresql.Driver
+      hibernate_connection_url: jdbc:postgresql://onedev-db:5432/onedev
+      hibernate_connection_username: onedev
+      hibernate_connection_password: $ONEDEV_DB_PASSWORD
+      # Unattended first setup, read only while the database has no administrator:
+      # OneDev creates this account and skips its setup wizard.
+      initial_user: admin
+      initial_password: $ONEDEV_ADMIN_PASSWORD
+      initial_email: admin@${APP_DOMAIN}
+      # The address OneDev builds its links and clone URLs from (first setup only;
+      # later under Administration > System Settings).
+      initial_server_url: ${APP_URL:-https://onedev-${APP_DOMAIN}}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/opt/onedev
+    depends_on:
+      onedev-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    cpu_shares: 80
+    logging: *logging
+
+  onedev-db:
+    # No `user:`: the postgres entrypoint starts as root, owns its data directory and
+    # runs the server as `postgres`. It touches only its own app folder.
+    image: postgres:17.12-alpine3.24
+    container_name: onedev-db
+    restart: unless-stopped
+    networks:
+      - onedev-internal
+    environment:
+      POSTGRES_USER: onedev
+      POSTGRES_PASSWORD: $ONEDEV_DB_PASSWORD
+      POSTGRES_DB: onedev
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onedev -d onedev"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  onedev-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "17.2.8"
+  routes:
+    - { service: onedev, name: onedev, upstream-port: 6610 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: onedev
+  title: &title
+    en_us: OneDev
+  tagline: &tagline
+    en_us: Self-hosted Git server with code review, issue boards and CI/CD
+  description: &description
+    en_us: |
+      **Git hosting, issues, Kanban boards and CI/CD in one app**
+
+      OneDev is an all-in-one, open-source DevOps server. Host your Git repositories, review code in pull requests, track work with issues and Kanban boards, and build, test and deploy with its CI/CD pipelines, all from one web interface on your own server.
+
+      **What you can do:**
+      - Host Git repositories and clone, push and pull over HTTPS
+      - Review code with pull requests, inline comments and merge rules
+      - Track work with customisable issues, milestones and Kanban boards
+      - Search and navigate code by symbol across your projects
+      - Define CI/CD jobs in a build spec edited from the browser, run on OneDev agents
+      - Store packages (Docker images, Maven, npm, PyPI…) next to the code
+
+      **Ready to use:** open the app and sign in as `admin` with the password shown when you open it. Nobody can create an account on their own: the administrator adds users. Everything is stored in the app's own folder.
+  developer: OneDev
+  category: Developer
+  audience: technical
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  resources:
+    recommended:
+      memory: 4G
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app and sign in as `admin` with the password Maison shows (also in the tile menu under **Credentials**). Change it under your avatar > **My Profile** > **Password**.
+
+      **More users:** self sign-up is turned off. Add accounts under **Administration > User Management**, or re-enable sign-up under **Administration > Security Settings** if you really want it.
+
+      **Git:** clone and push over HTTPS with the URL OneDev shows on each project (your OneDev username, and an access token from **My Profile > Access Tokens** as the password). SSH access is not exposed.
+
+      **CI/CD:** this install does not give OneDev access to the box's Docker, so builds run on **agents**: under **Administration > Agents**, OneDev shows a `docker run` command that starts an agent on any machine with Docker. Until an agent is connected, jobs wait for an executor.
+
+      **Your data:** repositories and OneDev's files are in `/DATA/AppData/onedev/data`, accounts, issues and settings in the database in `/DATA/AppData/onedev/db`.
+  secrets:
+    # Internal: only OneDev talks to its database.
+    ONEDEV_DB_PASSWORD: alnum:32
+    # The administrator's login.
+    ONEDEV_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${ONEDEV_ADMIN_PASSWORD}
+      note:
+        en_us: OneDev's administrator, created with this password when the app is first installed. If you change the password inside OneDev, this one stops working.
+  steps:
+    # OneDev ships with self sign-up on (SecuritySetting.enableSelfRegister = true) and
+    # no setting to change that before the first start, so anyone who can reach the
+    # page could make themselves an account. This turns it off once, through OneDev's
+    # documented REST API (POST /~api/settings/security) as the administrator, from
+    # inside the running container (which has curl). It waits for OneDev to answer:
+    # a `started` step runs as soon as the container is up, before the server is.
+    #
+    # Guarded on a marker in the app folder, not on `run: once`, so a reinstall over
+    # kept data does not undo an administrator who chose to re-enable sign-up.
+    - name: close-self-signup
+      at: started
+      run: always
+      script: |
+        [ -e "$APP_DIR/.signup-closed" ] && exit 0
+        compose exec -T -e OD_USER=admin -e OD_PW="$ONEDEV_ADMIN_PASSWORD" onedev bash -c '
+          set -eu
+          api=http://localhost:6610/~api/settings/security
+          s=
+          for i in $(seq 100); do
+            s=$(curl -sf -u "$OD_USER:$OD_PW" "$api") && break
+            sleep 3
+          done
+          [ -n "$s" ] || { echo "OneDev did not answer on $api" >&2; exit 1; }
+          printf "%s" "$s" | sed "s/\"enableSelfRegister\" *: *true/\"enableSelfRegister\":false/" \
+            | curl -sf -u "$OD_USER:$OD_PW" -H "Content-Type: application/json" --data-binary @- -X POST "$api" >/dev/null
+          curl -sf -u "$OD_USER:$OD_PW" "$api" | grep -q "\"enableSelfRegister\" *: *false"
+        '
+        touch "$APP_DIR/.signup-closed"
+
+x-casaos:
+  store_app_id: onedev
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: OneDev
+  category: Developer
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: onedev
+  webui_port: 6610
+  index: /
