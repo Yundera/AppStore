@@ -1,0 +1,265 @@
+name: otellgtm
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The AppShield gate: the only way to Grafana. It is the route's service.
+  otellgtm:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: otellgtm
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: otellgtm
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "otellgtm-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/otellgtm/gate:/data
+    expose:
+      - 80
+    depends_on:
+      otellgtm-backend:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the app's own
+      # network to reach Grafana.
+      - pcs
+      - otellgtm-internal
+
+  # grafana/otel-lgtm: OpenTelemetry Collector, Prometheus, Loki, Tempo, Pyroscope and
+  # Grafana in one container. Runs as root (the image's default) in its own app folder.
+  otellgtm-backend:
+    image: grafana/otel-lgtm:0.42.0
+    container_name: otellgtm-backend
+    restart: unless-stopped
+    environment:
+      # Grafana is reached only through the AppShield gate above, so the gate is the
+      # login: everyone it lets in is Grafana's admin (the image's anonymous Admin
+      # default), and Grafana's own password login, with its built-in admin/admin
+      # account, is switched off.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      TZ: ${TZ:-UTC}
+    volumes:
+      # The whole state of every component: grafana/ (dashboards, settings),
+      # prometheus/, loki/, tempo/ and pyroscope/.
+      - ${DATA_ROOT:-/DATA}/AppData/otellgtm/data:/data
+    expose:
+      - 3000
+      - 4317
+      - 4318
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    cpu_shares: 90
+    logging: *logging
+    networks:
+      # App-private only: Grafana, Prometheus, Loki and Tempo have no login of their
+      # own. Other apps send telemetry through otellgtm-otlp below.
+      - otellgtm-internal
+
+  # The OTLP intake other apps on the box send their telemetry to. A plain TCP relay
+  # of the two OpenTelemetry ports only, so no other app can reach Grafana or the
+  # databases behind the gate. Nothing is published on the host.
+  otellgtm-otlp:
+    image: nginx:1.31.10-alpine
+    container_name: otellgtm-otlp
+    restart: unless-stopped
+    depends_on:
+      - otellgtm-backend
+    expose:
+      - 4317
+      - 4318
+    configs:
+      - source: otellgtm-otlp
+        target: /etc/nginx/nginx.conf
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+      - otellgtm-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  otellgtm-internal:
+    driver: bridge
+
+configs:
+  otellgtm-otlp:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      worker_processes 1;
+      error_log /dev/stderr warn;
+      pid /tmp/nginx.pid;
+      events { worker_connections 1024; }
+
+      stream {
+        # Resolve the backend per connection, so the relay starts before it exists.
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        map $$server_port $$otlp_upstream {
+          4317 otellgtm-backend:4317;
+          4318 otellgtm-backend:4318;
+        }
+        server {
+          listen 4317;   # OTLP over gRPC
+          listen 4318;   # OTLP over HTTP
+          proxy_pass $$otlp_upstream;
+          proxy_timeout 10m;
+        }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: otellgtm
+  webui_port: 80
+  category: Developer
+  developer: Grafana Labs
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  store_app_id: otellgtm
+  title:
+    en_us: OTEL LGTM
+  tagline:
+    en_us: An OpenTelemetry backend with Grafana, in one container
+  description:
+    en_us: |
+      Grafana's otel-lgtm image is a complete OpenTelemetry backend: send traces, metrics, logs and profiles from your applications over OTLP, and explore them in Grafana.
+
+      **What runs inside:**
+      • OpenTelemetry Collector, receiving OTLP over gRPC (4317) and HTTP (4318)
+      • Prometheus for metrics, Loki for logs, Tempo for traces, Pyroscope for profiles
+      • Grafana, with all four already connected as data sources and ready-made dashboards
+
+      Other apps on this server send telemetry to `otellgtm-otlp:4317` (gRPC) or `http://otellgtm-otlp:4318` (HTTP). The OTLP ports are not published outside the server.
+
+      Upstream describes the image as intended for development, demo and testing environments rather than production.
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Grafana is protected by your server account (single sign-on).
+        On a server without single sign-on, use the app password Maison shows on first
+        open (also in the tile menu under **Credentials**).
+        -----------------------------
+        **Sending telemetry:** point an app on this server at the OTLP intake:
+        - gRPC: `otellgtm-otlp:4317`
+        - HTTP: `http://otellgtm-otlp:4318` (e.g. `OTEL_EXPORTER_OTLP_ENDPOINT=http://otellgtm-otlp:4318`)
+
+        The app must be on the server's shared network (every store app is). Then open
+        **Explore** or **Drilldown** in Grafana to see traces, metrics, logs and profiles.
+        The intake has no authentication and is reachable only from inside the server.
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  version: "0.42.0"
+  routes:
+    - { service: otellgtm, name: otellgtm, upstream-port: 80 }
+  id: otellgtm
+  title:
+    en_us: OTEL LGTM
+  tagline:
+    en_us: An OpenTelemetry backend with Grafana, in one container
+  description:
+    en_us: |
+      Grafana's otel-lgtm image is a complete OpenTelemetry backend: send traces, metrics, logs and profiles from your applications over OTLP, and explore them in Grafana.
+
+      **What runs inside:**
+      • OpenTelemetry Collector, receiving OTLP over gRPC (4317) and HTTP (4318)
+      • Prometheus for metrics, Loki for logs, Tempo for traces, Pyroscope for profiles
+      • Grafana, with all four already connected as data sources and ready-made dashboards
+
+      Other apps on this server send telemetry to `otellgtm-otlp:4317` (gRPC) or `http://otellgtm-otlp:4318` (HTTP). The OTLP ports are not published outside the server.
+
+      Upstream describes the image as intended for development, demo and testing environments rather than production.
+  developer: Grafana Labs
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Developer tooling: useful to someone instrumenting their own applications.
+  audience: technical
+  # Six servers in one container; the backend is capped at 2G.
+  resources:
+    recommended: { memory: 3G }
+  tips:
+    en_us: |
+      **Sign-in:** Grafana is protected by your server account (single sign-on).
+      On a server without single sign-on, use the app password Maison shows on first
+      open (also in the tile menu under **Credentials**).
+      -----------------------------
+      **Sending telemetry:** point an app on this server at the OTLP intake:
+      - gRPC: `otellgtm-otlp:4317`
+      - HTTP: `http://otellgtm-otlp:4318` (e.g. `OTEL_EXPORTER_OTLP_ENDPOINT=http://otellgtm-otlp:4318`)
+
+      The app must be on the server's shared network (every store app is). Then open
+      **Explore** or **Drilldown** in Grafana to see traces, metrics, logs and profiles.
+      The intake has no authentication and is reachable only from inside the server.
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`. The backend runs as
+  # root in its own app folder; only the gate (nobody) needs its directory owned.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
