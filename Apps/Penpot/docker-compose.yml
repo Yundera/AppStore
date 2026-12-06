@@ -1,0 +1,312 @@
+name: penpot
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  penpot-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: penpot
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: penpot
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "penpot-frontend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/penpot/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - penpot-frontend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network to be routed and reached by back-channel logout, and on
+      # the app's own network, where Penpot lives.
+      - pcs
+      - penpot-internal
+
+  penpot-frontend:
+    image: penpotapp/frontend:2.17.0
+    container_name: penpot-frontend
+    restart: unless-stopped
+    environment:
+      PENPOT_FLAGS: &penpot-flags "enable-registration enable-login-with-password disable-email-verification disable-onboarding"
+      PENPOT_PUBLIC_URI: &penpot-public-uri "${APP_URL:-https://penpot-${APP_DOMAIN}}"
+      PENPOT_BACKEND_URI: "http://penpot-backend:6060"
+      PENPOT_EXPORTER_URI: "http://penpot-exporter:6061"
+      PENPOT_HTTP_SERVER_MAX_BODY_SIZE: "367001600"
+    volumes:
+      # Uploaded assets, which nginx serves directly (the backend writes them).
+      - ${DATA_ROOT:-/DATA}/AppData/penpot/assets:/opt/data/assets:ro
+    expose:
+      - 8080
+    # Wait for the backend to be ready (first boot runs its database migrations),
+    # so the app does not open on a Bad Gateway page.
+    depends_on:
+      penpot-backend:
+        condition: service_healthy
+      penpot-exporter:
+        condition: service_started
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # App-private: reachable only through the gate.
+      - penpot-internal
+
+  penpot-backend:
+    image: penpotapp/backend:2.17.0
+    container_name: penpot-backend
+    restart: unless-stopped
+    environment:
+      PENPOT_FLAGS: *penpot-flags
+      PENPOT_PUBLIC_URI: *penpot-public-uri
+      # Signs sessions and tokens; shared with the exporter (x-compose-app.secrets).
+      PENPOT_SECRET_KEY: "${PENPOT_SECRET_KEY}"
+      PENPOT_DATABASE_URI: "postgresql://penpot-postgres/penpot"
+      PENPOT_DATABASE_USERNAME: "penpot"
+      PENPOT_DATABASE_PASSWORD: "${PENPOT_DB_PASSWORD}"
+      PENPOT_REDIS_URI: "redis://penpot-redis/0"
+      PENPOT_OBJECTS_STORAGE_BACKEND: "fs"
+      PENPOT_OBJECTS_STORAGE_FS_DIRECTORY: "/opt/data/assets"
+      PENPOT_HTTP_SERVER_MAX_BODY_SIZE: "367001600"
+      PENPOT_HTTP_SERVER_MAX_MULTIPART_BODY_SIZE: "367001600"
+      PENPOT_TELEMETRY_ENABLED: "false"
+    volumes:
+      # Every uploaded image, font and file thumbnail (the image runs as uid 1001).
+      - ${DATA_ROOT:-/DATA}/AppData/penpot/assets:/opt/data/assets
+    expose:
+      - 6060
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:6060/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    depends_on:
+      penpot-postgres:
+        condition: service_healthy
+      penpot-redis:
+        condition: service_healthy
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    networks:
+      - penpot-internal
+
+  penpot-exporter:
+    image: penpotapp/exporter:2.17.0
+    container_name: penpot-exporter
+    restart: unless-stopped
+    environment:
+      PENPOT_SECRET_KEY: "${PENPOT_SECRET_KEY}"
+      PENPOT_PUBLIC_URI: *penpot-public-uri
+      # The headless browser renders exports from the frontend directly, not
+      # through the gate.
+      PENPOT_INTERNAL_URI: "http://penpot-frontend:8080"
+      PENPOT_REDIS_URI: "redis://penpot-redis/0"
+    expose:
+      - 6061
+    depends_on:
+      penpot-redis:
+        condition: service_healthy
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - penpot-internal
+
+  penpot-postgres:
+    image: postgres:14.20
+    container_name: penpot-postgres
+    restart: unless-stopped
+    stop_signal: SIGINT
+    environment:
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+      POSTGRES_DB: "penpot"
+      POSTGRES_USER: "penpot"
+      POSTGRES_PASSWORD: "${PENPOT_DB_PASSWORD}"
+    volumes:
+      # Projects, files, users and teams.
+      - ${DATA_ROOT:-/DATA}/AppData/penpot/db:/var/lib/postgresql/data
+    expose:
+      - 5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U penpot -d penpot"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+      start_period: 10s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - penpot-internal
+
+  penpot-redis:
+    image: redis:7.4.6
+    container_name: penpot-redis
+    restart: unless-stopped
+    # Message bus and rate-limit counters only: nothing here outlives a restart,
+    # so persistence is off and there is no volume.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lfu"]
+    expose:
+      - 6379
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+    networks:
+      - penpot-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private network: everything but the gate.
+  penpot-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: penpot-proxy
+  webui_port: 80
+  index: /
+  store_app_id: penpot
+  category: Developer
+  tags: ["design", "prototyping", "collaboration"]
+  developer: Kaleidos
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Penpot
+  tagline:
+    en_us: Open-source design and prototyping for teams
+  description:
+    en_us: &description |
+      Penpot is the open-source design and prototyping platform for product teams. Designers and developers work in unison on the same files in the browser: vector design, components and design tokens, interactive prototypes, real-time collaboration and comments, and Inspect mode that shows the CSS, SVG and measurements developers need.
+
+      Penpot works with open standards (SVG, CSS, HTML), imports and exports .penpot files, and exports boards and layers as PNG, JPEG, SVG or PDF.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in (two steps):**
+        1. The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password in the tile menu under **Credentials**.
+        2. Penpot then asks for its own account: choose **Create an account** on its login page (email and password; no email confirmation is needed). Only people who got past step 1 can reach that page.
+
+        This install sends no email, so there is no email confirmation, no password-reset email and no emailed team invitation: each person creates their own account here.
+
+        Data lives in `/DATA/AppData/penpot` (`db` for projects and accounts, `assets` for uploaded images and fonts).
+
+x-compose-app:
+  schema_version: 2
+  id: penpot
+  version: "2.17.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: penpot-proxy, name: penpot, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it with these paths on every address of
+  # the app and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into .env.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Penpot's signing key for sessions and tokens (backend and exporter).
+    PENPOT_SECRET_KEY: alnum:64
+    # The PostgreSQL password, used only between the backend and its database.
+    PENPOT_DB_PASSWORD: alnum:32
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the gate in front of Penpot. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable. Penpot itself then asks you to create its own account.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  title:
+    en_us: Penpot
+  tagline:
+    en_us: Open-source design and prototyping for teams
+  description:
+    en_us: *description
+  developer: Kaleidos
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Six services; the backend (JVM) and the exporter (headless Chromium) carry most of it.
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: *tips
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    # The backend and frontend images run as penpot (uid/gid 1001).
+    - path: /DATA/AppData/$AppID/assets
+      user: "1001"
+      group: "1001"
