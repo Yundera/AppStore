@@ -1,0 +1,143 @@
+name: nexterm
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nexterm:
+    image: nexterm/aio:1.2.3-BETA
+    container_name: nexterm
+    restart: unless-stopped
+    # The image runs as root; it only touches its own app folder.
+    user: "0:0"
+    networks:
+      - pcs
+    expose:
+      - "6989"
+    environment:
+      TZ: $TZ
+      # Encrypts the stored server passwords and keys: 64 hex characters,
+      # generated once per install (x-compose-app.secrets) and kept in .env.
+      ENCRYPTION_KEY: ${NEXTERM_ENCRYPTION_KEY}
+      # One hop: the platform's reverse proxy in front of the app.
+      TRUST_PROXY: "1"
+    volumes:
+      # Database, logs, recordings, avatars and certificates all live under /app/data.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: nexterm
+  webui_port: 6989
+  store_app_id: nexterm
+  category: Utilities
+  developer: Mathias Wagner (gnmyt)
+  tags: ["ssh", "vnc", "rdp", "server-management"]
+  icon: icon.png
+  thumbnail: thumbnail.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  title:
+    en_us: Nexterm
+  tagline:
+    en_us: Server management in the browser for SSH, VNC and RDP
+  description:
+    en_us: |
+      **Open-source server management for SSH, VNC and RDP (beta)**
+
+      Nexterm lets you organise your servers in folders and connect to them from the browser: SSH terminals, SFTP file transfer, VNC and RDP remote desktops, all in one place.
+
+      **Key Features:**
+      - SSH terminal, SFTP file manager, VNC and RDP sessions in the browser
+      - Folders, tags and organizations to share servers with a team
+      - Stored identities (passwords and SSH keys), encrypted at rest
+      - Snippets, server monitoring and session recordings
+      - Two-factor authentication, passkeys and OIDC/LDAP sign-in
+
+      Nexterm is still in **beta**: expect rough edges and keep your own backups of anything important.
+  tips:
+    before_install:
+      en_us: |
+        **Getting started**
+
+        1. Open Nexterm from its tile.
+        2. The first visit shows a setup screen: create your administrator account there.
+        3. Sign in and add your first server (SSH, VNC or RDP).
+
+        After that account exists, Nexterm always asks for a login, and self-registration stays off until an administrator enables it under **Settings › Authentication**. Add more users from **Settings › Users**.
+
+        The passwords and keys you save are encrypted with a key generated for this install; it is kept with the app's data, so a backup restore keeps them readable.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  version: "1.2.3-BETA"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: nexterm, name: nexterm, upstream-port: 6989 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: nexterm
+  title:
+    en_us: Nexterm
+  tagline:
+    en_us: Server management in the browser for SSH, VNC and RDP
+  description:
+    en_us: |
+      **Open-source server management for SSH, VNC and RDP (beta)**
+
+      Nexterm lets you organise your servers in folders and connect to them from the browser: SSH terminals, SFTP file transfer, VNC and RDP remote desktops, all in one place.
+
+      **Key Features:**
+      - SSH terminal, SFTP file manager, VNC and RDP sessions in the browser
+      - Folders, tags and organizations to share servers with a team
+      - Stored identities (passwords and SSH keys), encrypted at rest
+      - Snippets, server monitoring and session recordings
+      - Two-factor authentication, passkeys and OIDC/LDAP sign-in
+
+      Nexterm is still in **beta**: expect rough edges and keep your own backups of anything important.
+  developer: Mathias Wagner (gnmyt)
+  category: Utilities
+  icon: icon.png
+  thumbnail: thumbnail.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Getting started**
+
+      1. Open Nexterm from its tile.
+      2. The first visit shows a setup screen: create your administrator account there.
+      3. Sign in and add your first server (SSH, VNC or RDP).
+
+      After that account exists, Nexterm always asks for a login, and self-registration stays off until an administrator enables it under **Settings › Authentication**. Add more users from **Settings › Users**.
+
+      The passwords and keys you save are encrypted with a key generated for this install; it is kept with the app's data, so a backup restore keeps them readable.
+  secrets:
+    # Nexterm requires exactly 64 hex characters: hex:32 is 32 bytes, hex-encoded.
+    NEXTERM_ENCRYPTION_KEY: hex:32
