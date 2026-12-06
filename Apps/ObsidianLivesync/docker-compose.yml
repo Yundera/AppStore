@@ -1,0 +1,145 @@
+name: obsidianlivesync
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  obsidianlivesync:
+    image: couchdb:3.5.3
+    container_name: obsidianlivesync
+    restart: unless-stopped
+    # No `user:`: the image's entrypoint starts as root to write the admin into
+    # local.d/docker.ini and re-own its mounts, then drops to couchdb (5984).
+    # It touches only this app's own folder.
+    environment:
+      # CouchDB's own administrator, the login of Fauxton (/_utils) and the account
+      # Obsidian's Self-hosted LiveSync plugin connects with. Read on first boot only:
+      # the entrypoint writes it to local.d/docker.ini, where CouchDB hashes it.
+      COUCHDB_USER: admin
+      COUCHDB_PASSWORD: "${COUCHDB_PASSWORD}"
+      # Signs session cookies; written once into local.d/docker.ini.
+      COUCHDB_SECRET: "${COUCHDB_SECRET}"
+    expose:
+      - 5984
+    volumes:
+      # Databases (the synced vaults, _users, _replicator).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/couchdb/data:/opt/couchdb/data
+      # Configuration: 00-livesync.ini (seeded) and docker.ini, which holds the hashed
+      # admin, the cookie secret and every runtime change made through the _config API
+      # (CouchDB writes changes to the last file it reads, local.d/docker.ini). The
+      # image's /opt/couchdb/etc/local.ini is left as shipped: nothing writes to it.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/couchdb/etc:/opt/couchdb/etc/local.d
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: obsidianlivesync
+  index: /_utils/
+  webui_port: 5984
+  category: File Sync
+  tags: ["notes", "sync", "obsidian", "database"]
+  developer: Apache CouchDB
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Obsidian LiveSync
+  tagline:
+    en_us: Self-hosted CouchDB server for syncing Obsidian vaults with Self-hosted LiveSync
+  description:
+    en_us: &description >-
+      A CouchDB database, preconfigured as the server for Self-hosted LiveSync, the
+      community Obsidian plugin that keeps your vaults synchronised in real time across
+      desktop and mobile without a third-party cloud. Your notes stay on your own server,
+      and the plugin can encrypt them end to end before they leave each device. CORS for
+      the Obsidian apps, large request and document sizes and a mandatory login are set
+      out of the box, so you only point the plugin at this server's address with the
+      generated administrator account. Fauxton, CouchDB's web console, opens from the tile
+      to browse and manage the databases.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Connecting Obsidian**
+
+        1. In Obsidian, install the community plugin **Self-hosted LiveSync**.
+        2. In its setup, choose a CouchDB server and enter:
+           - **URI:** `${APP_URL:-https://obsidianlivesync-${APP_DOMAIN}}`
+           - **Username:** `admin`
+           - **Password:** the one shown in this app's **Credentials** (tile menu)
+           - **Database name:** any lowercase name, e.g. `obsidiannotes` (the plugin creates it)
+        3. Use the plugin's *Check database configuration*: the server is already set up as it expects.
+
+        Enable end-to-end encryption in the plugin to keep the vault encrypted on this server too.
+
+        **Web console**
+
+        The tile opens Fauxton, CouchDB's admin console, at `/_utils/`. Every request needs the
+        administrator login, so your browser asks for it (HTTP Basic sign-in).
+
+x-compose-app:
+  schema_version: 2
+  version: "3.5.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI; Obsidian clients use its origin.
+  routes:
+    - { service: obsidianlivesync, name: obsidianlivesync, upstream-port: 5984, path: /_utils/ }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Obsidian LiveSync
+  tagline:
+    en_us: Self-hosted CouchDB server for syncing Obsidian vaults with Self-hosted LiveSync
+  description:
+    en_us: *description
+  developer: Apache CouchDB
+  category: File Sync
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  links:
+    - name:
+        en_us: Self-hosted LiveSync plugin
+      url: https://github.com/vrtmrz/obsidian-livesync
+  tips:
+    en_us: *tips
+  secrets:
+    # The CouchDB administrator's password. Alphanumeric: it lands in an .ini file
+    # and is typed into the Obsidian plugin.
+    COUCHDB_PASSWORD: alnum:24
+    COUCHDB_SECRET: hex:32
+  credentials:
+    - label:
+        en_us: CouchDB administrator
+      username: admin
+      password: ${COUCHDB_PASSWORD}
+      note:
+        en_us: Signs in to the web console and is the account the Self-hosted LiveSync plugin connects with.
+  # Created and owned by couchdb (5984) before the first start.
+  folders:
+    - path: /DATA/AppData/$AppID/couchdb/data
+      user: "5984"
+      group: "5984"
+    - path: /DATA/AppData/$AppID/couchdb/etc
+      user: "5984"
+      group: "5984"
