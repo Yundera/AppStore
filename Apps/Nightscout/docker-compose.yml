@@ -1,0 +1,164 @@
+name: nightscout
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nightscout-mongo:
+    # Nightscout's documented database is MongoDB 4.4. 4.4.18 is the last 4.4 image whose
+    # arm64 build runs on ARMv8.0 CPUs (Raspberry Pi 4); later ones need ARMv8.2.
+    image: mongo:4.4.18
+    container_name: nightscout-mongo
+    restart: unless-stopped
+    # Starts as root; the image's entrypoint hands its data directory to its own
+    # mongodb user (which is why that directory is not under `folders`).
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: nightscout
+      MONGO_INITDB_ROOT_PASSWORD: ${NIGHTSCOUT_DB_PASSWORD}
+    # All of Nightscout's state (entries, treatments, profiles, tokens) is in this database.
+    # The image's other volume, /data/configdb, is used only by sharded-cluster config
+    # servers and stays empty for this standalone instance.
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/mongo:/data/db
+    networks:
+      - nightscout-internal
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+
+  nightscout:
+    image: nightscout/cgm-remote-monitor:15.0.9
+    container_name: nightscout
+    restart: unless-stopped
+    depends_on:
+      - nightscout-mongo
+    expose:
+      - 1337
+    environment:
+      MONGODB_URI: mongodb://nightscout:${NIGHTSCOUT_DB_PASSWORD}@nightscout-mongo:27017/nightscout?authSource=admin
+      # The web login and the secret uploaders (xDrip+, AndroidAPS, Loop, Trio) use.
+      API_SECRET: ${NIGHTSCOUT_API_SECRET}
+      # Nobody can see or change data without the API secret or a token, and the page
+      # asks for it when it opens.
+      AUTH_DEFAULT_ROLES: denied
+      AUTHENTICATION_PROMPT_ON_LOAD: "true"
+      ENABLE: careportal rawbg iob cob basal dbsize
+      DISPLAY_UNITS: mg/dl
+      BASE_URL: ${APP_URL:-https://nightscout-${APP_DOMAIN}}
+      # TLS ends at the platform proxy, one hop in front of the container.
+      INSECURE_USE_HTTP: "true"
+      TRUST_PROXY: "1"
+      TZ: ${TZ:-UTC}
+    networks:
+      - pcs
+      - nightscout-internal
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  nightscout-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  id: nightscout
+  version: "15.0.9"
+  routes:
+    - { service: nightscout, name: nightscout, upstream-port: 1337 }
+  title:
+    en_us: Nightscout
+  tagline:
+    en_us: Remote monitoring of continuous glucose monitor (CGM) data
+  description:
+    en_us: |
+      Nightscout (cgm-remote-monitor) lets a person with diabetes and their caregivers follow glucose data from a continuous glucose monitor in real time, from any browser.
+
+      - Live glucose graph with trend arrows, predictions and high / low alarms
+      - Careportal for treatments: insulin, carbs, sensor and site changes
+      - Insulin and carbs on board, basal profiles and detailed reports
+      - Works with uploaders such as xDrip+, AndroidAPS, Loop, Trio and Spike, and can pull from Dexcom Share or LibreLinkUp
+      - Access tokens with roles, so followers can view without the admin secret
+
+      All data is kept in a MongoDB database on your box. Nightscout is not a medical device: do not make treatment decisions from it alone.
+  developer: Nightscout
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      Nightscout has no user name: sign in with the **API secret** shown in **Credentials** (tile menu). The page asks for it when it opens; tick *Remember this device* to stay signed in.
+
+      Point your uploader (xDrip+, AndroidAPS, Loop, Trio…) at this app's address with the same API secret. For followers who should only view, create a token with the `readable` role in **Admin Tools** (top-right menu) and share the link it gives you instead of the secret.
+
+      Before the graph shows predictions and insulin on board, set your units, targets and insulin settings in the **Profile Editor** (top-right menu).
+  credentials:
+    - label:
+        en_us: API secret
+      password: ${NIGHTSCOUT_API_SECRET}
+      note:
+        en_us: Nightscout has no user name. Enter this in the "API Secret" field when the page asks, and use it in your uploader.
+      # Nightscout reads API_SECRET on every start.
+      change:
+        apply: env
+        policy:
+          min_length: 12
+          charset: alnum
+  # One secret per purpose. Nightscout requires an API secret of at least 12 characters.
+  secrets:
+    NIGHTSCOUT_API_SECRET: password:24
+    NIGHTSCOUT_DB_PASSWORD: alnum:32
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: nightscout
+  webui_port: 1337
+  index: /
+  store_app_id: nightscout
+  category: Utilities
+  developer: Nightscout
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Nightscout
+  tagline:
+    en_us: Remote monitoring of continuous glucose monitor (CGM) data
+  description:
+    en_us: |
+      Nightscout (cgm-remote-monitor) lets a person with diabetes and their caregivers follow glucose data from a continuous glucose monitor in real time, from any browser.
+
+      - Live glucose graph with trend arrows, predictions and high / low alarms
+      - Careportal for treatments: insulin, carbs, sensor and site changes
+      - Insulin and carbs on board, basal profiles and detailed reports
+      - Works with uploaders such as xDrip+, AndroidAPS, Loop, Trio and Spike, and can pull from Dexcom Share or LibreLinkUp
+      - Access tokens with roles, so followers can view without the admin secret
+
+      All data is kept in a MongoDB database on your box. Nightscout is not a medical device: do not make treatment decisions from it alone.
+  tips:
+    before_install:
+      en_us: |
+        Nightscout has no user name: sign in with the **API secret** shown in **Credentials** (tile menu). The page asks for it when it opens; tick *Remember this device* to stay signed in.
+
+        Point your uploader (xDrip+, AndroidAPS, Loop, Trio…) at this app's address with the same API secret. For followers who should only view, create a token with the `readable` role in **Admin Tools** (top-right menu) and share the link it gives you instead of the secret.
+
+        Before the graph shows predictions and insulin on board, set your units, targets and insulin settings in the **Profile Editor** (top-right menu).
