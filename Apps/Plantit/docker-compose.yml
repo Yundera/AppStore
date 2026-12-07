@@ -1,0 +1,348 @@
+name: plantit
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── AppShield SSO gate ─────────────────────────────────────────────
+  # The only service on the shared network and the route's service: every
+  # request, the web app and its /api alike, goes through the box's single
+  # sign-on before it reaches Plant-it.
+  plantit-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: plantit
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: plantit
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      # The app's own router, which splits the one address between the web app
+      # (port 3000) and the API (port 8080) of the Plant-it container.
+      BACKEND_HOST: "plantit-router"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+      # Plant photos are uploaded through the gate; Plant-it accepts up to 15 MB.
+      CLIENT_MAX_BODY_SIZE: "20m"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/plantit/gate:/data
+    depends_on:
+      - plantit-router
+    networks:
+      - pcs
+      - plantit-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # ── The app's own router, behind the gate ──────────────────────────
+  # The Plant-it image serves its web app on 3000 and its REST API on 8080
+  # (under /api). The web app asks for the server address on first open; with
+  # this router both live on the app's one address, so that address is simply
+  # the page's own URL. On the app's own network only: the gate is the way in.
+  plantit-router:
+    image: nginx:1.31.10-alpine
+    container_name: plantit-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: plantit-router
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      - plantit-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+  # ── Plant-it (web app + API) ───────────────────────────────────────
+  # Runs as the image's root user and touches only its own app folder.
+  plantit-backend:
+    image: msdeluise/plant-it-server:0.10.0
+    container_name: plantit-backend
+    restart: unless-stopped
+    expose:
+      - 3000
+      - 8080
+    environment:
+      MYSQL_HOST: plantit-db
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: plantit
+      MYSQL_USERNAME: plantit
+      MYSQL_PSW: ${PLANTIT_DB_PASSWORD}
+      JWT_SECRET: ${PLANTIT_JWT_SECRET}
+      JWT_EXP: "1"
+      # No cap on accounts: every visitor has already passed the SSO gate, so
+      # household members can each sign up for their own garden.
+      USERS_LIMIT: "-1"
+      UPLOAD_DIR: /upload-dir
+      API_PORT: "8080"
+      # Optional plant-species lookup on floracodex.com; empty = local species only.
+      FLORACODEX_KEY: ${FLORACODEX_KEY:-}
+      LOG_LEVEL: INFO
+      # The web app is served from the same address as the API; every request
+      # already went through the gate.
+      ALLOWED_ORIGINS: "*"
+      CACHE_HOST: plantit-cache
+      CACHE_PORT: "6379"
+      CACHE_PASSWORD: ${PLANTIT_REDIS_PASSWORD}
+      CACHE_TTL: "86400"
+      SSL_ENABLED: "false"
+      CERTIFICATE_PATH: /certificates/
+      # Lets the JVM use the container's memory limit rather than a quarter of it.
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60"
+    volumes:
+      # Uploaded plant photos.
+      - ${DATA_ROOT:-/DATA}/AppData/plantit/upload-dir:/upload-dir
+      - ${DATA_ROOT:-/DATA}/AppData/plantit/certificates:/certificates
+    # The Java API takes a minute or two to boot; healthy once it answers.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/info/ping | grep -q pong"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 240s
+    depends_on:
+      plantit-db:
+        condition: service_healthy
+      plantit-cache:
+        condition: service_started
+    networks:
+      - plantit-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 896M
+
+  # ── MySQL: plants, events, reminders, users ─────────────────────────
+  plantit-db:
+    image: mysql:8.0.46
+    container_name: plantit-db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: plantit
+      MYSQL_USER: plantit
+      MYSQL_PASSWORD: ${PLANTIT_DB_PASSWORD}
+      # Root is never used by the app: a random one, printed once in the log.
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/plantit/mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    networks:
+      - plantit-internal
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+
+  # ── Redis: a cache of species lookups only, nothing to keep ─────────
+  # Persistence is off, so nothing is written to the image's /data volume.
+  plantit-cache:
+    image: redis:7.2.11
+    container_name: plantit-cache
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "${PLANTIT_REDIS_PASSWORD}"]
+    networks:
+      - plantit-internal
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate, the router, Plant-it, MySQL and Redis.
+  plantit-internal:
+    driver: bridge
+
+configs:
+  plantit-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # The gate caps uploads (CLIENT_MAX_BODY_SIZE); nothing to add here.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+
+        proxy_http_version 1.1;
+        # The gate already set these from the real client; pass them on as they are.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$web plantit-backend:3000;
+        set $$api plantit-backend:8080;
+
+        # The REST API (Spring context path /api).
+        location /api/ { proxy_pass http://$$api; }
+        # The Flutter web app.
+        location / { proxy_pass http://$$web; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: plantit-proxy
+  webui_port: 80
+  category: Utilities
+  tags: ["personal", "home"]
+  developer: MDeLuise
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  store_app_id: plantit
+  title:
+    en_us: Plant-it
+  tagline:
+    en_us: Self-hosted gardening companion to track plant care and watering reminders.
+  description:
+    en_us: &description |
+      Plant-it is a self-hosted gardening companion. Keep a list of your plants, log
+      care events (watering, fertilising, repotting…), get reminders when a plant is
+      due, and build a photo gallery of each one.
+
+      Plant-it sits behind your server account (single sign-on). On first open the
+      web app asks for its server address: enter the address of the page you are on
+      (the URL in your browser's address bar), then create your Plant-it account with
+      **Create an account**.
+
+      Optional: species details can be looked up online on floracodex.com with a free
+      API key, which Maison asks for at install (you can leave it empty). Without it,
+      you add your own species.
+  tips:
+    before_install:
+      en_us: &tips |
+        🔐 **Protected by your server account.** Plant-it sits behind the SSO gate:
+        with single sign-on your server login is all you need to reach it. On a
+        server without single sign-on, use the app password in the tile menu under
+        **Credentials**.
+
+        🌱 **First open.** The web app first asks for the *server URL*: type the
+        address of the page you are on — the URL in your browser's address bar,
+        e.g. `https://plantit-<your domain>` — and press **Continue**. Then choose
+        **Create an account** to make your own Plant-it account; you are signed in
+        straight away. If Continue says it cannot reach the server right after
+        install, wait a minute for Plant-it to finish starting and try again.
+
+        📱 The Plant-it mobile app cannot pass the single sign-on gate; use the web
+        app in your phone's browser.
+
+        🔎 Species lookup on floracodex.com is optional: get a free key at
+        https://floracodex.com and enter it as `FLORACODEX_KEY` when installing.
+
+        📂 Photos are kept in `/DATA/AppData/plantit/upload-dir`, the database in
+        `/DATA/AppData/plantit/mysql`.
+
+x-compose-app:
+  schema_version: 2
+  id: plantit
+  version: "0.10.0"
+  title:
+    en_us: Plant-it
+  tagline:
+    en_us: Self-hosted gardening companion to track plant care and watering reminders.
+  description:
+    en_us: *description
+  developer: MDeLuise
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # How the app is reached: the first route is the web UI.
+  routes:
+    - { service: plantit-proxy, name: plantit, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it and writes OIDC_* into .env.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    PLANTIT_DB_PASSWORD: alnum:32
+    PLANTIT_REDIS_PASSWORD: alnum:32
+    PLANTIT_JWT_SECRET: alnum:64
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Optional: Plant-it works without it (species are then added by hand).
+  inputs:
+    - env: FLORACODEX_KEY
+      label:
+        en_us: floracodex.com API key (optional, for online species lookup)
+      secret: true
+      required: false
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+
