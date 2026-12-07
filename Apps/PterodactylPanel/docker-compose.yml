@@ -15,7 +15,7 @@ services:
     # database, then runs `php artisan migrate --seed --force` on every start.
     # No `user:`: the image starts as root and serves as `nginx`; it touches only its
     # own app folder.
-    image: ghcr.io/pterodactyl/panel:v1.12.4
+    image: ghcr.io/pterodactyl/panel:v1.15.3
     container_name: pterodactylpanel
     restart: unless-stopped
     networks:
@@ -169,7 +169,7 @@ networks:
 
 x-compose-app:
   schema_version: 2
-  version: "1.12.4"
+  version: "1.15.3"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI.
   routes:
