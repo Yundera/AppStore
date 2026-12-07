@@ -143,7 +143,9 @@ services:
 
   # ── MySQL: plants, events, reminders, users ─────────────────────────
   plantit-db:
-    image: mysql:8.0.46
+    # MySQL 8.4 LTS upgrades an 8.0 data directory in place on its first start
+    # (no step needed); after that the data can no longer be opened by 8.0.
+    image: mysql:8.4.13
     container_name: plantit-db
     restart: unless-stopped
     environment:
@@ -172,7 +174,7 @@ services:
   # ── Redis: a cache of species lookups only, nothing to keep ─────────
   # Persistence is off, so nothing is written to the image's /data volume.
   plantit-cache:
-    image: redis:7.2.11
+    image: redis:7.4.12
     container_name: plantit-cache
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "${PLANTIT_REDIS_PASSWORD}"]
@@ -345,4 +347,5 @@ x-compose-app:
     - path: /DATA/AppData/$AppID/gate
       user: "65534"
       group: "65534"
+
 
