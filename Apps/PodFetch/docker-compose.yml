@@ -1,0 +1,132 @@
+name: podfetch
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  podfetch:
+    image: samuel19982/podfetch:v6.0.1
+    container_name: podfetch
+    # The image is FROM scratch and runs as root by default; upstream runs it as the
+    # owner of its volumes. Maison creates and chowns both folders below first.
+    user: $PUID:$PGID
+    restart: unless-stopped
+    environment:
+      TZ: $TZ
+      DATABASE_URL: sqlite:///app/db/podcast.db
+      # Minutes between checks for new episodes.
+      POLLING_INTERVAL: "60"
+      # PodFetch's own login (documented in its AUTH.md): one admin account taken
+      # from these variables; further users join through invites from the admin.
+      BASIC_AUTH: "true"
+      USERNAME: admin
+      PASSWORD: ${PODFETCH_ADMIN_PASSWORD}
+      # GPodder-compatible sync API (AntennaPod and others), behind the same login.
+      GPODDER_INTEGRATION_ENABLED: "true"
+    volumes:
+      - type: bind
+        source: ${DATA_ROOT:-/DATA}/AppData/podfetch/podcasts
+        target: /app/podcasts
+      - type: bind
+        source: ${DATA_ROOT:-/DATA}/AppData/podfetch/db
+        target: /app/db
+    expose:
+      - 8000
+    networks:
+      - pcs
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: podfetch
+  webui_port: 8000
+  index: /
+  category: Media
+  author: Yundera
+  developer: SamTV12345
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: PodFetch
+  tagline:
+    en_us: Self-hosted podcast manager with GPodder sync
+  description:
+    en_us: |
+      PodFetch is a sleek and efficient self-hosted podcast manager written in Rust. It automatically downloads new episodes, offers a web UI for listening and managing podcasts, and provides a GPodder-compatible sync API so you can keep using podcast apps like AntennaPod.
+
+      Search and subscribe to podcasts (iTunes and Podcast Index), let PodFetch download every new episode in the background, and play them from any browser. Invite family and friends as extra users from the admin menu.
+
+      Downloaded episodes and the database are kept in the app's own folder (/DATA/AppData/podfetch).
+  tips:
+    before_install:
+      en_us: |
+        Sign in with the username `admin`. The password is shown when you first open the app, and any time from the tile menu → Credentials.
+
+        To sync AntennaPod or another GPodder client, use the server address ${APP_URL:-https://podfetch-${APP_DOMAIN}} with the same username and password.
+
+x-compose-app:
+  schema_version: 2
+  version: "6.0.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. PodFetch derives its public URL from X-Forwarded-* headers.
+  routes:
+    - { service: podfetch, name: podfetch, upstream-port: 8000 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: PodFetch
+  tagline:
+    en_us: Self-hosted podcast manager with GPodder sync
+  description:
+    en_us: |
+      PodFetch is a sleek and efficient self-hosted podcast manager written in Rust. It automatically downloads new episodes, offers a web UI for listening and managing podcasts, and provides a GPodder-compatible sync API so you can keep using podcast apps like AntennaPod.
+
+      Search and subscribe to podcasts (iTunes and Podcast Index), let PodFetch download every new episode in the background, and play them from any browser. Invite family and friends as extra users from the admin menu.
+
+      Downloaded episodes and the database are kept in the app's own folder (/DATA/AppData/podfetch).
+  developer: SamTV12345
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      Sign in with the username `admin`. The password is shown when you first open the app, and any time from the tile menu → Credentials.
+
+      To sync AntennaPod or another GPodder client, use the server address ${APP_URL:-https://podfetch-${APP_DOMAIN}} with the same username and password.
+  secrets:
+    PODFETCH_ADMIN_PASSWORD: alnum:24
+  credentials:
+    - label:
+        en_us: Administrator (web UI and GPodder sync)
+      username: admin
+      password: ${PODFETCH_ADMIN_PASSWORD}
+  # Created and chowned to $PUID:$PGID before every up: the service runs as that user.
+  folders:
+    - path: /DATA/AppData/podfetch/podcasts
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/AppData/podfetch/db
+      user: $PUID
+      group: $PGID
+      mode: "0755"
