@@ -1,0 +1,228 @@
+name: photoprism
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  photoprism:
+    image: photoprism/photoprism:261029
+    container_name: photoprism
+    # Runs as the box user from the start (upstream's recommended non-root mode);
+    # both folders it writes are declared under x-compose-app.folders.
+    user: $PUID:$PGID
+    working_dir: /photoprism
+    restart: unless-stopped
+    stop_grace_period: 15s
+    depends_on:
+      photoprism-db:
+        condition: service_healthy
+    networks:
+      - photoprism-internal
+      - pcs
+    expose:
+      - "2342"
+    environment:
+      # PhotoPrism's own login, on as shipped. The admin account is created on first
+      # start with this generated password (shown under Credentials in Maison).
+      PHOTOPRISM_AUTH_MODE: "password"
+      PHOTOPRISM_ADMIN_USER: "admin"
+      PHOTOPRISM_ADMIN_PASSWORD: $PHOTOPRISM_ADMIN_PASSWORD
+      PHOTOPRISM_SITE_URL: "${APP_URL:-https://photoprism-${APP_DOMAIN}}/"
+      PHOTOPRISM_SITE_TITLE: "PhotoPrism"
+      PHOTOPRISM_SITE_CAPTION: "AI-Powered Photos App"
+      # TLS ends at the platform's proxy: serve plain HTTP on 2342 behind it.
+      PHOTOPRISM_DISABLE_TLS: "true"
+      PHOTOPRISM_DEFAULT_TLS: "false"
+      PHOTOPRISM_LOG_LEVEL: "info"
+      PHOTOPRISM_READONLY: "false"
+      PHOTOPRISM_DISABLE_CHOWN: "true"
+      PHOTOPRISM_HTTP_COMPRESSION: "gzip"
+      PHOTOPRISM_ORIGINALS_LIMIT: 5000
+      PHOTOPRISM_UPLOAD_LIMIT: 5000
+      PHOTOPRISM_DETECT_NSFW: "false"
+      PHOTOPRISM_UPLOAD_NSFW: "true"
+      PHOTOPRISM_DATABASE_DRIVER: "mysql"
+      PHOTOPRISM_DATABASE_SERVER: "photoprism-db:3306"
+      PHOTOPRISM_DATABASE_NAME: "photoprism"
+      PHOTOPRISM_DATABASE_USER: "photoprism"
+      PHOTOPRISM_DATABASE_PASSWORD: $PHOTOPRISM_DB_PASSWORD
+      TZ: $TZ
+    volumes:
+      # Your photo and video library (uploads land here).
+      - ${DATA_ROOT:-/DATA}/AppData/photoprism/originals/:/photoprism/originals
+      # Settings, thumbnail cache, sidecar YAML backups and database backups.
+      - ${DATA_ROOT:-/DATA}/AppData/photoprism/storage/:/photoprism/storage
+    deploy:
+      resources:
+        limits:
+          # TensorFlow models, face recognition and RAW/video conversion while indexing.
+          memory: 3G
+    cpu_shares: 50
+    logging: *logging
+
+  photoprism-db:
+    image: mariadb:11.8.10
+    container_name: photoprism-db
+    restart: unless-stopped
+    stop_grace_period: 15s
+    # Upstream's recommended MariaDB settings for PhotoPrism.
+    command: >
+      --innodb-buffer-pool-size=256M
+      --transaction-isolation=READ-COMMITTED
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max-connections=512
+      --innodb-rollback-on-timeout=OFF
+      --innodb-lock-wait-timeout=120
+    networks:
+      - photoprism-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/photoprism/database/:/var/lib/mysql
+    environment:
+      MARIADB_AUTO_UPGRADE: "1"
+      MARIADB_DISABLE_UPGRADE_BACKUP: "1"
+      MARIADB_INITDB_SKIP_TZINFO: "1"
+      MARIADB_DATABASE: photoprism
+      MARIADB_USER: photoprism
+      MARIADB_PASSWORD: $PHOTOPRISM_DB_PASSWORD
+      MARIADB_ROOT_PASSWORD: $PHOTOPRISM_DB_ROOT_PASSWORD
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 50
+    logging: *logging
+
+networks:
+  photoprism-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: photoprism
+  webui_port: 2342
+  index: /
+  store_app_id: photoprism
+  category: Gallery
+  author: Yundera
+  developer: PhotoPrism UG
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: PhotoPrism
+  tagline:
+    en_us: AI-powered photo library that tags and finds your pictures for you
+  description:
+    en_us: |
+      **Your photos, organized automatically**
+
+      PhotoPrism® is an AI-powered photos app for the decentralized web. It uses the latest technologies to tag and find pictures automatically without getting in your way, and it runs entirely on your own server.
+
+      **What you can do:**
+      - Upload photos and videos from the browser, or sync them from your phone over WebDAV
+      - Browse by date, place on a world map, album, label, color or camera
+      - Let PhotoPrism recognize faces and objects and label your pictures for you
+      - Search your whole library by what is in a picture, where and when it was taken
+      - Open RAW, HEIC and video files, and share albums through links
+
+      **Private as shipped:** PhotoPrism asks for a login. Sign in as `admin` with the password Maison shows when you open the app. Your library is stored in the app's own folder.
+  tips:
+    before_install:
+      en_us: |
+        **Signing in:** open the app and sign in as `admin` with the password Maison shows (also in the tile menu under **Credentials**). You can change it afterwards under **Settings > Account** in PhotoPrism; the one shown by Maison is only the initial password.
+
+        **Adding photos:** choose **Upload…** in the ⋮ menu at the top right of the library (or press Ctrl-U). Uploads are imported and indexed automatically. Pictures with no camera metadata may wait under **Review** until you approve them.
+
+        **Phone sync:** PhotoPrism has a built-in WebDAV server; see **Settings > Account > Connect via WebDAV** for the address, and **Apps and Devices** for an app password.
+
+        **Your library** is stored in `/DATA/AppData/photoprism/originals`.
+
+x-compose-app:
+  schema_version: 2
+  version: "261029"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: photoprism, name: photoprism, upstream-port: 2342 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: photoprism
+  title:
+    en_us: PhotoPrism
+  tagline:
+    en_us: AI-powered photo library that tags and finds your pictures for you
+  description:
+    en_us: |
+      **Your photos, organized automatically**
+
+      PhotoPrism® is an AI-powered photos app for the decentralized web. It uses the latest technologies to tag and find pictures automatically without getting in your way, and it runs entirely on your own server.
+
+      **What you can do:**
+      - Upload photos and videos from the browser, or sync them from your phone over WebDAV
+      - Browse by date, place on a world map, album, label, color or camera
+      - Let PhotoPrism recognize faces and objects and label your pictures for you
+      - Search your whole library by what is in a picture, where and when it was taken
+      - Open RAW, HEIC and video files, and share albums through links
+
+      **Private as shipped:** PhotoPrism asks for a login. Sign in as `admin` with the password Maison shows when you open the app. Your library is stored in the app's own folder.
+  developer: PhotoPrism UG
+  category: Gallery
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  # Upstream recommends at least 2 cores and 3 GB of RAM; indexing is CPU-bound.
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: |
+      **Signing in:** open the app and sign in as `admin` with the password Maison shows (also in the tile menu under **Credentials**). You can change it afterwards under **Settings > Account** in PhotoPrism; the one shown by Maison is only the initial password.
+
+      **Adding photos:** choose **Upload…** in the ⋮ menu at the top right of the library (or press Ctrl-U). Uploads are imported and indexed automatically. Pictures with no camera metadata may wait under **Review** until you approve them.
+
+      **Phone sync:** PhotoPrism has a built-in WebDAV server; see **Settings > Account > Connect via WebDAV** for the address, and **Apps and Devices** for an app password.
+
+      **Your library** is stored in `/DATA/AppData/photoprism/originals`.
+  # One secret per purpose: the login password is never a database password.
+  secrets:
+    PHOTOPRISM_ADMIN_PASSWORD: password:24
+    PHOTOPRISM_DB_PASSWORD: alnum:32
+    PHOTOPRISM_DB_ROOT_PASSWORD: alnum:32
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${PHOTOPRISM_ADMIN_PASSWORD}
+      note:
+        en_us: The initial PhotoPrism administrator password. If you change it in PhotoPrism, this one stops working.
+  # Directories Maison creates and chowns to $PUID:$PGID before every `up`:
+  # photoprism runs as that user and writes to both.
+  folders:
+    - path: /DATA/AppData/photoprism/originals
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/photoprism/storage
+      user: $PUID
+      group: $PGID
+    # Not /DATA/AppData/photoprism/database: photoprism-db starts as root and its
+    # image hands that directory to its own user.
