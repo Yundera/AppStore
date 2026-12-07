@@ -1,0 +1,141 @@
+name: portainer
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    container_name: portainer
+    restart: unless-stopped
+    # Root (the image is built FROM scratch and sets no USER) with the Docker socket:
+    # Portainer manages this PCS's Docker. See rationale.md.
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    command:
+      # This PCS's Docker, registered at first start as the `primary` environment.
+      - -H
+      - unix:///var/run/docker.sock
+      # The administrator account is created at first start with the generated
+      # password (a documented Portainer flag), so the UI is never open and the
+      # 5-minute "create the admin user" window never applies.
+      - --admin-password-file
+      - /run/portainer/admin-password
+    # Port 9000 is Portainer's plain-HTTP listener; TLS is the platform router's job.
+    # 9443 (self-signed HTTPS) and 8000 (Edge agent tunnel) are not used.
+    expose:
+      - 9000
+    environment:
+      TZ: $TZ
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock                    # manages this PCS's Docker
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data                # database: users, settings, environments, stacks, TLS keys
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/secrets/admin-password:/run/portainer/admin-password:ro  # rendered by Maison from the generated secret
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: portainer
+  webui_port: 9000
+  index: /
+  store_app_id: portainer
+  category: Developer
+  tags: ["developer", "docker"]
+  developer: Portainer.io
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Portainer
+  tagline:
+    en_us: &tagline Manage containers, images, volumes and stacks from your browser
+  description:
+    en_us: &description |
+      Portainer Community Edition is a web UI for Docker. See every container on the box
+      with its status, logs, stats and console; start, stop, restart and remove them;
+      deploy new containers or whole Docker Compose stacks (from the web editor, an
+      upload or a Git repository); and manage images, volumes, networks and registries.
+      It can also manage other Docker, Swarm or Kubernetes hosts.
+
+      **How it runs here:** Portainer is given the Docker socket, which lets it create
+      and control containers on this PCS: that is how it works, and it amounts to full
+      control of the box's Docker, including the apps installed from this store. Its
+      database lives in `/DATA/AppData/portainer/data`. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Signing in.** The administrator account `admin` is created at install with a
+        generated password, shown under **Credentials** in the tile menu. You can change
+        it in Portainer afterwards (**My account**); the Credentials dialog then still
+        shows the original one.
+
+        **Your PCS is the `primary` environment.** Open it from **Home** to see this
+        box's containers, images, volumes and stacks.
+
+        Do not use Portainer to change or remove apps installed from this store: manage
+        those from the dashboard. Ports a container or stack you deploy publishes are
+        open on this PCS with no login in front of them, and those containers keep
+        running when Portainer is stopped or uninstalled.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.45.4"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: portainer, name: portainer, upstream-port: 9000 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: portainer
+  title:
+    en_us: Portainer
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Portainer.io
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
+  secrets:
+    # The admin password; Portainer requires 12 characters or more.
+    PORTAINER_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${PORTAINER_ADMIN_PASSWORD}
+  folders:
+    - path: /DATA/AppData/$AppID/secrets
+      mode: "0700"
+  files:
+    # Read by --admin-password-file when Portainer initialises its database; ignored
+    # once the admin account exists.
+    - path: /DATA/AppData/$AppID/secrets/admin-password
+      from: secrets/admin-password.tmpl
+      ensure: always
+      mode: "0600"
