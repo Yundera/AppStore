@@ -1,0 +1,290 @@
+name: pterodactylpanel
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pterodactylpanel:
+    # The project's own release image, a multi-arch index (amd64 + arm64). One container
+    # runs nginx on 80, PHP-FPM, the queue workers (supervisord) and the scheduler
+    # (crond). Its entrypoint writes /app/var/.env on first start, waits for the
+    # database, then runs `php artisan migrate --seed --force` on every start.
+    # No `user:`: the image starts as root and serves as `nginx`; it touches only its
+    # own app folder.
+    image: ghcr.io/pterodactyl/panel:v1.12.4
+    container_name: pterodactylpanel
+    restart: unless-stopped
+    networks:
+      - pterodactylpanel-internal
+      - pcs
+    expose:
+      - "80"
+    environment:
+      # The address every link, the Wings node configuration and the daemon's callbacks
+      # are built from: the address the tile opens.
+      APP_URL: ${APP_URL:-https://pterodactylpanel-${APP_DOMAIN}}
+      APP_ENV: production
+      APP_TIMEZONE: UTC
+      # Settings edited in the admin area are stored in the database.
+      APP_ENVIRONMENT_ONLY: "false"
+      # Laravel's encryption key and the salt of the panel's short ids. Generated per
+      # install; the entrypoint also copies them into /app/var/.env on first start.
+      APP_KEY: $PTERODACTYL_APP_KEY
+      HASHIDS_SALT: $PTERODACTYL_HASHIDS_SALT
+      # Written as the author of eggs created in this panel.
+      APP_SERVICE_AUTHOR: noreply@${APP_DOMAIN}
+      # On a fresh database the entrypoint's `migrate`, run as root, logs a NOTICE
+      # (no settings table yet) and so creates the day's log file owned by root; the
+      # web workers (`nginx`) then cannot append to it and every request that logs
+      # fails with a 500. Logging from `warning` up keeps that notice out of the file.
+      LOG_LEVEL: warning
+      # The upstream default sends every sign-in through Google reCAPTCHA with the
+      # project's shared keys. Off, sign-in depends on nothing outside the box (it
+      # stays rate-limited); turn it on with your own keys under Admin > Settings >
+      # Advanced.
+      RECAPTCHA_ENABLED: "false"
+      # TLS ends at the platform's proxy in front: trust its X-Forwarded-* headers so
+      # the panel builds https links and secure cookies.
+      TRUSTED_PROXIES: "*"
+      # Laravel's `mysql` driver, as upstream ships it: on an empty database `migrate`
+      # loads the panel's database/schema/mysql-schema.sql dump, named after this
+      # connection. Under `mariadb` it finds no dump and replays the legacy migrations
+      # instead, one of which (2020_04_10, renameColumn) fails on a fresh install.
+      DB_CONNECTION: mysql
+      DB_HOST: pterodactylpanel-db
+      DB_PORT: "3306"
+      DB_DATABASE: panel
+      DB_USERNAME: pterodactyl
+      DB_PASSWORD: $PTERODACTYL_DB_PASSWORD
+      CACHE_DRIVER: redis
+      SESSION_DRIVER: redis
+      QUEUE_DRIVER: redis
+      QUEUE_CONNECTION: redis
+      REDIS_HOST: pterodactylpanel-cache
+      REDIS_PORT: "6379"
+      # Email (password resets, new-user invitations) goes through the PCS-bundled SMTP
+      # relay (no auth, port 587, plain). Nothing needed to sign in depends on it.
+      MAIL_MAILER: smtp
+      MAIL_DRIVER: smtp
+      MAIL_HOST: smtp
+      MAIL_PORT: "587"
+      MAIL_ENCRYPTION: "null"
+      MAIL_FROM: noreply@${APP_DOMAIN}
+      MAIL_FROM_ADDRESS: noreply@${APP_DOMAIN}
+      MAIL_FROM_NAME: Pterodactyl Panel
+    volumes:
+      # The panel's .env (APP_KEY, hashids salt): written by the entrypoint on first
+      # start and read on every start after it.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/var:/app/var
+      # Application logs.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/logs:/app/storage/logs
+      # Everything else the panel keeps (users, nodes, servers, eggs, settings, API
+      # keys) is in the database. /etc/nginx/http.d and /etc/letsencrypt are not
+      # mounted on purpose: without LE_EMAIL the entrypoint regenerates the plain-HTTP
+      # nginx site from the image on every start, and TLS is the platform's job.
+    depends_on:
+      pterodactylpanel-db:
+        condition: service_healthy
+      pterodactylpanel-cache:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost/auth/login || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # The first start runs every migration and seeds the default eggs.
+      start_period: 300s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+  pterodactylpanel-db:
+    # MariaDB 11.8 (LTS), the major the project's own docker-compose example uses
+    # (mariadb:11). Multi-arch (amd64 + arm64).
+    # No `user:`: the entrypoint starts as root, owns its data directory and runs the
+    # server as `mysql`. It touches only its own app folder.
+    image: mariadb:11.8.10
+    container_name: pterodactylpanel-db
+    restart: unless-stopped
+    networks:
+      - pterodactylpanel-internal
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_DATABASE: panel
+      MARIADB_USER: pterodactyl
+      MARIADB_PASSWORD: $PTERODACTYL_DB_PASSWORD
+      MARIADB_AUTO_UPGRADE: "1"
+      MARIADB_DISABLE_UPGRADE_BACKUP: "1"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+  pterodactylpanel-cache:
+    # Cache, sessions and the job queue. Its snapshot is kept in the app folder so
+    # queued jobs and sign-ins survive a restart. The entrypoint starts as root and
+    # hands /data to the `redis` user.
+    image: redis:8.2.2-alpine
+    container_name: pterodactylpanel-cache
+    restart: unless-stopped
+    networks:
+      - pterodactylpanel-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/cache:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 50
+    logging: *logging
+
+networks:
+  pterodactylpanel-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "1.12.4"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: pterodactylpanel, name: pterodactylpanel, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: pterodactylpanel
+  title: &title
+    en_us: Pterodactyl Panel
+  tagline: &tagline
+    en_us: Game server management panel, every server in its own Docker container
+  description: &description
+    en_us: |
+      **Run and share game servers from one web panel**
+
+      Pterodactyl® is a free, open-source game server management panel built with PHP, React and Go. Designed with security in mind, it runs every game server in its own isolated Docker container while giving you and your players a clean, intuitive web UI.
+
+      **What you can do:**
+      - Create Minecraft, Rust, Terraria, ARK, Source-engine and many other servers from ready-made "eggs"
+      - Start, stop and watch servers with a live console, resource graphs and a file manager
+      - Give friends their own accounts and sub-user access to just the servers they need
+      - Schedule restarts, backups and commands, and manage databases per server
+      - Automate everything through the panel's REST API
+
+      **How it works:** this app is the **panel** (the web UI and API). Game servers themselves run on one or more **nodes**, machines with Docker and Pterodactyl's **Wings** daemon, which you add under *Admin > Nodes* and install by following the official Wings guide. The panel alone does not start game servers.
+
+      **Ready to use:** sign in as the administrator with the user name and password shown when you open the app. There is no public sign-up: only the administrator creates accounts. Everything is stored in the app's own folder.
+  developer: Pterodactyl
+  category: Gaming
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app and sign in with the user name `admin` and the password Maison shows (also in the tile menu under **Credentials**). The account's email, `admin@<your domain>`, is only a login name, not a mailbox: change it to your real address under **Account** so password-reset mail reaches you. To change the password, use **Account > Update Password** in the panel.
+
+      **Game servers need a node:** the panel manages servers that run on a **node**, a machine with Docker and the **Wings** daemon. Create a location and a node under **Admin > Locations / Nodes**, then install Wings on that machine with the configuration the node's **Configuration** tab shows (see https://pterodactyl.io/wings/1.0/installing.html). Wings must reach this panel at its address, and your players must reach the node's game ports directly.
+
+      **Other users:** there is no public sign-up. Add accounts under **Admin > Users**.
+
+      **Email** goes through the server's built-in SMTP relay; nothing you need to sign in depends on it.
+
+      **Your data:** the database is stored in `/DATA/AppData/pterodactylpanel/db`, and the panel's key file in `/DATA/AppData/pterodactylpanel/var`. Keep them together: the key encrypts secrets stored in the database.
+  secrets:
+    # Laravel's encryption key (32 characters for AES-256-CBC) and the hashids salt.
+    PTERODACTYL_APP_KEY: alnum:32
+    PTERODACTYL_HASHIDS_SALT: alnum:20
+    # Internal: only the panel talks to its database.
+    PTERODACTYL_DB_PASSWORD: alnum:32
+    # The administrator's login.
+    PTERODACTYL_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${PTERODACTYL_ADMIN_PASSWORD}
+      note:
+        en_us: The panel's administrator. Sign in with the user name admin (or the email admin@ your domain). If you change the password inside the panel, this one stops working.
+  steps:
+    # Pterodactyl has no default account and no first-visit onboarding: nobody can sign
+    # in until an account exists. This step creates the administrator with the panel's
+    # documented CLI (`php artisan p:user:make`), non-interactive.
+    #
+    # `started`: the CLI needs the schema, which only exists once the entrypoint's
+    # migrations are done, so the step first waits for the panel to answer HTTP
+    # (bounded, so a broken start cannot hold the install open forever).
+    #
+    # `run: always`, guarded on the data: once any administrator exists in the
+    # database (this step ran before, or the data was restored from a backup), it does
+    # nothing. Success is checked in the database, not read from the CLI's output.
+    # The CLI runs as `nginx`, the user the panel serves as, so a log file it may
+    # create under /app/storage/logs stays writable by the web workers.
+    # The password reaches the container with the bare `-e`, and the inner script is a
+    # quoted heredoc, so nothing is spliced into it.
+    - name: admin-account
+      at: started
+      run: always
+      timeout: 30m
+      script: |
+        for i in $(seq 100); do
+          compose exec -T pterodactylpanel curl -fsS -o /dev/null http://localhost/auth/login 2>/dev/null && break
+          [ "$i" = 100 ] && { echo "Pterodactyl did not answer within 25 minutes" >&2; exit 1; }
+          sleep 15
+        done
+        admins() {
+          compose exec -T pterodactylpanel-db sh -c \
+            'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -u "$MARIADB_USER" -N -B "$MARIADB_DATABASE" -e "SELECT COUNT(*) FROM users WHERE root_admin = 1"'
+        }
+        n=$(admins)
+        [ "$n" = 0 ] || exit 0
+        compose exec -T -u nginx -e PTERODACTYL_ADMIN_PASSWORD -e APP_DOMAIN pterodactylpanel sh -s <<'SH'
+        set -e
+        php artisan p:user:make --no-interaction --admin=1 --email="admin@$APP_DOMAIN" \
+          --username=admin --name-first=Admin --name-last=User --password="$PTERODACTYL_ADMIN_PASSWORD"
+        SH
+        n=$(admins)
+        [ "$n" != 0 ] || { echo "p:user:make did not create the administrator" >&2; exit 1; }
+
+x-casaos:
+  store_app_id: pterodactylpanel
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: Pterodactyl
+  category: Gaming
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: pterodactylpanel
+  webui_port: 80
+  index: /
