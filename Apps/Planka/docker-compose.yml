@@ -1,0 +1,175 @@
+name: planka
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  planka-db:
+    image: postgres:16.15-alpine
+    container_name: planka-db
+    restart: unless-stopped
+    # Root at start: the image hands pgdata to its own postgres user.
+    user: "0:0"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/planka/pgdata/:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: planka
+      POSTGRES_USER: planka
+      POSTGRES_PASSWORD: ${PLANKA_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U planka -d planka"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - planka-network
+    cpu_shares: 50
+    logging: *logging
+
+  planka:
+    image: ghcr.io/plankanban/planka:2.3.1
+    container_name: planka
+    restart: unless-stopped
+    # The image's own `node` user. Every 2.x file (avatars, backgrounds,
+    # attachments) lives under /app/data, declared under `folders` for uid 1000.
+    user: "1000"
+    depends_on:
+      planka-db:
+        condition: service_healthy
+    expose:
+      - "1337"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/planka/data/:/app/data
+    environment:
+      # A comma list: the first entry builds links, every entry is an allowed
+      # CORS and websocket origin.
+      BASE_URL: ${APP_URLS:-https://planka-${APP_DOMAIN}}
+      DATABASE_URL: postgresql://planka:${PLANKA_DB_PASSWORD}@planka-db:5432/planka
+      SECRET_KEY: ${PLANKA_SECRET_KEY}
+      TRUST_PROXY: "true"
+      LOG_FILE: none
+      # Created on first start and re-applied on every start, so the password
+      # below is always the one shown under Credentials. No public sign-up:
+      # further users are created by this admin.
+      DEFAULT_ADMIN_EMAIL: admin@planka.local
+      DEFAULT_ADMIN_USERNAME: admin
+      DEFAULT_ADMIN_NAME: Administrator
+      DEFAULT_ADMIN_PASSWORD: ${PLANKA_ADMIN_PASSWORD}
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - planka-network
+      - pcs
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  planka-network:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: planka
+  webui_port: 1337
+  category: Productivity
+  tags: ["productivity", "kanban", "project-management"]
+  developer: PLANKA
+  store_app_id: planka
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Planka
+  tagline:
+    en_us: Realtime kanban boards for teams
+  description:
+    en_us: &desc |
+      **Realtime kanban board for workgroups**
+
+      Planka is a self-hosted, open-source kanban board built with React and Redux.
+      Organise work in projects and boards, move cards between lists and see every
+      change from your teammates instantly.
+
+      **Key features:**
+      - Projects, boards, lists and cards with drag and drop
+      - Realtime updates for everyone on the board
+      - Labels, due dates, stopwatches, task lists and custom fields
+      - Comments, attachments and activity history on every card
+      - Members and roles per project and board
+      - Markdown descriptions and notifications
+
+      Sign in with the administrator account shown under **Credentials**, then
+      create users for your team from the admin settings. There is no public sign-up.
+  tips:
+    before_install:
+      en_us: &tips |
+        Sign in with the username **admin** and the password shown in the app's
+        **Credentials** dialog (tile menu > Credentials).
+
+        Add teammates from the user menu > **Administration** > **Users**.
+        Nobody can sign up on their own.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  version: "2.3.1"
+  routes:
+    - { service: planka, name: planka, upstream-port: 1337 }
+  id: planka
+  title:
+    en_us: Planka
+  tagline:
+    en_us: Realtime kanban boards for teams
+  description:
+    en_us: *desc
+  developer: PLANKA
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The Postgres role password.
+    PLANKA_DB_PASSWORD: alnum:32
+    # Signs session tokens; generated once and kept in .env.
+    PLANKA_SECRET_KEY: hex:32
+    # The administrator's login password.
+    PLANKA_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${PLANKA_ADMIN_PASSWORD}
+      note:
+        en_us: You can also sign in with the e-mail admin@planka.local.
+      # Planka re-applies DEFAULT_ADMIN_PASSWORD on every start, so .env plus a
+      # recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates and chowns before every `up`.
+  # Not pgdata: planka-db starts as root and its image hands that directory to
+  # its own user.
+  folders:
+    - path: /DATA/AppData/planka/data
+      user: "1000"
+      group: "1000"
