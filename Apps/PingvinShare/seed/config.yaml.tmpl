@@ -1,0 +1,25 @@
+# Pingvin Share configuration, written once at install by the store listing.
+# While this file exists, the admin "Configuration" page is read-only: change a
+# setting here (keys and defaults: config.example.yaml in the Pingvin Share
+# repository) and restart the app. A key left out keeps its default.
+general:
+  appName: Pingvin Share
+  # Used to build share links and e-mails.
+  appUrl: ${APP_URL:-https://pingvinshare-${APP_DOMAIN}}
+  secureCookies: "false"
+  # Open on the sign-in page rather than a public landing page.
+  showHomePage: "false"
+share:
+  # Open sign-up is on by default upstream; here only the admin creates
+  # accounts (Administration > User management).
+  allowRegistration: "false"
+  allowUnauthenticatedShares: "false"
+# Creates the administrator on first start, when no admin exists yet.
+initUser:
+  enabled: true
+  username: admin
+  email: admin@${APP_DOMAIN}
+  password: |-
+    ${PINGVINSHARE_ADMIN_PASSWORD}
+  isAdmin: true
+  ldapDN: ""

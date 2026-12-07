@@ -1,0 +1,156 @@
+name: pingvinshare
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pingvinshare:
+    image: stonith404/pingvin-share:v1.13.0
+    container_name: pingvinshare
+    restart: unless-stopped
+    # The image starts as root, re-owns its two data directories to PUID:PGID
+    # and drops to that user (su-exec) before starting the app.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    volumes:
+      # SQLite database and every uploaded file of every share.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/opt/app/backend/data
+      # Logo and favicon, replaceable from the admin page.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/images:/opt/app/frontend/public/img
+      # Seeded once (seed/config.yaml.tmpl): disables open sign-up and creates
+      # the admin account from the generated password.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config.yaml:/opt/app/config.yaml:ro
+    expose:
+      - 3000
+    networks:
+      - pcs
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          # Node backend + Next.js frontend + the image's internal Caddy.
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: pingvinshare
+  developer: stonith404
+  category: Cloud
+  tags: ["files", "sharing", "transfer"]
+  description:
+    en_us: |
+      Pingvin Share is a self-hosted file sharing platform and an alternative to WeTransfer.
+
+      Upload files, get a link, and send it to anyone: recipients download without an account. Shares can have an expiry date, a password, a view limit and a description, and reverse shares let someone without an account upload files to you through a one-off link.
+
+      The app has its own login. Open sign-up is turned off: the administrator account is created at install, and further accounts are added by the admin. Files are stored in the app's own folder.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: Share files with anyone through a link - a self-hosted WeTransfer.
+  tips:
+    before_install:
+      en_us: |
+        Signing in
+
+        Sign in with the username **admin** and the password shown when you open
+        the app (tile menu → Credentials). Change it from your account page in
+        Pingvin Share.
+
+        Open sign-up is turned off. Add accounts from **Administration → User
+        management**. Recipients of a share need no account.
+
+        Settings
+
+        Settings live in `/DATA/AppData/pingvinshare/config.yaml`, so the admin
+        **Configuration** page is read-only. Edit that file (keys and defaults:
+        `config.example.yaml` in the Pingvin Share repository) and restart the app.
+        Keep exactly one administrator: the admin account is created from that file
+        whenever the number of admins is not one, and a second admin makes the
+        start fail.
+  title:
+    en_us: Pingvin Share
+  index: /
+  webui_port: 3000
+  store_app_id: pingvinshare
+
+x-compose-app:
+  schema_version: 2
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: pingvinshare, name: pingvinshare, upstream-port: 3000 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: pingvinshare
+  title:
+    en_us: Pingvin Share
+  tagline:
+    en_us: Share files with anyone through a link - a self-hosted WeTransfer.
+  description:
+    en_us: |
+      Pingvin Share is a self-hosted file sharing platform and an alternative to WeTransfer.
+
+      Upload files, get a link, and send it to anyone: recipients download without an account. Shares can have an expiry date, a password, a view limit and a description, and reverse shares let someone without an account upload files to you through a one-off link.
+
+      The app has its own login. Open sign-up is turned off: the administrator account is created at install, and further accounts are added by the admin. Files are stored in the app's own folder.
+  developer: stonith404
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      Signing in
+
+      Sign in with the username **admin** and the password shown when you open
+      the app (tile menu → Credentials). Change it from your account page in
+      Pingvin Share.
+
+      Open sign-up is turned off. Add accounts from **Administration → User
+      management**. Recipients of a share need no account.
+
+      Settings
+
+      Settings live in `/DATA/AppData/pingvinshare/config.yaml`, so the admin
+      **Configuration** page is read-only. Edit that file (keys and defaults:
+      `config.example.yaml` in the Pingvin Share repository) and restart the app.
+      Keep exactly one administrator: the admin account is created from that file
+      whenever the number of admins is not one, and a second admin makes the
+      start fail.
+  secrets:
+    # The first administrator's login, read by Pingvin Share's documented
+    # config.yaml `initUser` block on first start only.
+    PINGVINSHARE_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${PINGVINSHARE_ADMIN_PASSWORD}
+      note:
+        en_us: Sign in with the username admin (or the e-mail admin@ followed by your domain).
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/images
+      user: $PUID
+      group: $PGID
