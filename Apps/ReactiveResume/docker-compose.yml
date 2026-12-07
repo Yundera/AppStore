@@ -1,0 +1,316 @@
+name: reactiveresume
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate and the only routed service: everything, the app's own sign-up
+  # included, is behind the box's single sign-on.
+  reactiveresume-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: reactiveresume
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: reactiveresume
+    restart: unless-stopped
+    environment:
+      # The app's own router, not the app: it sends every other address of the
+      # app to its primary one (see reactiveresume-router below).
+      BACKEND_HOST: "reactiveresume-router"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, registered by Maison from x-compose-app.oidc
+      # and written into the app's .env. Empty where the box has no SSO: the gate
+      # then protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions: without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/reactiveresume/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - reactiveresume-router
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      - pcs
+      - reactiveresume-internal
+
+  reactiveresume-app:
+    image: amruthpillai/reactive-resume:v6.1.2
+    container_name: reactiveresume-app
+    restart: unless-stopped
+    # The image's entrypoint drops to its own user only when started as root; as
+    # $PUID:$PGID it runs the server directly and owns its upload folder.
+    user: $PUID:$PGID
+    environment:
+      TZ: $TZ
+      # Must be the address in the browser: sign-in redirects, cookies and absolute
+      # upload URLs are built from it.
+      APP_URL: ${APP_URL:-https://reactiveresume-${APP_DOMAIN}}
+      DATABASE_URL: postgresql://reactiveresume:${REACTIVERESUME_DB_PASSWORD}@reactiveresume-db:5432/reactiveresume
+      # Keys sessions, auth tokens and signed links.
+      AUTH_SECRET: ${REACTIVERESUME_AUTH_SECRET}
+      # Encrypts the AI provider keys a user saves (optional features).
+      ENCRYPTION_SECRET: ${REACTIVERESUME_ENCRYPTION_SECRET}
+      # Uploads (photos, exports) on local disk, mapped below.
+      STORAGE_BACKEND: "local"
+      LOCAL_STORAGE_PATH: /app/data
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/reactiveresume/data:/app/data
+    expose:
+      - 3000
+    depends_on:
+      reactiveresume-db:
+        condition: service_healthy
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    # Reached only through the gate; not on the shared network.
+    networks:
+      - reactiveresume-internal
+
+  # The app's own router, between the gate and the app. Reactive Resume trusts
+  # only APP_URL's origin (no setting takes a list), so on any other address
+  # Maison serves it at (APP_URLS: the other name form, an alias) its API answers
+  # 403 "This request came from another site" and the page never loads. Every
+  # request whose host is not APP_URL's is redirected there; the gate in front
+  # signs the user in on that address too. On the app's own network only.
+  reactiveresume-router:
+    image: nginx:1.31.10-alpine
+    container_name: reactiveresume-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: reactiveresume-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - reactiveresume-internal
+
+  reactiveresume-db:
+    image: postgres:17.12-alpine
+    container_name: reactiveresume-db
+    restart: unless-stopped
+    user: $PUID:$PGID
+    environment:
+      POSTGRES_DB: reactiveresume
+      POSTGRES_USER: reactiveresume
+      POSTGRES_PASSWORD: ${REACTIVERESUME_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/reactiveresume/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reactiveresume -d reactiveresume"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - reactiveresume-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  reactiveresume-internal:
+    driver: bridge
+
+configs:
+  reactiveresume-router:
+    # `$$` is compose's escape for nginx's own `$`; the ${...} are the app's
+    # address, filled in by compose from the app's .env.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      # 0 on the app's primary host, 1 on any other.
+      map $$http_host $$rr_other_host {
+        "${APP_HOST:-reactiveresume-${APP_DOMAIN}}" 0;
+        default 1;
+      }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+
+        proxy_http_version 1.1;
+        # The gate already set these from the real client; pass them on as they are.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$app reactiveresume-app:3000;
+
+        location = /_router/health { access_log off; return 204; }
+        location / {
+          if ($$rr_other_host) {
+            return 302 ${APP_URL:-https://reactiveresume-${APP_DOMAIN}}$$request_uri;
+          }
+          proxy_pass http://$$app;
+        }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: reactiveresume-proxy
+  webui_port: 80
+  index: /
+  store_app_id: reactiveresume
+  category: Productivity
+  tags: ["productivity", "documents", "resume"]
+  developer: Amruth Pillai
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Reactive Resume
+  tagline:
+    en_us: A free and open-source resume builder
+  description:
+    en_us: |
+      Reactive Resume is a free and open-source resume builder that simplifies creating, updating and sharing your resume.
+
+      **Key features:**
+      • A live editor with many templates, colours, fonts and layouts
+      • Export to PDF, Markdown or JSON, and import from JSON Resume or LinkedIn
+      • Several resumes per account, with version history
+      • Job-application tracking and an ATS checker
+      • Optional AI help with your own provider key
+
+      Your resumes and uploads stay on your server. The app is behind your server's single sign-on, so shared resume links open only for people who can sign in to this server.
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Reactive Resume is protected by your server account (single sign-on).
+        On a server without single sign-on, use the app password Maison shows on first
+        open (also in the tile menu under **Credentials**).
+
+        **First visit:** past the server sign-in, choose **Build your resume** and create your
+        Reactive Resume account with any email and a password. No email is sent and
+        no verification is needed: you are signed in right away.
+
+        Shared resume links open only for people who can sign in to this server.
+
+        Opened at another of your server's addresses, the app takes you to its main one.
+
+x-compose-app:
+  schema_version: 2
+  id: reactiveresume
+  version: "6.1.2"
+  title:
+    en_us: Reactive Resume
+  tagline:
+    en_us: A free and open-source resume builder
+  description:
+    en_us: |
+      Reactive Resume is a free and open-source resume builder that simplifies creating, updating and sharing your resume.
+
+      **Key features:**
+      • A live editor with many templates, colours, fonts and layouts
+      • Export to PDF, Markdown or JSON, and import from JSON Resume or LinkedIn
+      • Several resumes per account, with version history
+      • Job-application tracking and an ATS checker
+      • Optional AI help with your own provider key
+
+      Your resumes and uploads stay on your server. The app is behind your server's single sign-on, so shared resume links open only for people who can sign in to this server.
+  developer: Amruth Pillai
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Reactive Resume is protected by your server account (single sign-on).
+      On a server without single sign-on, use the app password Maison shows on first
+      open (also in the tile menu under **Credentials**).
+
+      **First visit:** past the server sign-in, choose **Build your resume** and create your
+      Reactive Resume account with any email and a password. No email is sent and
+      no verification is needed: you are signed in right away.
+
+      Shared resume links open only for people who can sign in to this server.
+
+      Opened at another of your server's addresses, the app takes you to its main one.
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: reactiveresume-proxy, name: reactiveresume, upstream-port: 80 }
+  # The gate's OIDC client, registered by Maison on every address of the app.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app's gate. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  secrets:
+    APPSHIELD_PASSWORD: password:24
+    REACTIVERESUME_DB_PASSWORD: alnum:32
+    REACTIVERESUME_AUTH_SECRET: hex:32
+    REACTIVERESUME_ENCRYPTION_SECRET: hex:32
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    # Uploads, written by the app as $PUID:$PGID.
+    - /DATA/AppData/$AppID/data
+    # Postgres runs as $PUID:$PGID and wants its data directory private.
+    - path: /DATA/AppData/$AppID/db
+      mode: "0700"
