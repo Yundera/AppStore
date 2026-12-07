@@ -1,0 +1,196 @@
+name: phpmyadmin
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  phpmyadmin:
+    # The Docker Official Image, built by the phpMyAdmin team from the same
+    # Dockerfile as phpmyadmin/phpmyadmin, which is published for amd64 only;
+    # this one is also built for arm64. Apache + mod_php on port 80, stateless.
+    image: phpmyadmin:5.2.3
+    container_name: phpmyadmin
+    restart: unless-stopped
+    networks:
+      - phpmyadmin-internal
+      - pcs
+    expose:
+      - "80"
+    environment:
+      # The bundled MariaDB server below. The login form is phpMyAdmin's cookie
+      # authentication: every visitor must sign in with a MariaDB account.
+      PMA_HOST: phpmyadmin-db
+      PMA_PORT: "3306"
+      # Imports of large SQL dumps.
+      UPLOAD_LIMIT: 512M
+      MEMORY_LIMIT: 512M
+      MAX_EXECUTION_TIME: "600"
+      HIDE_PHP_VERSION: "true"
+      # Read by config.user.inc.php (configs below): a stable cookie encryption
+      # key, instead of a new random one each time the container is recreated.
+      PMA_BLOWFISH_SECRET: $PMA_BLOWFISH_SECRET
+    configs:
+      - source: phpmyadmin-user-config
+        target: /etc/phpmyadmin/config.user.inc.php
+    depends_on:
+      phpmyadmin-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 80
+    logging: *logging
+
+  phpmyadmin-db:
+    image: mariadb:11.8.10
+    container_name: phpmyadmin-db
+    restart: unless-stopped
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+    networks:
+      - phpmyadmin-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db/:/var/lib/mysql
+    environment:
+      # The password of MariaDB's `root` account, which is the phpMyAdmin login.
+      # The image applies it when it initialises an empty data directory.
+      MARIADB_ROOT_PASSWORD: $PHPMYADMIN_ROOT_PASSWORD
+      MARIADB_AUTO_UPGRADE: 1
+      MARIADB_DISABLE_UPGRADE_BACKUP: 1
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+
+configs:
+  phpmyadmin-user-config:
+    content: |
+      <?php
+      $$cfg['blowfish_secret'] = getenv('PMA_BLOWFISH_SECRET');
+
+networks:
+  phpmyadmin-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  category: Developer
+  tags: ["developer", "database", "sql", "mysql", "mariadb"]
+  developer: phpMyAdmin
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  tagline:
+    en_us: Web interface for MySQL and MariaDB, with its own MariaDB server
+  title:
+    en_us: phpMyAdmin
+  store_app_id: phpmyadmin
+  main: phpmyadmin
+  webui_port: 80
+  description:
+    en_us: |
+      **Manage MariaDB databases from your browser**
+
+      phpMyAdmin is the classic web interface for MySQL and MariaDB. This app ships it together with its own MariaDB server, so you have a database you can use straight away.
+
+      **What you can do:**
+      - Create databases, tables, columns, indexes and relations
+      - Browse, search, insert and edit rows
+      - Run SQL queries with syntax highlighting, bookmarks and history
+      - Import and export SQL, CSV and other formats (uploads up to 512 MB)
+      - Manage MariaDB user accounts and their privileges
+
+      **Ready to use:** sign in as `root` with the password shown when you open the app. The databases are stored in the app's own folder.
+  tips:
+    before_install:
+      en_us: |
+        **Signing in:** open the app and sign in as `root` with the password Maison shows (also in the tile menu under **Credentials**). It is the password of the bundled MariaDB server's `root` account.
+
+        **Changing it:** change it in phpMyAdmin under **User accounts**, for both `root@%` and `root@localhost`. The password Maison shows is only the initial one.
+
+        **Extended features** (bookmarks, query history, relations designer): on first sign-in phpMyAdmin notes that its configuration storage is not configured. Click **Find out why**, then **Create**: it sets it up in a `phpmyadmin` database in one click.
+
+        **Your data** is stored in `/DATA/AppData/phpmyadmin/db`.
+
+x-compose-app:
+  schema_version: 2
+  version: "5.2.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: phpmyadmin, name: phpmyadmin, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: phpmyadmin
+  title:
+    en_us: phpMyAdmin
+  tagline:
+    en_us: Web interface for MySQL and MariaDB, with its own MariaDB server
+  description:
+    en_us: |
+      **Manage MariaDB databases from your browser**
+
+      phpMyAdmin is the classic web interface for MySQL and MariaDB. This app ships it together with its own MariaDB server, so you have a database you can use straight away.
+
+      **What you can do:**
+      - Create databases, tables, columns, indexes and relations
+      - Browse, search, insert and edit rows
+      - Run SQL queries with syntax highlighting, bookmarks and history
+      - Import and export SQL, CSV and other formats (uploads up to 512 MB)
+      - Manage MariaDB user accounts and their privileges
+
+      **Ready to use:** sign in as `root` with the password shown when you open the app. The databases are stored in the app's own folder.
+  developer: phpMyAdmin
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: |
+      **Signing in:** open the app and sign in as `root` with the password Maison shows (also in the tile menu under **Credentials**). It is the password of the bundled MariaDB server's `root` account.
+
+      **Changing it:** change it in phpMyAdmin under **User accounts**, for both `root@%` and `root@localhost`. The password Maison shows is only the initial one.
+
+      **Extended features** (bookmarks, query history, relations designer): on first sign-in phpMyAdmin notes that its configuration storage is not configured. Click **Find out why**, then **Create**: it sets it up in a `phpmyadmin` database in one click.
+
+      **Your data** is stored in `/DATA/AppData/phpmyadmin/db`.
+  # One secret per purpose: the login password is never the cookie key.
+  secrets:
+    PHPMYADMIN_ROOT_PASSWORD: password:24
+    PMA_BLOWFISH_SECRET: alnum:32
+  credentials:
+    - label:
+        en_us: MariaDB root
+      username: root
+      password: ${PHPMYADMIN_ROOT_PASSWORD}
+      note:
+        en_us: The initial password of the MariaDB root account. If you change it in phpMyAdmin, this one stops working.
+  # No `folders`: phpmyadmin-db starts as root and its image hands
+  # /DATA/AppData/$AppID/db to its own user; phpmyadmin mounts nothing.
+
