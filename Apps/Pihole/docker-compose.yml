@@ -1,0 +1,167 @@
+name: pihole
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pihole:
+    image: pihole/pihole:2026.11.0
+    container_name: pihole
+    # Shown as the server name in the web interface (else the container id).
+    hostname: pihole
+    restart: unless-stopped
+    # The image starts as root and its DNS/web server (pihole-FTL) drops to the image's own
+    # `pihole` user; it only touches its own app folder. No capabilities are added: they are
+    # needed only for the DHCP server (NET_ADMIN) and for setting the host clock (SYS_TIME),
+    # and neither is used here.
+    networks:
+      - pcs
+    # Web interface and API, reached through the box's proxy.
+    expose:
+      - "80"
+    # Plain DNS (53/tcp+udp) is not published: on most boxes the port is taken by the host's
+    # own resolver or unreachable behind NAT, and on a public address it would be an open
+    # resolver. Devices use DNS-over-HTTPS through pihole-doh instead (see tips). To serve
+    # plain DNS to your LAN, publish it bound to the box's LAN address in the app's override:
+    # ports:
+    #   - "192.168.1.10:53:53/udp"   # DNS
+    #   - "192.168.1.10:53:53/tcp"   # DNS
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/etc-pihole:/etc/pihole
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/etc-dnsmasq.d:/etc/dnsmasq.d
+    environment:
+      TZ: $TZ
+      # The web interface password, generated per install (x-compose-app.secrets).
+      FTLCONF_webserver_api_password: ${PIHOLE_ADMIN_PASSWORD}
+      # Queries reach Pi-hole from pihole-doh and other containers, never from the
+      # internet (no port is published), so answer every source that can reach it.
+      FTLCONF_dns_listeningMode: "ALL"
+      # The container must not try to set the host clock (it has no SYS_TIME).
+      FTLCONF_ntp_sync_active: "false"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 80
+    logging: *logging
+
+  pihole-doh:
+    # DNS-over-HTTPS front end (m13253/dns-over-https) that forwards every query to Pi-hole.
+    image: satishweb/doh-server:v2.4.0-1-alpine
+    container_name: pihole-doh
+    restart: unless-stopped
+    depends_on:
+      - pihole
+    networks:
+      - pcs
+    expose:
+      - "8053"
+    environment:
+      UPSTREAM_DNS_SERVER: "udp:pihole:53"
+      DOH_HTTP_PREFIX: "/dns-query"
+      DOH_HTTP_PREFIXES: ""
+      DOH_SERVER_LISTEN: ":8053"
+      DOH_SERVER_TIMEOUT: "10"
+      DOH_SERVER_TRIES: "3"
+      DOH_SERVER_VERBOSE: "false"
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 50
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: pihole
+  store_app_id: pihole
+  webui_port: 80
+  index: /admin/
+  category: Network
+  developer: Pi-hole
+  tags: ["dns", "adblock", "privacy"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Pi-hole
+  tagline:
+    en_us: Network-wide ad blocking DNS sinkhole
+  description:
+    en_us: &description |
+      **Block ads and trackers for every device, without installing anything on them**
+
+      Pi-hole is a DNS sinkhole: it answers your devices' DNS queries and refuses to resolve the domains that serve ads, trackers and malware. Every app and browser on a device that uses it is filtered, with no client-side software.
+
+      **What you can do:**
+      - Block ads and trackers with community blocklists, or add your own allow and deny rules
+      - See which domains every device queries, and what was blocked, on a live dashboard
+      - Group clients and give each group its own lists
+      - Add local DNS records and CNAMEs for your own hosts
+
+      Your devices reach it over **DNS-over-HTTPS**, at an address of its own beside the web interface (see tips), so it works from anywhere, not only on your home network. Plain DNS on port 53 is not published.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        The password is shown when you open the app (tile menu → Credentials). Pi-hole has a single password and no username.
+
+        # Use it from your devices
+
+        Pi-hole answers **DNS-over-HTTPS** on a second address: take the app's address, replace `pihole` with `pihole-doh` in the host name, and add `/dns-query`.
+
+        - Browsers (Firefox, Chrome, Edge) accept that URL directly under *Secure DNS* / *Use secure DNS* → custom provider.
+        - Android, iOS and macOS take a DNS-over-HTTPS URL through a profile or an app such as Intra or AdGuard.
+
+        Queries arrive through the DNS-over-HTTPS front end, so the dashboard shows them under that one client.
+
+        The default blocklist (StevenBlack's hosts) is downloaded at first start. Add more under **Lists**, then run **Tools → Update Gravity**.
+
+        Plain DNS on port 53 is not published by default (see the comment in the compose file to serve it on your LAN).
+
+x-compose-app:
+  schema_version: 2
+  version: "2026.11.0"
+  id: pihole
+  routes:
+    - { service: pihole, name: pihole, upstream-port: 80, path: /admin/ }
+    - { service: pihole-doh, name: pihole-doh, upstream-port: 8053 }
+  title:
+    en_us: Pi-hole
+  tagline:
+    en_us: Network-wide ad blocking DNS sinkhole
+  description:
+    en_us: *description
+  developer: Pi-hole
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    PIHOLE_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Web interface
+      password: ${PIHOLE_ADMIN_PASSWORD}
+      change:
+        # Pi-hole re-reads FTLCONF_webserver_api_password on every start.
+        apply: env
