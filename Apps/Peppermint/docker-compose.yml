@@ -1,0 +1,254 @@
+name: peppermint
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate: the app's only route. Peppermint's own login stays behind it.
+  peppermint-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: peppermint
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: peppermint
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "peppermint-app"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: this app's own OIDC client, registered by Maison from x-compose-app.oidc
+      # and written into the app's .env. Empty on a box without SSO, where the gate
+      # protects the app with PASSWORD instead.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/peppermint/gate:/data
+    expose:
+      - 80
+    depends_on:
+      peppermint-app:
+        condition: service_started
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network because the platform routes to it; on the app's own
+      # network because that is where Peppermint lives.
+      - pcs
+      - peppermint-internal
+
+  peppermint-app:
+    # Peppermint 0.5.5. Upstream publishes only `latest` and `nightly` (no version
+    # tags), so the image is pinned by the digest of its multi-arch index
+    # (linux/amd64 + linux/arm64), the image `latest` pointed at for release 0.5.5.
+    image: pepperlabs/peppermint@sha256:d13932713561c8d69baea49820ba2d42ea145b28193b6a7e33950a05812406fd
+    container_name: peppermint-app
+    restart: unless-stopped
+    # Runs as root (the image has no USER); it writes only to its own app folder.
+    environment:
+      DB_USERNAME: peppermint
+      DB_PASSWORD: ${PEPPERMINT_DB_PASSWORD}
+      DB_HOST: peppermint-db
+      DATABASE_URL: postgresql://peppermint:${PEPPERMINT_DB_PASSWORD}@peppermint-db:5432/peppermint
+      # Signs the session JWTs (read as base64): its own generated key.
+      SECRET: ${PEPPERMINT_SECRET}
+    volumes:
+      # Ticket attachments (multer `uploads/`, relative to the API's working dir).
+      - ${DATA_ROOT:-/DATA}/AppData/peppermint/uploads:/apps/api/uploads
+    # 3000: the web client, which proxies /api/v1 to the API on 5003 inside the
+    # container, so only 3000 is routed.
+    expose:
+      - 3000
+    depends_on:
+      peppermint-db:
+        condition: service_healthy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      # App-private only: reached solely by the gate.
+      - peppermint-internal
+
+  peppermint-db:
+    image: postgres:15.20
+    container_name: peppermint-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: peppermint
+      POSTGRES_USER: peppermint
+      POSTGRES_PASSWORD: ${PEPPERMINT_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/peppermint/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U peppermint -d peppermint"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private only: a database on the shared network would answer other apps' lookups.
+      - peppermint-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  peppermint-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: peppermint-proxy
+  webui_port: 80
+  category: Business
+  developer: Pepperlabs
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  index: /
+  store_app_id: peppermint
+  title:
+    en_us: Peppermint
+  tagline:
+    en_us: Open-source help desk and ticket management
+  description:
+    en_us: |
+      Peppermint is a central hub for your help desk: a powerfully easy system for tracking,
+      prioritising and solving customer support tickets.
+
+      **Features:**
+      • Create, assign and track tickets through their status
+      • Clients, users and roles
+      • Ticket comments, file attachments and time tracking
+      • Personal notebook and todo list
+      • Email notifications and inbound email (IMAP) when you configure a mail server
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Peppermint is protected by your server account (single sign-on).
+        On a server without single sign-on, use the app password from the tile menu
+        under **Credentials**.
+
+        Behind that, Peppermint has its own login. Maison shows the administrator
+        account (`admin@admin.com` and a generated password) the first time you open
+        the app, and again from the tile menu under **Credentials**.
+x-compose-app:
+  schema_version: 2
+  version: "0.5.5"
+  id: peppermint
+  title:
+    en_us: Peppermint
+  tagline:
+    en_us: Open-source help desk and ticket management
+  description:
+    en_us: |
+      Peppermint is a central hub for your help desk: a powerfully easy system for tracking,
+      prioritising and solving customer support tickets.
+
+      **Features:**
+      • Create, assign and track tickets through their status
+      • Clients, users and roles
+      • Ticket comments, file attachments and time tracking
+      • Personal notebook and todo list
+      • Email notifications and inbound email (IMAP) when you configure a mail server
+  developer: Pepperlabs
+  category: Business
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Peppermint is protected by your server account (single sign-on).
+      On a server without single sign-on, use the app password from the tile menu
+      under **Credentials**.
+
+      Behind that, Peppermint has its own login. Maison shows the administrator
+      account (`admin@admin.com` and a generated password) the first time you open
+      the app, and again from the tile menu under **Credentials**.
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: peppermint-proxy, name: peppermint, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it and writes OIDC_* into the .env.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    PEPPERMINT_DB_PASSWORD: alnum:32
+    # JWT signing key; alphanumerics are valid base64, which is how the API reads it.
+    PEPPERMINT_SECRET: alnum:64
+    # Peppermint's administrator password, set through its own API (see steps).
+    PEPPERMINT_ADMIN_PASSWORD: alnum:20
+  credentials:
+    - label:
+        en_us: Peppermint administrator
+      username: admin@admin.com
+      password: ${PEPPERMINT_ADMIN_PASSWORD}
+      note:
+        en_us: Peppermint's own login, behind the server sign-in.
+      change:
+        apply: script
+        file: scripts/set-admin-password.sh
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the app's gate. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start.
+      change:
+        apply: env
+  steps:
+    # Peppermint seeds its administrator with a fixed, publicly documented password
+    # and offers no variable or CLI to set it. This replaces it with the generated
+    # PEPPERMINT_ADMIN_PASSWORD through Peppermint's own API (login, then
+    # /api/v1/auth/reset-password). Guarded on the data: it does nothing when the
+    # generated password already works, or when the owner has changed it since.
+    - name: set-admin-password
+      at: started
+      run: always
+      file: scripts/set-admin-password.sh
+  # Directories Maison creates and chowns before every `up`. The gate runs as 65534.
+  # uploads/ and pgdata/ belong to root-run services that create them themselves.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
