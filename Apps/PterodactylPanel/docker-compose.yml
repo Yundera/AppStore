@@ -141,7 +141,7 @@ services:
     # Cache, sessions and the job queue. Its snapshot is kept in the app folder so
     # queued jobs and sign-ins survive a restart. The entrypoint starts as root and
     # hands /data to the `redis` user.
-    image: redis:8.2.2-alpine
+    image: redis:8.12.1-alpine
     container_name: pterodactylpanel-cache
     restart: unless-stopped
     networks:
