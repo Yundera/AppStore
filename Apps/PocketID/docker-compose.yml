@@ -1,0 +1,206 @@
+name: pocketid
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pocketid:
+    image: ghcr.io/pocket-id/pocket-id:v2.19.3
+    container_name: pocketid
+    restart: unless-stopped
+    # No `user:`: the image's entrypoint starts as root only to chown /app/data to
+    # PUID:PGID, then drops to that user with su-exec before Pocket ID starts.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      # Spelled out, not ${APP_URL}: it is Pocket ID's OIDC issuer and the WebAuthn
+      # RP ID every passkey is bound to, so it can never move once users exist, and
+      # APP_URL follows the box's primary name form (dash or dot).
+      APP_URL: https://pocketid.${APP_DOMAIN}
+      # Encrypts the signing keys and secrets Pocket ID keeps in its database.
+      ENCRYPTION_KEY: ${POCKETID_ENCRYPTION_KEY}
+      # Only the router below reaches it, and the router passes one X-Forwarded-For
+      # entry: the client address the platform's proxy saw.
+      TRUST_PROXY: "true"
+      ANALYTICS_DISABLED: "true"
+      TZ: $TZ
+    expose:
+      - 1411
+    volumes:
+      # Everything Pocket ID keeps: the SQLite database (users, passkeys, OIDC
+      # clients, settings), its signing keys and uploaded logos and pictures.
+      - ${DATA_ROOT:-/DATA}/AppData/pocketid/data:/app/data
+    healthcheck:
+      test: ["CMD", "/app/pocket-id", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # App-private only: reached through the router.
+      - pocketid-internal
+
+  # The app's own router, and the only routed service. It passes everything to Pocket
+  # ID, sets the client address from the last X-Forwarded-For entry, and answers the
+  # UI's custom-logo probe with 204 instead of 404 when no custom logo is uploaded.
+  pocketid-router:
+    image: nginx:1.31.10-alpine
+    container_name: pocketid-router
+    restart: unless-stopped
+    depends_on:
+      - pocketid
+    expose:
+      - 80
+    configs:
+      - source: pocketid-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+      - pocketid-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the router and Pocket ID.
+  pocketid-internal:
+    driver: bridge
+
+configs:
+  pocketid-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$app pocketid:1411;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The UI asks for the custom logo with ?default=false and draws its built-in
+        # logo when that fails. Without a custom logo Pocket ID answers 404, which the
+        # browser logs as an error on every page; 204 makes the same fallback quietly.
+        location = /api/application-images/logo {
+          proxy_pass http://$$app;
+          proxy_intercept_errors on;
+          error_page 404 = @no_custom_logo;
+        }
+        location @no_custom_logo { return 204; }
+
+        location / { proxy_pass http://$$app; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: pocketid-router
+  webui_port: 80
+  category: Utilities
+  tags: ["security", "authentication", "oidc", "passkeys", "sso"]
+  developer: Pocket ID
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  store_app_id: pocketid
+  title:
+    en_us: Pocket ID
+  tagline:
+    en_us: Passkey sign-in for your self-hosted apps
+  description:
+    en_us: &description |
+      Pocket ID is a simple OpenID Connect (OIDC) provider. Your users sign in with passkeys - a fingerprint, a face scan or a security key - instead of passwords, and every app that supports OIDC can use Pocket ID as its login.
+
+      **Key features:**
+      • Passwordless sign-in with passkeys (WebAuthn)
+      • Standard OIDC provider for any app that offers "Sign in with OpenID Connect"
+      • Users, user groups and per-client access restrictions
+      • Custom claims, audit log and sign-in notifications
+      • Login codes as a fallback when a user has no passkey at hand
+
+      Everything is stored on your server, under the app's own folder.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First visit:** open Pocket ID and go to `/setup` (for example `https://pocketid.<your domain>/setup`) to create the administrator account. Only the very first account can be created there; afterwards new users are added by the administrator, as public sign-up is off.
+        -----------------------------
+        **Add a passkey:** after creating the account, open **My Account** and add a passkey. Passkeys are bound to the address `https://pocketid.<your domain>` (with a dot), which is also the OIDC issuer URL your apps use - open Pocket ID at that address when you register or use a passkey.
+        -----------------------------
+        **Lost your passkey?** An administrator can create a one-time login code for any user under **Users**.
+x-compose-app:
+  schema_version: 2
+  version: "2.19.3"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: pocketid-router, name: pocketid, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: pocketid
+  title:
+    en_us: Pocket ID
+  tagline:
+    en_us: Passkey sign-in for your self-hosted apps
+  description:
+    en_us: *description
+  developer: Pocket ID
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  folders:
+    # The image chowns it at start too; declared so it exists with the right owner.
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+      mode: "0700"
+  secrets:
+    # Pocket ID's ENCRYPTION_KEY (upstream: `openssl rand -base64 32`).
+    POCKETID_ENCRYPTION_KEY: base64:32
