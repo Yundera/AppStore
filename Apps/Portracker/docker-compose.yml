@@ -1,0 +1,149 @@
+name: portracker
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  portracker:
+    image: mostafawahied/portracker:1.3.18
+    container_name: portracker
+    restart: unless-stopped
+    # Root (the image sets no USER); it writes only its own app folder. See rationale.md.
+    # Upstream's pid: host / SYS_PTRACE / SYS_ADMIN / apparmor:unconfined are deliberately
+    # left out: ports are discovered from Docker, through the read-only proxy below.
+    cpu_shares: 90
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    expose:
+      - 4999
+    environment:
+      PORT: "4999"
+      DATABASE_PATH: /data/portracker.db
+      # Portracker's own login, on as shipped: the first visit opens its setup wizard,
+      # which creates the single admin account; setup is refused once it exists.
+      ENABLE_AUTH: "true"
+      SESSION_SECRET: ${PORTRACKER_SESSION_SECRET}
+      # Docker is reached only through the read-only API proxy, never the raw socket.
+      DOCKER_HOST: tcp://portracker-docker-proxy:2375
+      TZ: $TZ
+    volumes:
+      # SQLite database and the peer-key encryption key (peer-keys.key) beside it.
+      - ${DATA_ROOT:-/DATA}/AppData/portracker/data:/data
+    depends_on:
+      - portracker-docker-proxy
+    networks:
+      - pcs
+      - portracker-internal
+
+  # Read-only Docker API for Portracker: GET/HEAD on containers, images, networks and
+  # info only (POST=0), on the app's own network. It is the only holder of the socket.
+  portracker-docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    container_name: portracker-docker-proxy
+    restart: unless-stopped
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    expose:
+      - 2375
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      INFO: "1"
+      NETWORKS: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - portracker-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  portracker-internal:
+    internal: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: portracker
+  webui_port: 4999
+  index: /
+  store_app_id: portracker
+  category: Network
+  tags: ["network", "docker", "monitoring"]
+  developer: Mostafa Wahied
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Portracker
+  tagline:
+    en_us: &tagline Live map of the ports your services use
+  description:
+    en_us: &description |
+      Portracker discovers the services running on this PCS and maps the ports they
+      use, live: every Docker container with its published host ports and its internal,
+      unpublished ports, grouped by compose project, with health and quick links. It
+      helps spot port conflicts before a deployment fails, can generate a free port, and
+      can show other Portracker instances as peers so several servers appear on one
+      dashboard.
+
+      **How it runs here:** Portracker reads Docker through a read-only API proxy
+      (containers, images, networks and system info; no write calls), which is the only
+      part of the app that holds the Docker socket. It is not given the host's process
+      namespace, so listeners started directly on the host outside Docker are not
+      listed. Its data (the SQLite database) is kept in the app folder.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First visit: create the admin account.** Portracker's login is on. The first
+        time you open it, its setup wizard asks you to choose the administrator's
+        username and password. Do this right after installing: after that account
+        exists the wizard is closed, and every visit asks for that login.
+
+        **Peers.** To add another Portracker as a peer, use its full URL and, if its
+        login is on, an API key generated in that instance's account menu → API Key.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.3.18"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: portracker, name: portracker, upstream-port: 4999 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: portracker
+  title:
+    en_us: Portracker
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Mostafa Wahied
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
+  secrets:
+    PORTRACKER_SESSION_SECRET: alnum:64
