@@ -1,0 +1,334 @@
+name: tianji
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The app's own router: the only routed service. Tianji's ingestion endpoints are
+  # called by other sites and servers that cannot sign in (the tracker script and the
+  # events it sends, the server-status reporter, telemetry pixels, push monitors), so
+  # exactly those paths go straight to Tianji; everything else, the dashboard
+  # included, goes through the AppShield gate.
+  tianji-router:
+    image: nginx:1.31.10-alpine
+    container_name: tianji-router
+    restart: unless-stopped
+    depends_on:
+      - tianji-gate
+      - tianji-app
+    expose:
+      - 80
+    configs:
+      - source: tianji-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+      - tianji-internal
+
+  # The login gate. Tianji's database migration seeds an `admin` account with the
+  # well-known password `admin`, and Tianji has no setting to change it, so the
+  # dashboard sits behind the platform SSO.
+  tianji-gate:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: tianji
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: tianji
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "tianji-app"
+      BACKEND_PORT: "12345"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate protects the app
+      # with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/tianji/gate:/data
+    expose:
+      - 80
+    depends_on:
+      tianji-app:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On the shared network to be reached by back-channel logout, and on the app's
+      # own network, where the router and the backend live.
+      - pcs
+      - tianji-internal
+
+  tianji-db:
+    image: postgres:15.17-alpine
+    container_name: tianji-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tianji
+      POSTGRES_USER: tianji
+      POSTGRES_PASSWORD: ${TIANJI_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/tianji/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tianji -d tianji"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private only: reached solely by tianji-app.
+      - tianji-internal
+
+  tianji-app:
+    image: moonrailgun/tianji:2.2.2
+    container_name: tianji-app
+    restart: unless-stopped
+    # The image runs as root; all its state is in Postgres, it writes no bind mount.
+    depends_on:
+      tianji-db:
+        condition: service_healthy
+    expose:
+      - 12345
+    environment:
+      DATABASE_URL: postgresql://tianji:${TIANJI_DB_PASSWORD}@tianji-db:5432/tianji
+      # Signs Tianji's session tokens; generated once and kept in .env.
+      JWT_SECRET: ${TIANJI_JWT_SECRET}
+      PUBLIC_URL: ${APP_URL:-https://tianji-${APP_DOMAIN}}
+      ALLOW_REGISTER: "false"
+      ALLOW_OPENAPI: "true"
+      # No anonymous usage reports to the Tianji project.
+      DISABLE_ANONYMOUS_TELEMETRY: "true"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private only: reached by the gate and, for the ingestion paths, the router.
+      - tianji-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  tianji-internal:
+    driver: bridge
+
+configs:
+  tianji-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge. Tianji reads it for visitor geo.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+      # A tRPC "no user" answer, batched or not (see /trpc/user.info below).
+      map $$arg_batch $$no_user { "1" '[{"result":{"data":null}}]'; default '{"result":{"data":null}}'; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate tianji:80;
+        set $$app tianji-app:12345;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Public ingestion, straight to Tianji (no dashboard, no data read-back):
+        # the website tracker script and the events it posts,
+        location = /tracker.js { limit_except GET { deny all; } proxy_pass http://$$app; }
+        location = /api/website/send { proxy_pass http://$$app; }
+        location = /api/website/batch { proxy_pass http://$$app; }
+        # application (mobile/desktop) analytics events,
+        location = /api/application/send { proxy_pass http://$$app; }
+        location = /api/application/batch { proxy_pass http://$$app; }
+        # the server-status reporter and its install script,
+        location = /serverStatus/report { proxy_pass http://$$app; }
+        location ~ ^/serverStatus/[A-Za-z0-9_-]+/install\.sh$$ { proxy_pass http://$$app; }
+        # telemetry pixels and badges, push-monitor heartbeats, and short links.
+        location /telemetry/ { limit_except GET { deny all; } proxy_pass http://$$app; }
+        location /api/push/ { proxy_pass http://$$app; }
+
+        location /s/ { limit_except GET { deny all; } proxy_pass http://$$app; }
+
+        # Tianji's client asks who is signed in on every load and has no handler for
+        # the 401 a signed-out visitor gets, so its login page logs an "Uncaught (in
+        # promise)" error. Answer that one 401 as "no user", which the client handles.
+        location = /trpc/user.info {
+          proxy_pass http://$$gate;
+          proxy_intercept_errors on;
+          error_page 401 = @no_user;
+        }
+        location @no_user { default_type application/json; return 200 $$no_user; }
+
+        # Everything else, including the gate's own /AppShield/ endpoints: through the gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: tianji-router
+  webui_port: 80
+  category: Analytics
+  tags: ["analytics", "uptime", "monitoring"]
+  developer: msgbyte
+  store_app_id: tianji
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  title:
+    en_us: Tianji
+  tagline:
+    en_us: Website analytics, uptime monitoring and server status in one app
+  description:
+    en_us: &description |
+      **Website analytics + uptime monitor + server status, all in one**
+
+      Tianji brings together the lightweight monitoring most sites need, instead of a
+      separate tool for each: privacy-friendly website analytics (a Google Analytics /
+      Umami alternative), uptime monitors with notifications, and live server status
+      reported by a small agent. It also collects telemetry from apps you distribute and
+      can host public status pages.
+
+      **Key features:**
+      - Website analytics: page views, visitors, referrers, devices and countries, no cookies
+      - Uptime monitors: HTTP, ping, TCP, DNS, push heartbeats and more, with alerts
+      - Server status: CPU, memory, disk and network from the Tianji reporter
+      - Telemetry, surveys and feeds for your own applications
+      - Dashboards, workspaces and team members
+
+      **Sign-in:** the dashboard is protected by your server account (single sign-on);
+      Tianji then asks for its own login, `admin` / `admin` on first start. Change that
+      password right away. The tracker script and the reporter endpoints stay public so
+      that your sites and servers can send data.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** Tianji is protected by your server account (single sign-on). On a
+        server without single sign-on, use the app password Maison shows on first open
+        (also in the tile menu under **Credentials**).
+
+        **First run:** past the sign-in, Tianji shows its own login. Its first account is
+        `admin` with password `admin`, created by Tianji itself. Sign in, then open the
+        account menu (bottom left) → **Profile** → **Change Password** and set your own.
+
+        **Tracking a website:** add it under **Website**, then copy the tracking code it
+        shows into your site. The tracker script, event collection, server reporter,
+        telemetry, push-monitor and short-link endpoints are public on purpose; the
+        dashboard is not. Status pages, surveys and the OpenAPI stay behind the sign-in.
+
+x-compose-app:
+  schema_version: 2
+  id: tianji
+  version: "2.2.2"
+  # The gate's OIDC client: Maison registers it with these paths on every address
+  # of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into
+  # the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  # How the app is reached, stated without a domain or a proxy. The first route is the web UI.
+  routes:
+    - { service: tianji-router, name: tianji, upstream-port: 80 }
+  # Maison reads x-compose-app only: x-casaos is kept for CasaOS and older Maison, and must match.
+  title:
+    en_us: Tianji
+  tagline:
+    en_us: Website analytics, uptime monitoring and server status in one app
+  description:
+    en_us: *description
+  developer: msgbyte
+  category: Analytics
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to the gate in front of Tianji. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable. Tianji's own login (admin / admin until you change it) comes after.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # The Postgres role password.
+    TIANJI_DB_PASSWORD: alnum:32
+    # Tianji's JWT signing key (and, hashed, its Auth.js secret).
+    TIANJI_JWT_SECRET: hex:32
+  # Directories Maison creates and chowns before every `up`. Only the gate runs as a
+  # non-root user; postgres hands pgdata to its own user.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
