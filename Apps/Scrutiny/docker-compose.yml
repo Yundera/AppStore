@@ -1,0 +1,195 @@
+name: scrutiny
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield gate: Scrutiny has no login of its own, so every request goes
+  # through this sidecar (platform SSO, or the generated password without SSO).
+  scrutiny:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: scrutiny
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: scrutiny
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "scrutiny-backend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers from
+      # x-compose-app.oidc below and writes into the app's .env. Where the box
+      # has no SSO they stay empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/scrutiny/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - scrutiny-backend
+    cpu_shares: 80
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    logging: *logging
+    networks:
+      - pcs
+      - scrutiny-internal
+
+  # Omnibus image: web UI + API (8080), its InfluxDB (8086, in-container only)
+  # and the S.M.A.R.T. collector (runs once at start, then daily by cron).
+  scrutiny-backend:
+    image: ghcr.io/analogj/scrutiny:v0.10.0-omnibus
+    container_name: scrutiny-backend
+    hostname: scrutiny-backend
+    restart: unless-stopped
+    # smartctl needs raw access to every disk of the host, whatever its device
+    # names are (sda, vda, nvme0, ...). Justified in rationale.md.
+    privileged: true
+    environment:
+      TZ: $TZ
+      # s6-overlay gives the init scripts 5 s by default; on a slow first boot
+      # 50-cron-config overran it, the s6 transaction aborted and the web/API
+      # and InfluxDB never started while the container stayed "running".
+      # 0 = no timeout.
+      S6_CMD_WAIT_FOR_SERVICES_MAXTIME: "0"
+      # InfluxDB is onboarded on first start with these; generated per app
+      # instead of upstream's built-in defaults.
+      SCRUTINY_WEB_INFLUXDB_TOKEN: "${SCRUTINY_INFLUXDB_TOKEN}"
+      SCRUTINY_WEB_INFLUXDB_INIT_PASSWORD: "${SCRUTINY_INFLUXDB_PASSWORD}"
+    volumes:
+      # scrutiny.yaml and the SQLite device database (scrutiny.db)
+      - ${DATA_ROOT:-/DATA}/AppData/scrutiny/config:/opt/scrutiny/config
+      # S.M.A.R.T. history (InfluxDB bolt + engine)
+      - ${DATA_ROOT:-/DATA}/AppData/scrutiny/influxdb:/opt/scrutiny/influxdb
+      # Read-only device metadata (serials, WWNs) so disks keep their identity.
+      - /run/udev:/run/udev:ro
+    expose:
+      - 8080
+    cpu_shares: 50
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    logging: *logging
+    networks:
+      # Reached only by its gate: never on the shared network.
+      - scrutiny-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  scrutiny-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: scrutiny
+  webui_port: 80
+  index: /
+  scheme: https
+  store_app_id: scrutiny
+  category: Utilities
+  developer: AnalogJ
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Scrutiny
+  tagline:
+    en_us: Hard drive S.M.A.R.T. health monitoring with history and failure prediction
+  description:
+    en_us: |
+      Scrutiny watches the health of your server's hard drives and SSDs. It reads every disk's S.M.A.R.T. data with smartctl, keeps the history, and compares each attribute with real-world failure rates (Backblaze data) instead of only the manufacturer's thresholds, so a failing drive shows up before it fails.
+
+      The dashboard lists each disk with its status, temperature, power-on time and capacity, and a detail page per disk shows every attribute and how it changed. Disks are scanned when the app starts and then once a day.
+
+      Scrutiny needs direct access to the server's disks: it runs privileged and reads the host's /run/udev read-only. It does not mount or read any of your files. The page is protected by the server's sign-in.
+  tips:
+    before_install:
+      en_us: |
+        Scrutiny scans the disks once when it starts and then every day at midnight; the dashboard fills in after the first scan (about a minute).
+
+        It runs **privileged** to read S.M.A.R.T. data from the disks, and mounts the host's `/run/udev` read-only. It does not touch your files.
+
+        On a virtual machine the virtual disks usually report no S.M.A.R.T. data, so they may show as failed or without attributes.
+
+x-compose-app:
+  schema_version: 2
+  id: scrutiny
+  version: "0.10.0"
+  title:
+    en_us: Scrutiny
+  tagline:
+    en_us: Hard drive S.M.A.R.T. health monitoring with history and failure prediction
+  description:
+    en_us: |
+      Scrutiny watches the health of your server's hard drives and SSDs. It reads every disk's S.M.A.R.T. data with smartctl, keeps the history, and compares each attribute with real-world failure rates (Backblaze data) instead of only the manufacturer's thresholds, so a failing drive shows up before it fails.
+
+      The dashboard lists each disk with its status, temperature, power-on time and capacity, and a detail page per disk shows every attribute and how it changed. Disks are scanned when the app starts and then once a day.
+
+      Scrutiny needs direct access to the server's disks: it runs privileged and reads the host's /run/udev read-only. It does not mount or read any of your files. The page is protected by the server's sign-in.
+  developer: AnalogJ
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  # Host-level: raw access to the box's disks.
+  audience: technical
+  tips:
+    en_us: |
+      Scrutiny scans the disks once when it starts and then every day at midnight; the dashboard fills in after the first scan (about a minute).
+
+      It runs **privileged** to read S.M.A.R.T. data from the disks, and mounts the host's `/run/udev` read-only. It does not touch your files.
+
+      On a virtual machine the virtual disks usually report no S.M.A.R.T. data, so they may show as failed or without attributes.
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: scrutiny, name: scrutiny, upstream-port: 80 }
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Internal to the backend container; nobody types them.
+    SCRUTINY_INFLUXDB_TOKEN: alnum:48
+    SCRUTINY_INFLUXDB_PASSWORD: alnum:32
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to Scrutiny. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      prompt: false
+      change:
+        apply: env
+  folders:
+    - path: /DATA/AppData/scrutiny/gate
+      user: "65534"
+      group: "65534"
