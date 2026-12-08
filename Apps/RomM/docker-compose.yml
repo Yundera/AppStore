@@ -1,0 +1,205 @@
+name: romm
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  romm:
+    # Multi-arch (amd64, arm64). The image runs as root under s6: nginx, gunicorn,
+    # the task workers and an internal Valkey (Redis) all live in this container.
+    # It only touches its own app folder (see rationale.md).
+    image: rommapp/romm:5.5.1
+    container_name: romm
+    restart: unless-stopped
+    networks:
+      - romm-internal
+      - pcs
+    expose:
+      - "8080"
+    environment:
+      TZ: $TZ
+      ROMM_BASE_URL: ${APP_URL:-https://romm-${APP_DOMAIN}}
+      DB_HOST: romm-db
+      DB_PORT: 3306
+      DB_NAME: romm
+      DB_USER: romm
+      DB_PASSWD: $ROMM_DB_PASSWORD
+      ROMM_AUTH_SECRET_KEY: $ROMM_AUTH_SECRET_KEY
+      # Hasheous needs no account: it matches ROMs by hash to name them.
+      HASHEOUS_API_ENABLED: "true"
+      # Optional metadata providers: each needs an account of the user's own,
+      # asked for at install (x-compose-app.inputs) and empty unless filled in.
+      SCREENSCRAPER_USER: ${SCREENSCRAPER_USER:-}
+      SCREENSCRAPER_PASSWORD: ${SCREENSCRAPER_PASSWORD:-}
+      RETROACHIEVEMENTS_API_KEY: ${RETROACHIEVEMENTS_API_KEY:-}
+      STEAMGRIDDB_API_KEY: ${STEAMGRIDDB_API_KEY:-}
+      IGDB_CLIENT_ID: ${IGDB_CLIENT_ID:-}
+      IGDB_CLIENT_SECRET: ${IGDB_CLIENT_SECRET:-}
+      # Pick up ROMs copied straight into the library folder.
+      ENABLE_RESCAN_ON_FILESYSTEM_CHANGE: "true"
+    volumes:
+      # The image declares /romm and /redis-data as VOLUMEs: every stateful
+      # subfolder is bound here so none of it lands in an anonymous volume.
+      # Your games: roms/<platform>/… (and bios/<platform>/…).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/library:/romm/library
+      # Covers, screenshots and other metadata fetched for the library.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/resources:/romm/resources
+      # Uploaded saves, states, screenshots and user avatars.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/assets:/romm/assets
+      # config.yml (platform bindings, exclusions).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/romm/config
+      # Sync folder (device sync and its SSH keys, when enabled).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/sync:/romm/sync
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/logs:/romm/logs
+      # The internal Valkey's snapshots (task queue and caches).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/redis-data:/redis-data
+    depends_on:
+      romm-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          # Scans hash ROM files and resize artwork.
+          memory: 1536M
+    cpu_shares: 80
+    logging: *logging
+
+  romm-db:
+    image: mariadb:11.8.10
+    container_name: romm-db
+    restart: unless-stopped
+    networks:
+      - romm-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/mysql
+    environment:
+      MARIADB_ROOT_PASSWORD: $ROMM_DB_ROOT_PASSWORD
+      MARIADB_DATABASE: romm
+      MARIADB_USER: romm
+      MARIADB_PASSWORD: $ROMM_DB_PASSWORD
+      MARIADB_AUTO_UPGRADE: 1
+      MARIADB_DISABLE_UPGRADE_BACKUP: 1
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  romm-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  category: Gaming
+  developer: RomM
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  tagline:
+    en_us: Organize, enrich and play your retro game collection
+  title:
+    en_us: RomM
+  store_app_id: romm
+  main: romm
+  webui_port: 8080
+  description:
+    en_us: &description |
+      **A beautiful home for your retro game collection**
+
+      RomM (ROM Manager) scans your ROM files, identifies them and turns them into a browsable library with covers, descriptions and screenshots, across more than 400 platforms. Play many of them right in the browser.
+
+      **What you can do:**
+      - Upload games from the browser, or copy them into the library folder and let RomM pick them up
+      - Get names, covers and artwork automatically (Hasheous is on by default; ScreenScraper, RetroAchievements, SteamGridDB and IGDB are optional)
+      - Play in the browser with EmulatorJS and Ruffle, with saves and states kept on the server
+      - Organize with collections, favourites, filters and search
+      - Share with family and friends: invite users as viewers, editors or admins
+
+      **Private by default:** the first visit creates the administrator account, and after that every page needs a login. Your games are stored in the app's own folder, `/DATA/AppData/romm/library`.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First visit:** open RomM right after installing. Its setup wizard asks you to create the administrator account, and whoever opens it first owns it. After that, everyone needs to sign in, and new users only join through an invitation from an admin (**Administration > Users**).
+
+        **Adding games:** upload them from the web UI (**Upload** in the menu), or copy them into `/DATA/AppData/romm/library/roms/<platform>/`, for example `roms/snes/` or `roms/gba/`. BIOS files go in `library/bios/<platform>/`. Then run a scan from the **Scan** page. Folder names follow RomM's platform slugs, see https://docs.romm.app/latest/Getting-Started/Folder-Structure/.
+
+        **Better metadata (optional):** Hasheous works without an account. For richer artwork, RomM can also use ScreenScraper, RetroAchievements, SteamGridDB or IGDB, each with an account of your own. The install dialog asks for their keys, and all of them can be left empty. See https://docs.romm.app/latest/Getting-Started/Metadata-Providers/.
+
+x-compose-app:
+  schema_version: 2
+  version: "5.5.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: romm, name: romm, upstream-port: 8080 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: romm
+  title:
+    en_us: RomM
+  tagline:
+    en_us: Organize, enrich and play your retro game collection
+  description:
+    en_us: *description
+  developer: RomM
+  category: Gaming
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  resources:
+    recommended:
+      memory: 2G
+  # One secret per purpose. RomM has no login to seed: its setup wizard creates
+  # the administrator on first visit (see tips).
+  secrets:
+    ROMM_AUTH_SECRET_KEY: hex:32
+    ROMM_DB_PASSWORD: alnum:32
+    ROMM_DB_ROOT_PASSWORD: alnum:32
+  # Optional: accounts on metadata providers make covers and artwork richer.
+  # RomM works without them (Hasheous needs no account), so none is required.
+  inputs:
+    - env: SCREENSCRAPER_USER
+      label: { en_us: "ScreenScraper username (optional)" }
+      required: false
+    - env: SCREENSCRAPER_PASSWORD
+      label: { en_us: "ScreenScraper password (optional)" }
+      required: false
+      secret: true
+    - env: RETROACHIEVEMENTS_API_KEY
+      label: { en_us: "RetroAchievements API key (optional)" }
+      required: false
+      secret: true
+    - env: STEAMGRIDDB_API_KEY
+      label: { en_us: "SteamGridDB API key (optional)" }
+      required: false
+      secret: true
+    - env: IGDB_CLIENT_ID
+      label: { en_us: "IGDB (Twitch) client ID (optional)" }
+      required: false
+    - env: IGDB_CLIENT_SECRET
+      label: { en_us: "IGDB (Twitch) client secret (optional)" }
+      required: false
+      secret: true
