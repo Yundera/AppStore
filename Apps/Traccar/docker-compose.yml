@@ -1,0 +1,187 @@
+name: traccar
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  traccar:
+    image: traccar/traccar:6.18.1-alpine
+    container_name: traccar
+    hostname: traccar
+    restart: unless-stopped
+    networks:
+      - pcs
+    expose:
+      - "8082" # web UI and API (route `traccar`)
+      - "5055" # OsmAnd protocol over HTTP, used by the Traccar Client phone app (route `traccar-osmand`)
+    # Device protocols: GPS trackers dial the server directly over raw TCP/UDP, one port per
+    # protocol, so they cannot go through the HTTP proxy. Traccar's HTTP-based device
+    # protocols in this range are left unpublished on purpose (5028 mta6, 5055 osmand,
+    # 5059 piligrim, 5099 pathaway, 5139 dmthttp, 5144 owntracks, 5149 flespi); OsmAnd is
+    # served over HTTPS by its own route instead.
+    ports:
+      - "5001-5027:5001-5027/tcp"
+      - "5001-5027:5001-5027/udp"
+      - "5029-5054:5029-5054/tcp"
+      - "5029-5054:5029-5054/udp"
+      - "5056-5058:5056-5058/tcp"
+      - "5056-5058:5056-5058/udp"
+      - "5060-5098:5060-5098/tcp"
+      - "5060-5098:5060-5098/udp"
+      - "5100-5138:5100-5138/tcp"
+      - "5100-5138:5100-5138/udp"
+      - "5140-5143:5140-5143/tcp"
+      - "5140-5143:5140-5143/udp"
+      - "5145-5148:5145-5148/tcp"
+      - "5145-5148:5145-5148/udp"
+      - "5150:5150/tcp"
+      - "5150:5150/udp"
+    volumes:
+      # The image's conf/traccar.xml is kept (H2 database under ./data); settings come from
+      # the environment below.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/opt/traccar/data
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/media:/opt/traccar/media
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/logs:/opt/traccar/logs
+    environment:
+      TZ: $TZ
+      CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
+      # web.url: the address Traccar puts in the links it sends (emails, shared devices).
+      WEB_URL: ${APP_URL:-https://traccar-${APP_DOMAIN}}
+      # web.showStackTraces: API errors return the message only, not Java stack traces.
+      WEB_SHOW_STACK_TRACES: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8082/api/health || exit 1"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: traccar
+  webui_port: 8082
+  category: Utilities
+  developer: Traccar
+  store_app_id: traccar
+  tags: ["gps", "tracking", "fleet", "needs-public-ip"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Traccar
+  tagline:
+    en_us: Open-source GPS tracking server for phones, trackers and vehicles
+  description:
+    en_us: |
+      **Self-hosted GPS tracking for your phones, trackers and vehicles**
+
+      Traccar is an open-source GPS tracking server. It receives positions from more than 200 GPS
+      tracker protocols and from phones running the Traccar Client app, and shows them live on a
+      map with history, reports, geofences and notifications.
+
+      **Key features:**
+      - Live map of all your devices, with route replay
+      - Trips, stops, summary and event reports, exportable to spreadsheets
+      - Geofences, speed limits and alarms with notifications
+      - Users, groups and per-device sharing
+      - Works with most commercial GPS trackers and with the free Traccar Client phone app
+
+      **Network:** trackers connect straight to the box on ports 5001-5150 (TCP and UDP), so the
+      app needs a public IP address. Phones using Traccar Client report over HTTPS and work
+      everywhere.
+  tips:
+    before_install:
+      en_us: |
+        **Getting started**
+
+        1. Open Traccar. On the first visit, choose **Register** and create your account: the
+           first account becomes the administrator. Registration is closed after that, so
+           nobody else can sign up; add more users from **Settings > Users**.
+        2. Add a device in Traccar with a unique **Identifier** (for a tracker, usually its IMEI).
+
+        **Phones (Traccar Client app):** set the app's server URL to
+        `${ROUTE_TRACCAR_OSMAND_URL:-https://traccar-osmand-${APP_DOMAIN}}` and its device
+        identifier to the one you entered in Traccar.
+
+        **GPS trackers:** point the tracker at this box's public IP address, on the port of its
+        protocol (5001-5150, listed at https://www.traccar.org/devices/). Trackers need the box
+        to be reachable from the internet.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  version: "6.18.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI; the second carries the Traccar
+  # Client phone app (OsmAnd protocol: plain HTTP inside, HTTPS outside).
+  routes:
+    - { service: traccar, name: traccar, upstream-port: 8082 }
+    - { service: traccar, name: traccar-osmand, upstream-port: 5055 }
+  # Trackers dial the published device ports from the internet.
+  requires: [public-ip]
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: traccar
+  title:
+    en_us: Traccar
+  tagline:
+    en_us: Open-source GPS tracking server for phones, trackers and vehicles
+  description:
+    en_us: |
+      **Self-hosted GPS tracking for your phones, trackers and vehicles**
+
+      Traccar is an open-source GPS tracking server. It receives positions from more than 200 GPS
+      tracker protocols and from phones running the Traccar Client app, and shows them live on a
+      map with history, reports, geofences and notifications.
+
+      **Key features:**
+      - Live map of all your devices, with route replay
+      - Trips, stops, summary and event reports, exportable to spreadsheets
+      - Geofences, speed limits and alarms with notifications
+      - Users, groups and per-device sharing
+      - Works with most commercial GPS trackers and with the free Traccar Client phone app
+
+      **Network:** trackers connect straight to the box on ports 5001-5150 (TCP and UDP), so the
+      app needs a public IP address. Phones using Traccar Client report over HTTPS and work
+      everywhere.
+  developer: Traccar
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Getting started**
+
+      1. Open Traccar. On the first visit, choose **Register** and create your account: the
+         first account becomes the administrator. Registration is closed after that, so
+         nobody else can sign up; add more users from **Settings > Users**.
+      2. Add a device in Traccar with a unique **Identifier** (for a tracker, usually its IMEI).
+
+      **Phones (Traccar Client app):** set the app's server URL to
+      `${ROUTE_TRACCAR_OSMAND_URL:-https://traccar-osmand-${APP_DOMAIN}}` and its device
+      identifier to the one you entered in Traccar.
+
+      **GPS trackers:** point the tracker at this box's public IP address, on the port of its
+      protocol (5001-5150, listed at https://www.traccar.org/devices/). Trackers need the box
+      to be reachable from the internet.
