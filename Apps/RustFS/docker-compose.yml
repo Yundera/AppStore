@@ -1,0 +1,143 @@
+name: rustfs
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  rustfs:
+    # 1.0.6, not 1.0.7: the console bundled in 1.0.7 calls an admin v4 endpoint
+    # (/rustfs/admin/v4/account/permissions) that the 1.0.7 server does not have, and every
+    # sign-in logs two HTTP 426 errors. The 1.0.6 console predates that call.
+    image: rustfs/rustfs:1.0.6
+    container_name: rustfs
+    restart: unless-stopped
+    # The image needs no root: it runs as the box user and writes only its two folders below.
+    user: "$PUID:$PGID"
+    environment:
+      TZ: $TZ
+      # The root account. RustFS reads both on every start, so a change made from the
+      # app's Security tab in Maison takes effect on the next start.
+      RUSTFS_ACCESS_KEY: admin
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+    expose:
+      - "9001" # web console
+      - "9000" # S3 API (every request is signed with an access key)
+    volumes:
+      # Buckets, objects and RustFS's own state (.rustfs.sys: users, policies, config).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data
+      # RustFS's own log files (RUSTFS_OBS_LOG_DIRECTORY in the image).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/logs:/logs
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: rustfs
+  store_app_id: rustfs
+  webui_port: 9001
+  index: /rustfs/console/
+  category: Cloud
+  developer: RustFS
+  tags: ["storage", "s3", "object-storage", "developer"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: RustFS
+  tagline:
+    en_us: Fast S3-compatible object storage, written in Rust
+  description:
+    en_us: &description |
+      **Your own S3-compatible object storage**
+
+      RustFS is a high-performance object storage server written in Rust, open source under the Apache 2.0 licence. It speaks the Amazon S3 API, so any tool, backup program or application that can write to S3 can store its data on your box instead.
+
+      **What you can do:**
+      - Create buckets and upload, browse and download objects in the web console
+      - Manage users, access keys and policies from the console
+      - Store the data of your scripts, backup tools (restic, rclone, Kopia, Duplicati…) and apps
+      - Point any S3 client (AWS CLI, `mc`, SDKs) at the S3 API address
+
+      The web console and the S3 API are separate addresses: the console opens from the tile, and the S3 API is at `${ROUTE_RUSTFS_API_URL:-https://rustfs-api-${APP_DOMAIN}}`. Everything is kept in the app's own folder.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        The console's root account (access key `admin`) and its secret key are shown when you open the app (tile menu → Credentials). Change the secret key from the app's Security tab in Maison: RustFS reads it again on the next start.
+
+        # Use it from an S3 client
+
+        The S3 API is at `${ROUTE_RUSTFS_API_URL:-https://rustfs-api-${APP_DOMAIN}}` (path-style addressing, region `us-east-1`). Create a separate access key for each app or backup tool in the console (Access Keys), rather than giving it the root account.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.0.6"
+  # How the app is reached; the box's routing setting decides the rest.
+  # The web console first (the tile), then the S3 API.
+  routes:
+    - { service: rustfs, name: rustfs, upstream-port: 9001, path: /rustfs/console/ }
+    - { service: rustfs, name: rustfs-api, upstream-port: 9000 }
+  id: rustfs
+  title:
+    en_us: RustFS
+  tagline:
+    en_us: Fast S3-compatible object storage, written in Rust
+  description:
+    en_us: *description
+  developer: RustFS
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # RustFS runs as $PUID:$PGID and writes both folders on first boot.
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/AppData/$AppID/logs
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    # The root secret key (console password); RustFS reads RUSTFS_SECRET_KEY on every start.
+    RUSTFS_SECRET_KEY: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${RUSTFS_SECRET_KEY}
+      change:
+        apply: env
