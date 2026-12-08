@@ -1,0 +1,266 @@
+name: syncthing
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── The app's own router: the route's service ─────────────────────
+  # Two of Syncthing's answers are errors the GUI expects and handles, yet the
+  # browser logs them as failures on every visit:
+  #  - /meta.js before sign-in: 403 (text/plain), which the GUI treats as "signed
+  #    out" and shows its login form (app.js: `if (!window.metadata)`), and the
+  #    browser logs the 403 plus a refused script;
+  #  - GET /rest/system/upgrade: 501, because this image does not upgrade itself.
+  # The router answers exactly those two with what leaves the GUI in the same
+  # state (an empty script; `null`). Everything else, and /meta.js once signed
+  # in, passes through unchanged; Syncthing's own login stays the gate.
+  syncthing-router:
+    image: nginx:1.31.10-alpine
+    container_name: syncthing-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: syncthing-router
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      - syncthing
+    networks:
+      - pcs
+      - syncthing-net
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # ── Syncthing (behind the router) ─────────────────────────────────
+  syncthing:
+    image: syncthing/syncthing:2.2.0
+    container_name: syncthing
+    # Syncthing names this device after the hostname on first start; without it
+    # the device would be called after the random container id.
+    hostname: syncthing
+    # The image's entrypoint runs Syncthing directly when it is not started as root.
+    user: $PUID:$PGID
+    restart: unless-stopped
+    expose:
+      - 8384
+    environment:
+      # The image's defaults, stated: the web GUI on every interface inside the
+      # container (only the router reaches it), and the config, keys and index
+      # database under /var/syncthing/config.
+      STGUIADDRESS: 0.0.0.0:8384
+      STHOMEDIR: /var/syncthing/config
+    # Syncthing's sync protocol on 22000 (TCP and QUIC). Not HTTP, so the
+    # platform's proxy cannot carry it. Shipped commented out because Syncthing
+    # works without it: it dials out to its peers and falls back to the public
+    # relays when neither side accepts incoming connections. Uncomment to accept
+    # direct incoming connections from peers, which is faster; the port is then
+    # reachable from the internet, protected by Syncthing's own device-ID TLS
+    # authentication. Local discovery (21027/udp) is LAN broadcast and does not
+    # cross Docker's bridge, so it is not published. See tips.
+    #ports:
+    #  - 22000:22000/tcp
+    #  - 22000:22000/udp
+    volumes:
+      # Home: config.xml, the device keys and the index database (config/).
+      - ${DATA_ROOT:-/DATA}/AppData/syncthing/data:/var/syncthing
+      # Synced files, visible to the user and other apps in Documents.
+      - ${DATA_ROOT:-/DATA}/Documents/Syncthing:/var/syncthing/Sync
+    networks:
+      - syncthing-net
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  syncthing-net:
+    name: syncthing-net
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+configs:
+  syncthing-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      # The client is the LAST X-Forwarded-For entry, the one the platform's proxy
+      # appended; earlier ones are whatever the client sent. Syncthing logs the
+      # first entry for failed sign-ins, so it is given only this one.
+      map $$http_x_forwarded_for $$client_ip {
+        "~(?:^|,)\s*(?<last>[^,\s]+)\s*$$" $$last;
+        default $$remote_addr;
+      }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Syncthing's GUI uploads nothing large, but leave bodies to the app.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # The GUI long-polls /rest/events (up to 60 s per request); it uses no websockets.
+        proxy_read_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+
+        set $$syncthing syncthing:8384;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Signed out, Syncthing answers 403: hand the GUI an empty script instead,
+        # which leaves window.metadata unset exactly as the 403 did.
+        location = /meta.js {
+          proxy_pass http://$$syncthing;
+          proxy_intercept_errors on;
+          error_page 401 403 = @signed_out;
+        }
+        location @signed_out {
+          default_type application/javascript;
+          add_header Cache-Control "no-cache, no-store, must-revalidate" always;
+          return 200 "/* not signed in */";
+        }
+
+        # This image cannot upgrade itself (the image tag is the version), so
+        # Syncthing answers the GUI's upgrade check with 501, and the GUI then sets
+        # upgradeInfo = null. Answer that check with null directly: same GUI state,
+        # no 5xx on every load. A POST (perform an upgrade) still gets the 501.
+        location = /rest/system/upgrade {
+          proxy_pass http://$$syncthing;
+          proxy_intercept_errors on;
+          error_page 501 = @no_upgrade;
+        }
+        location @no_upgrade {
+          if ($$request_method != GET) { return 501; }
+          default_type application/json;
+          return 200 "null";
+        }
+
+        location / { proxy_pass http://$$syncthing; }
+      }
+
+x-casaos:
+  main: syncthing-router
+  webui_port: 80
+  store_app_id: syncthing
+  architectures:
+    - amd64
+    - arm64
+  category: Backup
+  tags: ["files", "personal"]
+  developer: The Syncthing Project
+  title:
+    en_us: Syncthing
+  tagline:
+    en_us: Continuous, private file synchronisation between your devices.
+  description:
+    en_us: &description >-
+      Syncthing keeps folders in sync between this server and your other computers
+      and phones, continuously and peer to peer, with no cloud in between. Every
+      connection is authenticated and encrypted with TLS, and devices only share the
+      folders you choose. Synced folders are stored in `/DATA/Documents/Syncthing`,
+      where you and your other apps can see them; Syncthing has read and write access
+      to that folder only. The web interface asks for a login: username `admin` and
+      the password Maison shows on first open (also in the tile menu under
+      **Credentials**).
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  tips:
+    before_install:
+      en_us: &tips |
+        🔐 **Sign in** with username `admin` and the password Maison shows on first
+        open (tile menu → **Credentials**). You can change it in Syncthing under
+        **Actions → Settings → GUI**; the value Maison shows is then out of date.
+
+        📂 **Where files go.** Folders live in `/DATA/Documents/Syncthing` (the
+        *Default Folder* is `Default` inside it). New folders are proposed there
+        too; inside Syncthing that location is `/var/syncthing/Sync`. Keep every
+        folder under that path: anything else stays inside the container's own
+        storage. Settings, keys and the database live in `/DATA/AppData/syncthing/`.
+
+        🔗 **Connecting a device.** Open **Actions → Show ID** here, add that ID on
+        your other device (and its ID here), then share a folder. Peers find each
+        other through Syncthing's global discovery and relays, so this works as
+        installed, even behind NAT.
+
+        📡 **Direct incoming connections are off by default.** Without them, a
+        device that cannot reach this server directly goes through a public relay,
+        which is slower (the data stays end-to-end encrypted). For faster
+        transfers, uncomment the `ports:` block in the compose file: it publishes
+        port `22000` (TCP and UDP) to the internet; a device you have not
+        accepted only shows up here as a pending request and gets no data.
+
+x-compose-app:
+  schema_version: 2
+  id: syncthing
+  version: "2.2.0"
+  routes:
+    - { service: syncthing-router, name: syncthing, upstream-port: 80 }
+  title:
+    en_us: Syncthing
+  tagline:
+    en_us: Continuous, private file synchronisation between your devices.
+  description:
+    en_us: *description
+  developer: The Syncthing Project
+  category: Backup
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # Syncthing's own GUI login. The password is generated once, and its bcrypt
+  # hash is seeded into config.xml (seed/data/config/config.xml.tmpl), the
+  # documented place for it (`<gui><user>` / `<password>`). Seed files are
+  # create-if-absent, so after the first start Syncthing owns config.xml and a
+  # reinstall over existing data keeps the user's settings.
+  secrets:
+    SYNCTHING_GUI_PASSWORD: password:24
+    SYNCTHING_GUI_PASSWORD_HASH: bcrypt:${SYNCTHING_GUI_PASSWORD}
+  credentials:
+    - label:
+        en_us: Syncthing web interface
+      username: admin
+      password: ${SYNCTHING_GUI_PASSWORD}
+      note:
+        en_us: Set at first install. If you change it in Syncthing (Settings → GUI), this value is no longer current.
+  folders:
+    - path: /DATA/AppData/syncthing/data
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/syncthing/data/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Documents/Syncthing
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Documents/Syncthing/Default
+      user: $PUID
+      group: $PGID

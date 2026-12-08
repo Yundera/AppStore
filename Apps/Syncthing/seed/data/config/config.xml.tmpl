@@ -1,0 +1,17 @@
+<configuration version="52">
+    <!-- Seeded once by the store listing (create-if-absent); Syncthing fills in
+         every other setting with its defaults and owns this file from then on. -->
+    <folder id="default" label="Default Folder" path="/var/syncthing/Sync/Default" type="sendreceive"></folder>
+    <gui enabled="true" tls="false">
+        <address>0.0.0.0:8384</address>
+        <user>admin</user>
+        <password>${SYNCTHING_GUI_PASSWORD_HASH}</password>
+    </gui>
+    <options>
+        <!-- There is no desktop to open a browser on; left on, it logs an error the GUI shows. -->
+        <startBrowser>false</startBrowser>
+    </options>
+    <defaults>
+        <folder id="" label="" path="/var/syncthing/Sync" type="sendreceive"></folder>
+    </defaults>
+</configuration>
