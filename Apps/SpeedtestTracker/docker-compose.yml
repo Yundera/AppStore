@@ -1,0 +1,157 @@
+name: speedtesttracker
+
+# Speedtest Tracker (linuxserver.io image) in a single container: the image's default
+# SQLite database lives in /config, beside the app's .env and its log, so the MariaDB
+# sidecar other listings add is not needed.
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  speedtesttracker:
+    image: linuxserver/speedtest-tracker:v1.15.3-ls186
+    container_name: speedtesttracker
+    restart: unless-stopped
+    environment:
+      # The image's init starts as root, then runs nginx/php as these ids.
+      PUID: $PUID
+      PGID: $PGID
+      TZ: ${TZ:-UTC}
+      DISPLAY_TIMEZONE: ${TZ:-UTC}
+      # Laravel's encryption key (sessions, stored secrets): generated once per install.
+      APP_KEY: ${SPEEDTEST_APP_KEY}
+      APP_URL: ${APP_URL:-https://speedtesttracker-${APP_DOMAIN}}
+      # Root-relative asset URLs (/img/…, /js/…). The admin panel builds its favicon URL
+      # before the proxy's X-Forwarded-Proto is read, so without this it came out as
+      # http:// behind the box's TLS proxy and the browser blocked it as mixed content.
+      # A path rather than ${APP_URL} keeps assets same-origin on every host the app is
+      # served at (dash, dot and IP names).
+      ASSET_URL: "/"
+      DB_CONNECTION: sqlite
+      # The first admin, created by the first database migration only. Later changes
+      # are made in the app (Profile).
+      ADMIN_NAME: Admin
+      ADMIN_EMAIL: admin@example.com
+      ADMIN_PASSWORD: ${SPEEDTEST_ADMIN_PASSWORD}
+      # A speed test every six hours; tests can also be started from the dashboard.
+      SPEEDTEST_SCHEDULE: "0 */6 * * *"
+      # Results are visible only after signing in.
+      PUBLIC_DASHBOARD: "false"
+    volumes:
+      # The whole state: database.sqlite (users, results, settings), keys and logs.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    expose:
+      - 80
+    networks:
+      - pcs
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: speedtesttracker
+  webui_port: 80
+  index: /admin
+  category: Network
+  developer: alexjustesen
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Speedtest Tracker
+  tagline:
+    en_us: Track your internet speed with scheduled Ookla speed tests
+  description:
+    en_us: |
+      Speedtest Tracker runs Ookla Speedtest tests on a schedule and keeps every result,
+      so you can see how your internet connection performs over time. It is a Laravel
+      app built around the official Speedtest CLI.
+
+      What you get:
+      • A speed test every six hours, and a test on demand from the dashboard
+      • Download, upload, ping, jitter and packet-loss history with charts
+      • Thresholds that flag results below the speeds you expect
+      • Notifications (mail, webhooks, Discord, Telegram, ntfy and more) and an API
+      • Several users with their own logins
+
+      Results are kept in the app's own folder; it does not touch your files.
+  tips:
+    before_install:
+      en_us: |
+        **Sign in** with the email `admin@example.com` and the password shown when you
+        open the app (tile menu → Credentials). Change them in Speedtest Tracker's
+        profile page.
+
+        Tests run every six hours. Use **Speedtest** on the dashboard to run one now.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.15.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: speedtesttracker, name: speedtesttracker, upstream-port: 80, path: /admin }
+  title:
+    en_us: Speedtest Tracker
+  tagline:
+    en_us: Track your internet speed with scheduled Ookla speed tests
+  description:
+    en_us: |
+      Speedtest Tracker runs Ookla Speedtest tests on a schedule and keeps every result,
+      so you can see how your internet connection performs over time. It is a Laravel
+      app built around the official Speedtest CLI.
+
+      What you get:
+      • A speed test every six hours, and a test on demand from the dashboard
+      • Download, upload, ping, jitter and packet-loss history with charts
+      • Thresholds that flag results below the speeds you expect
+      • Notifications (mail, webhooks, Discord, Telegram, ntfy and more) and an API
+      • Several users with their own logins
+
+      Results are kept in the app's own folder; it does not touch your files.
+  developer: alexjustesen
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign in** with the email `admin@example.com` and the password shown when you
+      open the app (tile menu → Credentials). Change them in Speedtest Tracker's
+      profile page.
+
+      Tests run every six hours. Use **Speedtest** on the dashboard to run one now.
+  secrets:
+    # Laravel APP_KEY: a raw 32-character key (AES-256), never shown to anyone.
+    SPEEDTEST_APP_KEY: alnum:32
+    # The first admin's password (ADMIN_PASSWORD, read by the first migration only).
+    SPEEDTEST_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin@example.com
+      password: ${SPEEDTEST_ADMIN_PASSWORD}
+  # Created and owned by the box's file owner before the first start.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
