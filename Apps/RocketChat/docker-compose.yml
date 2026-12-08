@@ -11,7 +11,10 @@ services:
   rocketchat-db:
     # Rocket.Chat 8 needs MongoDB 8.2+ running as a replica set (it reads the
     # oplog through change streams). A single-member set named rs0.
-    image: mongo:8.2.12
+    # 8.2 -> 8.3 is a binary swap (MongoDB's "Upgrade 8.2 Replica Set to 8.3"):
+    # existing data keeps featureCompatibilityVersion 8.2, so a step back to
+    # 8.2 stays possible; new installs start at 8.3.
+    image: mongo:8.3.17
     container_name: rocketchat-db
     restart: unless-stopped
     # Root at start: the image's entrypoint hands /data/db and /data/configdb
@@ -203,7 +206,7 @@ x-casaos:
       - Desktop and mobile apps that connect to your server's address
       - Marketplace apps and integrations (webhooks, bots)
 
-      This is Rocket.Chat 8, with MongoDB 8.2 as its database. MongoDB on arm64
+      This is Rocket.Chat 8, with MongoDB 8.3 as its database. MongoDB on arm64
       needs an ARMv8.2-A processor or newer (a Raspberry Pi 5, not a Raspberry Pi 4).
 
       Sign in with the administrator account shown under **Credentials**. There is
