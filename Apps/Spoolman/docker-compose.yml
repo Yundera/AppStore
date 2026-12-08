@@ -1,0 +1,184 @@
+name: spoolman
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # Spoolman has no login of its own (upstream wiki, "Security"), so the AppShield
+  # gate is the only routed service and the backend sits behind it on the app's
+  # own network.
+  spoolman:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: spoolman
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: spoolman
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "spoolman-backend"
+      BACKEND_PORT: "8000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/spoolman/gate:/data
+    depends_on:
+      - spoolman-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # Routed, and reached by back-channel logout; reaches the backend on the app network.
+      - pcs
+      - spoolman-internal
+
+  spoolman-backend:
+    image: ghcr.io/donkie/spoolman:0.27.1
+    container_name: spoolman-backend
+    restart: unless-stopped
+    # The image starts as root only to remap its `app` user to PUID/PGID, then
+    # drops to it with gosu (upstream entrypoint.sh); Spoolman itself runs as $PUID.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      SPOOLMAN_DB_TYPE: sqlite
+      SPOOLMAN_LOGGING_LEVEL: INFO
+      # Nightly SQLite backups, kept in the data folder (backups/).
+      SPOOLMAN_AUTOMATIC_BACKUP: "TRUE"
+    volumes:
+      # All state: spoolman.db, its nightly backups and the log.
+      - ${DATA_ROOT:-/DATA}/AppData/spoolman/data:/home/app/.local/share/spoolman
+    expose:
+      - 8000
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: reached only through the gate.
+      - spoolman-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the backend.
+  spoolman-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: spoolman
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["3d-printing", "maker", "inventory"]
+  developer: Donkie
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Spoolman
+  tagline:
+    en_us: Filament spool inventory for 3D printing
+  description:
+    en_us: |
+      Keep track of your inventory of 3D-printer filament spools. Spoolman is a self-hosted web service designed to help you efficiently manage your 3D printer filament spools and monitor their usage.
+
+      Record vendors, filaments and spools, follow how much filament is left on each spool, print QR-code labels, and pick filaments from the community SpoolmanDB catalogue.
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Spoolman has no accounts of its own, so it is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Printer integrations:** Moonraker (Klipper), OctoPrint and Home Assistant talk to Spoolman's API without signing in, so they cannot reach it through the sign-in gate. This listing serves the web UI only.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  version: "0.27.1"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: spoolman, name: spoolman, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Spoolman
+  tagline:
+    en_us: Filament spool inventory for 3D printing
+  description:
+    en_us: |
+      Keep track of your inventory of 3D-printer filament spools. Spoolman is a self-hosted web service designed to help you efficiently manage your 3D printer filament spools and monitor their usage.
+
+      Record vendors, filaments and spools, follow how much filament is left on each spool, print QR-code labels, and pick filaments from the community SpoolmanDB catalogue.
+  developer: Donkie
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Spoolman has no accounts of its own, so it is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Printer integrations:** Moonraker (Klipper), OctoPrint and Home Assistant talk to Spoolman's API without signing in, so they cannot reach it through the sign-in gate. This listing serves the web UI only.
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/spoolman/gate
+      user: "65534"
+      group: "65534"
+    # Spoolman runs as $PUID:$PGID (after gosu) and writes its database here.
+    - path: /DATA/AppData/spoolman/data
+      user: $PUID
+      group: $PGID
