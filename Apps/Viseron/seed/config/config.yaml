@@ -1,0 +1,41 @@
+# Viseron configuration, seeded by the Yundera store listing.
+# Edit it from Viseron's own Settings > Configuration editor, then Save and Reload.
+# Full reference: https://viseron.netlify.app/docs/documentation/configuration
+#
+# Sign-in is handled by the app's gate (your server account), so Viseron's own
+# `webserver: auth:` is left off.
+#
+# Example: add a camera with motion detection and recording
+# (uncomment and fill in, keeping the indentation).
+#
+# ffmpeg:
+#   camera:
+#     camera_1:                 # unique id
+#       name: Front door
+#       host: 192.168.1.10      # camera IP or hostname
+#       port: 554
+#       path: /Streaming/Channels/101
+#       username: admin
+#       password: <camera password>
+#
+# mog2:
+#   motion_detector:
+#     cameras:
+#       camera_1:
+#         fps: 1
+#
+# darknet:
+#   object_detector:
+#     cameras:
+#       camera_1:
+#         fps: 1
+#         labels:
+#           - label: person
+#             confidence: 0.75
+#             trigger_event_recording: true
+#
+# nvr:
+#   camera_1:
+
+logger:
+  default_level: info
