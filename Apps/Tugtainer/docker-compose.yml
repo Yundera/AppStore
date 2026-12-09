@@ -1,0 +1,204 @@
+name: tugtainer
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate: the only routed service. Tugtainer's own login is switched off
+  # (DISABLE_AUTH) because this gate is the login, so every request goes through it.
+  tugtainer:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: tugtainer
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: tugtainer
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "tugtainer-app"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/tugtainer/gate:/data
+    labels:
+      # Tugtainer refuses to stop, restart or update a container with this label.
+      dev.quenary.tugtainer.protected: "true"
+    depends_on:
+      - tugtainer-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # The shared network to be routed and reached by back-channel logout; the
+      # app's own network to reach Tugtainer.
+      - pcs
+      - tugtainer-internal
+
+  tugtainer-app:
+    image: quenary/tugtainer:2.1.1
+    container_name: tugtainer-app
+    restart: unless-stopped
+    # Root (the image has no USER) with the Docker socket: Tugtainer checks and
+    # updates containers through the Docker API. See rationale.md.
+    environment:
+      TZ: $TZ
+      # The gate in front is the login.
+      DISABLE_AUTH: "true"
+      DISABLE_PASSWORD: "true"
+      # Signs requests between Tugtainer and its built-in agent (required).
+      AGENT_SECRET: "${TUGTAINER_AGENT_SECRET:-}"
+      LOG_LEVEL: "warning"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock                # checks and updates containers
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/tugtainer       # SQLite database (settings, hosts, schedules, history)
+    labels:
+      # Tugtainer never stops or recreates itself from its own UI.
+      dev.quenary.tugtainer.protected: "true"
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # Reached only by the gate.
+      - tugtainer-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and Tugtainer.
+  tugtainer-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: tugtainer
+  webui_port: 80
+  index: /
+  store_app_id: tugtainer
+  category: Developer
+  tags: ["developer", "docker", "updates"]
+  developer: Quenary
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  title:
+    en_us: Tugtainer
+  tagline:
+    en_us: &tagline Check and update your Docker containers from a web UI
+  description:
+    en_us: &description |
+      Tugtainer checks your Docker containers for newer images and updates them, like
+      Watchtower but with a web UI and more control. Choose per container whether it is
+      only checked or also updated, schedule checks and updates with cron expressions,
+      get notified (through Apprise: email, Telegram, Discord and many more), watch
+      container health, prune unused images, and see each container's details and logs.
+      Automatic updates are off until you turn them on.
+
+      **How it runs here:** Tugtainer is given the Docker socket, which lets it see,
+      stop, start and recreate every container on this PCS, the dashboard's own included.
+      It is signed in with the box's single sign-on. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Signing in.** Tugtainer opens through this box's single sign-on; there is no
+        separate Tugtainer account or setup code.
+
+        **Apps installed from the store are updated by the store.** Tugtainer can update
+        any container on the box, including this dashboard's own apps and system services.
+        An update made outside the store can skip an app's data migration. Prefer
+        check-only for store apps and system containers, and turn on auto-update only for
+        containers you manage yourself.
+
+        **Notifications** go through Apprise URLs, set under Settings.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  version: "2.1.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: tugtainer, name: tugtainer, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: tugtainer
+  title:
+    en_us: Tugtainer
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Quenary
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Shared secret between Tugtainer and its built-in agent (AGENT_SECRET).
+    TUGTAINER_AGENT_SECRET: alnum:48
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates before every `up`: the gate's state, owned by the
+  # gate's user, and Tugtainer's (it runs as root and writes it either way).
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/$AppID/data
