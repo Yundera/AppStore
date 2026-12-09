@@ -1,0 +1,302 @@
+name: airsonicadvanced
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate. Every request but the web manifest (see airsonicadvanced-router)
+  # goes through the box's single sign-on before it reaches Airsonic.
+  airsonicadvanced:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: airsonicadvanced
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: airsonicadvanced
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "airsonicadvanced-app"
+      BACKEND_PORT: "4040"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+      # Settings > Music folders > Upload sends audio files through the gate.
+      CLIENT_MAX_BODY_SIZE: "1g"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/airsonicadvanced/gate:/data
+    depends_on:
+      - airsonicadvanced-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network so back-channel logout reaches it; on the app's own
+      # network, where the router and Airsonic live.
+      - pcs
+      - airsonicadvanced-internal
+
+  # Airsonic-Advanced itself. LinuxServer's image starts as root, takes
+  # PUID/PGID for its `abc` user, and runs the server as that user.
+  airsonicadvanced-app:
+    image: lscr.io/linuxserver/airsonic-advanced:11.1.4-ls201
+    container_name: airsonicadvanced-app
+    restart: unless-stopped
+    expose:
+      - 4040
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Behind the platform's HTTPS proxy: take the scheme and host from the
+      # X-Forwarded-* headers so redirects stay on https and on the app's address.
+      # The gate sends X-Forwarded-Port with its own listen port (80), which would
+      # turn every redirect into https://<host>:80/; the port header is pointed at
+      # one nobody sends, so the https default (443) applies.
+      JAVA_OPTS: "-Dserver.forward-headers-strategy=native -Dserver.tomcat.remoteip.port-header=X-Airsonic-Unused-Port"
+    volumes:
+      # Settings, the embedded database, the search index and transcoders.
+      - ${DATA_ROOT:-/DATA}/AppData/airsonicadvanced/config:/config
+      # Saved and exported playlists (Airsonic's default playlist folder).
+      - ${DATA_ROOT:-/DATA}/AppData/airsonicadvanced/playlists:/playlists
+      # Podcast episodes Airsonic downloads (its default podcast folder).
+      - ${DATA_ROOT:-/DATA}/AppData/airsonicadvanced/podcasts:/podcasts
+      # The music library: the box's shared Music folder (disclosed in description).
+      - ${DATA_ROOT:-/DATA}/Media/Music:/music
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+    networks:
+      # App-private: reached only by the gate and the router.
+      - airsonicadvanced-internal
+
+  # The app's own router: the only routed service. It sends exactly one path,
+  # /icons/site.webmanifest, straight to Airsonic and everything else to the
+  # AppShield gate. Browsers fetch a <link rel="manifest"> without cookies, so
+  # behind the gate it would be redirected to the SSO and blocked (a console
+  # error on every page). See rationale.md.
+  airsonicadvanced-router:
+    image: nginx:1.31.10-alpine
+    container_name: airsonicadvanced-router
+    restart: unless-stopped
+    depends_on:
+      - airsonicadvanced
+      - airsonicadvanced-app
+    expose:
+      - 80
+    configs:
+      - source: airsonicadvanced-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - pcs
+      - airsonicadvanced-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and Airsonic.
+  airsonicadvanced-internal:
+    driver: bridge
+
+configs:
+  airsonicadvanced-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        # Music uploads and streams: no body cap here (the gate has its own),
+        # no buffering, long reads for a stream or a slow transcode.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate airsonicadvanced:80;
+        set $$app airsonicadvanced-app:4040;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The web manifest, and nothing else, bypasses the gate. nginx matches
+        # the normalised path exactly (dot segments and %-escapes resolved), and
+        # the URI sent on is fixed, so no other path can ride this location.
+        location = /icons/site.webmanifest {
+          limit_except GET { deny all; }
+          proxy_pass http://$$app/icons/site.webmanifest;
+        }
+
+        # Every other path, including the gate's own /AppShield/ endpoints:
+        # through the SSO gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: airsonicadvanced-router
+  webui_port: 80
+  index: /
+  store_app_id: airsonicadvanced
+  category: Media
+  tags: ["media", "music", "personal"]
+  developer: Airsonic-Advanced (kagemomiji)
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Airsonic-Advanced
+  tagline:
+    en_us: &tagline Stream your own music library from any browser or player
+  description:
+    en_us: &description |
+      Airsonic-Advanced is a free, web-based media streamer that gives you access
+      to your music from anywhere. Browse your library, build playlists, follow
+      podcasts, share music with friends, and stream to several players at once,
+      for instance one in the kitchen and another in the living room. Files are
+      transcoded on the fly when a player needs another format or a lower bitrate.
+
+      **Your music:** Airsonic reads and can write the box's shared Music folder,
+      `/DATA/Media/Music`. Its settings and database, playlists and downloaded
+      podcasts are kept in `/DATA/AppData/airsonicadvanced/`.
+
+      **Signing in:** Airsonic opens through this box's single sign-on, then asks
+      for its own login once. Its login page shows the first sign-in to use;
+      change that password right away (see Tips).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Two sign-ins.** The app opens through this box's single sign-on. Behind it,
+        Airsonic has its own accounts: its login page states the built-in first
+        sign-in. Use it once, then open **Settings > Credentials**, add a new
+        password for that user and delete the old one.
+
+        **Adding music.** Put your music in `/DATA/Media/Music` (one folder per
+        artist or album works best), then run **Settings > Media folders > Scan media
+        folders now**. Airsonic indexes it and it appears in the library.
+
+        **Mobile and desktop apps.** Subsonic-compatible players (DSub, Ultrasonic,
+        play:Sub and others) cannot sign in through the single sign-on page, so they
+        cannot reach this server as installed. Use the web player.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  version: "11.1.4"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: airsonicadvanced-router, name: airsonicadvanced, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: airsonicadvanced
+  title:
+    en_us: Airsonic-Advanced
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Airsonic-Advanced (kagemomiji)
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates before every `up`: the gate's state, owned by the
+  # gate's user, and Airsonic's, owned by the PUID:PGID it runs as.
+  folders:
+    - path: /DATA/AppData/airsonicadvanced/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/airsonicadvanced/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/airsonicadvanced/playlists
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/airsonicadvanced/podcasts
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Music
+      user: $PUID
+      group: $PGID
