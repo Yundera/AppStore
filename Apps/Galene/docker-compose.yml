@@ -1,0 +1,255 @@
+name: galene
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  galene:
+    # Galène publishes source only (git tags galene-X.Y.Z), no image. This is the
+    # FOSS for All build (github.com/foss-for-all/galene-docker): the upstream tag
+    # galene-1.2.1 compiled for amd64 and arm64 on a distroless base, rebuilt weekly,
+    # with MediaPipe bundled so background blur works and the client's probe for it
+    # does not 404. See rationale.md.
+    image: ghcr.io/foss-for-all/galene:1.2.1
+    container_name: galene
+    restart: unless-stopped
+    # Writes only its own app folder (tokens, recordings); PUID:PGID so the owner can
+    # read and edit groups and config.
+    user: $PUID:$PGID
+    # -insecure: plain HTTP behind the platform's HTTPS proxy (galene-install.md,
+    #   "Running behind a reverse proxy"); data/config.json sets proxyURL to https so
+    #   the client still uses wss://.
+    # -turn: Galène's built-in TURN server on 1194, announced on the box's public IPv4.
+    #   The container is on a bridge network, so its own addresses are private and
+    #   every participant's audio and video reaches it through this relay.
+    command:
+      - -insecure
+      - -http
+      - ":8443"
+      - -turn
+      - "${APP_PUBLIC_IPV4:-${APP_HOST:-galene-${APP_DOMAIN}}}:1194"
+    volumes:
+      # config.json (seeded) and tokens (invitation links, data/var/tokens.jsonl).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/galene/data
+      # Group definitions: main.json is rendered by Maison, other groups are the owner's.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/groups:/galene/groups
+      # Recordings, for groups the owner sets "allow-recording" on (off in main).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/recordings:/galene/recordings
+      # Galène ships no favicon; without one every page load logs a 404.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/static/favicon.ico:/galene/static/favicon.ico:ro
+    expose:
+      - 8443
+    ports:
+      - "1194:1194/udp"   # TURN (Galène built-in): WebRTC audio/video relay for every participant
+      - "1194:1194/tcp"   # TURN over TCP, for participants whose network blocks UDP
+    # No healthcheck: the image is distroless (no shell, no wget), and Galène has no
+    # health subcommand.
+    networks:
+      - pcs
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: galene
+  webui_port: 8443
+  index: /group/main/
+  store_app_id: galene
+  category: Chat
+  # `needs-public-ip`: browsers dial TURN on 1194/udp+tcp directly. Mirror of
+  # `requires: [public-ip]`.
+  tags: ["communication", "video", "education", "needs-public-ip"]
+  developer: Juliusz Chroboczek
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Galène
+  tagline: &tagline
+    en_us: A light videoconference server for meetings, lectures and online classes.
+    ko_kr: 회의, 강의, 온라인 수업을 위한 가벼운 화상회의 서버.
+    fr_fr: Un serveur de visioconférence léger pour réunions, cours et classes en ligne.
+  description: &description
+    en_us: |
+      **Galène** is a small, fast videoconference server written in Go, used for
+      university lectures and meetings. Everything happens in the browser: no app to
+      install, no account for guests.
+
+      - **Video, audio and screen sharing**, several windows at once
+      - **Chat** beside the videos, with private messages and commands (`/help`)
+      - **Invitation links**: let people in without a password, for a limited time
+      - **Moderation**: mute, kick, lock the room, make someone presenter
+      - **Peer-to-peer file transfer** between participants
+      - **Background blur**, simulcast and scalable video for weak connections
+
+      **Who can join:** a room named *main* is created with an operator login that is
+      generated for this install (tile menu → Credentials). Nobody else gets in until
+      the operator sends an invitation link. Rooms are stored in
+      `/DATA/AppData/galene/groups`.
+
+      **Needs a public IP:** audio and video go straight to the server on port 1194
+      (UDP and TCP), which must be reachable from the internet.
+    ko_kr: |
+      **Galène**는 Go로 작성된 작고 빠른 화상회의 서버로, 대학 강의와 회의에 쓰입니다.
+      모든 것이 브라우저에서 동작합니다. 설치할 앱도 없고, 참가자는 계정도 필요 없습니다.
+
+      - **영상, 음성, 화면 공유** (여러 창 동시 공유 가능)
+      - 영상 옆 **채팅**, 귓속말과 명령어(`/help`)
+      - **초대 링크**: 정해진 기간 동안 비밀번호 없이 입장
+      - **진행자 도구**: 음소거, 내보내기, 방 잠그기, 발표 권한 주기
+      - 참가자 사이 **P2P 파일 전송**
+      - **배경 흐림**, 약한 회선을 위한 simulcast·SVC
+
+      **누가 들어올 수 있나요:** *main*이라는 방이 만들어지고, 이 설치에서 생성된
+      운영자(operator) 로그인이 있습니다(타일 메뉴 → Credentials). 운영자가 초대 링크를
+      보내기 전에는 아무도 들어올 수 없습니다. 방 설정은 `/DATA/AppData/galene/groups`에
+      저장됩니다.
+
+      **공인 IP 필요:** 음성과 영상은 1194 포트(UDP, TCP)로 서버에 직접 연결되므로
+      인터넷에서 이 포트에 닿을 수 있어야 합니다.
+    fr_fr: |
+      **Galène** est un serveur de visioconférence petit et rapide, écrit en Go, utilisé
+      pour des cours à l'université et des réunions. Tout se passe dans le navigateur :
+      aucune application à installer, aucun compte pour les invités.
+
+      - **Vidéo, audio et partage d'écran**, plusieurs fenêtres à la fois
+      - **Discussion** à côté des vidéos, avec messages privés et commandes (`/help`)
+      - **Liens d'invitation** : faire entrer des personnes sans mot de passe, pour un temps limité
+      - **Modération** : couper le micro, exclure, verrouiller la salle, donner la parole
+      - **Transfert de fichiers** de pair à pair entre participants
+      - **Flou d'arrière-plan**, simulcast et vidéo scalable pour les connexions faibles
+
+      **Qui peut entrer :** une salle nommée *main* est créée avec un identifiant
+      d'opérateur généré pour cette installation (menu de la tuile → Credentials).
+      Personne d'autre n'entre tant que l'opérateur n'a pas envoyé de lien d'invitation.
+      Les salles sont stockées dans `/DATA/AppData/galene/groups`.
+
+      **Adresse IP publique requise :** l'audio et la vidéo arrivent directement sur le
+      serveur par le port 1194 (UDP et TCP), qui doit être joignable depuis Internet.
+  tips:
+    before_install: &tips
+      en_us: |
+        **Joining:** the tile opens the *main* room. Type `admin` and the password from
+        the tile menu → Credentials, pick **Camera and microphone** (or **Nothing** to
+        just watch), and press **Connect**. The room's address is
+        [${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/).
+
+        **Inviting people:** click your own name at the top of the user list and choose
+        **Invite user**, or type `/invite` in the chat. Send the link: whoever opens it
+        types a name and joins without a password, as a presenter, until the link
+        expires (the Invite dialog proposes two days). `/revoke` cancels a link.
+
+        **Firewall:** all audio and video go through port **1194, UDP and TCP**. If
+        people can join but see no video, open it in your server provider's firewall.
+
+        **More rooms:** add JSON files next to `main.json` in
+        `/DATA/AppData/galene/groups/` (format in Galène's manual, galene.org).
+        `main.json` itself is rewritten on every start, so its password stays the
+        one in Credentials.
+      ko_kr: |
+        **입장:** 타일을 열면 *main* 방이 나옵니다. `admin`과 타일 메뉴 → Credentials의
+        비밀번호를 입력하고, **Camera and microphone**(보기만 하려면 **Nothing**)을
+        고른 뒤 **Connect**를 누르세요. 방 주소는
+        [${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/)
+        입니다.
+
+        **초대하기:** 사용자 목록 맨 위의 내 이름을 눌러 **Invite user**를 고르거나,
+        채팅에 `/invite`를 입력하세요. 링크를 연 사람은 이름만 입력하면 링크가 만료될
+        때까지(초대 창 기본값 2일) 비밀번호 없이 발표자로 들어옵니다. `/revoke`로 링크를
+        취소할 수 있습니다.
+
+        **방화벽:** 모든 음성과 영상은 **1194 포트(UDP, TCP)**로 오갑니다. 들어왔는데
+        영상이 안 보이면 서버 업체의 방화벽에서 이 포트를 열어 주세요.
+
+        **방 추가:** `/DATA/AppData/galene/groups/`에 `main.json` 옆으로 JSON 파일을
+        추가하세요(형식은 galene.org의 Galène 매뉴얼). `main.json`은 시작할 때마다
+        다시 쓰이므로, 비밀번호는 항상 Credentials에 있는 값입니다.
+      fr_fr: |
+        **Entrer :** la tuile ouvre la salle *main*. Saisissez `admin` et le mot de passe
+        du menu de la tuile → Credentials, choisissez **Camera and microphone** (ou
+        **Nothing** pour seulement regarder) et cliquez sur **Connect**. L'adresse de la
+        salle est
+        [${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/).
+
+        **Inviter :** cliquez sur votre propre nom en haut de la liste des participants et
+        choisissez **Invite user**, ou tapez `/invite` dans la discussion. Envoyez le lien :
+        la personne qui l'ouvre saisit un nom et entre sans mot de passe, comme
+        présentateur, jusqu'à l'expiration du lien (deux jours proposés par la fenêtre
+        d'invitation). `/revoke` annule un lien.
+
+        **Pare-feu :** tout l'audio et la vidéo passent par le port **1194, UDP et TCP**.
+        Si l'on entre sans voir de vidéo, ouvrez-le dans le pare-feu de votre hébergeur.
+
+        **Autres salles :** ajoutez des fichiers JSON à côté de `main.json` dans
+        `/DATA/AppData/galene/groups/` (format dans le manuel de Galène, galene.org).
+        `main.json` est réécrit à chaque démarrage, son mot de passe reste donc celui de
+        Credentials.
+
+x-compose-app:
+  schema_version: 2
+  id: galene
+  version: "1.2.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI; the tile opens the main room.
+  routes:
+    - { service: galene, name: galene, upstream-port: 8443, path: /group/main/ }
+  # TURN on 1194/udp+tcp must be dialled from the internet: it carries all media.
+  requires: [public-ip]
+  secrets:
+    # The operator of the main room (user `admin`, permission `op`).
+    GALENE_ADMIN_PASSWORD: password:24
+    # Its bcrypt hash, rendered into groups/main.json. Emptied and regenerated by
+    # Maison whenever the password above is changed.
+    GALENE_ADMIN_HASH: bcrypt:${GALENE_ADMIN_PASSWORD}
+  credentials:
+    - label:
+        en_us: Main room operator
+        ko_kr: main 방 운영자
+        fr_fr: Opérateur de la salle main
+      username: admin
+      password: ${GALENE_ADMIN_PASSWORD}
+      note:
+        en_us: Type both in the login box of the main room. The operator invites others with Invite user (click your own name).
+        ko_kr: main 방 로그인 창에 둘 다 입력하세요. 운영자는 Invite user(내 이름 클릭)로 다른 사람을 초대합니다.
+        fr_fr: Saisissez les deux dans la fenêtre de connexion de la salle main. L'opérateur invite les autres avec Invite user (cliquez sur votre nom).
+      # groups/main.json is re-rendered from the hash on every up (`files` below) and
+      # Galène re-reads a group file when it changes, so the up is the whole change.
+      change:
+        apply: env
+  folders:
+    - /DATA/AppData/$AppID/data
+    - /DATA/AppData/$AppID/groups
+    - /DATA/AppData/$AppID/recordings
+  files:
+    - path: /DATA/AppData/$AppID/groups/main.json
+      from: groups/main.json.tmpl
+      ensure: always
+      mode: "0640"
+  title:
+    en_us: Galène
+  tagline: *tagline
+  description: *description
+  developer: Juliusz Chroboczek
+  category: Chat
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips: *tips
