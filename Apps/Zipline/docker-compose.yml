@@ -1,0 +1,158 @@
+name: zipline
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  zipline:
+    image: ghcr.io/diced/zipline:4.4.2
+    container_name: zipline
+    restart: unless-stopped
+    # Root image (no USER in its Dockerfile); it touches only its own app folder.
+    environment:
+      DATABASE_URL: postgres://zipline:${ZIPLINE_DB_PASSWORD}@zipline-db:5432/zipline
+      # Signs sessions and file passwords (Zipline requires 32+ characters).
+      CORE_SECRET: ${ZIPLINE_CORE_SECRET}
+      CORE_HOSTNAME: 0.0.0.0
+      CORE_PORT: "3000"
+      DATASOURCE_TYPE: local
+      DATASOURCE_LOCAL_DIRECTORY: /zipline/uploads
+      # Behind the platform's HTTPS proxy: trust its X-Forwarded-* headers, mark the
+      # session cookie Secure and hand out https:// links to uploads.
+      CORE_TRUST_PROXY: "true"
+      CORE_RETURN_HTTPS_URLS: "true"
+      TZ: $TZ
+    volumes:
+      # Uploaded files and their thumbnails.
+      - ${DATA_ROOT:-/DATA}/AppData/zipline/uploads:/zipline/uploads
+      # favicon.ico and the word lists for "random words" file names (seeded from upstream).
+      - ${DATA_ROOT:-/DATA}/AppData/zipline/public:/zipline/public
+      # Custom themes the admin may add.
+      - ${DATA_ROOT:-/DATA}/AppData/zipline/themes:/zipline/themes
+    expose:
+      - 3000
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      zipline-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+      - zipline-internal
+
+  zipline-db:
+    image: postgres:15.20-alpine
+    container_name: zipline-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zipline
+      POSTGRES_USER: zipline
+      POSTGRES_PASSWORD: ${ZIPLINE_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/zipline/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zipline -d zipline"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # App-private only: reached solely by Zipline.
+      - zipline-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between Zipline and its database.
+  zipline-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: zipline
+  webui_port: 3000
+  index: /
+  store_app_id: zipline
+  category: Utilities
+  developer: diced
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Zipline
+  tagline:
+    en_us: File upload and link shortening server
+  description:
+    en_us: &desc |
+      Zipline is a self-hosted file sharing server. Upload images, videos and any other file from the
+      browser or straight from ShareX, Flameshot and other screenshot tools, and get a short link to
+      share. It also shortens URLs and keeps text pastes.
+
+      **Features:**
+      • Drag-and-drop and chunked uploads, with thumbnails and an embedded media viewer
+      • Ready-made ShareX and Flameshot configurations, plus an upload API
+      • Short URLs, folders, tags and file search
+      • Per-file passwords, view limits and expiry dates
+      • Invites, quotas, two-factor login and passkeys
+      • Statistics dashboard and themes
+
+      The links Zipline hands out (/u/… for files, /go/… for short URLs) are public by design, so the
+      people you share them with can open them without an account. Everything else is behind your login.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First use:** the first time you open Zipline it asks you to create the administrator account
+        (username and password of your choice). After that, Zipline shows its login page; public
+        registration is off by default and can be enabled under **Server settings → Features**.
+
+        **Sharing:** links to uploaded files and short URLs open without a login, that is what they are
+        for. Use a file password, a view limit or an expiry date to restrict one.
+x-compose-app:
+  schema_version: 2
+  id: zipline
+  version: "4.4.2"
+  routes:
+    - { service: zipline, name: zipline, upstream-port: 3000 }
+  title:
+    en_us: Zipline
+  tagline:
+    en_us: File upload and link shortening server
+  description:
+    en_us: *desc
+  developer: diced
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # Between Zipline and its own database only.
+    ZIPLINE_DB_PASSWORD: alnum:32
+    # Zipline's CORE_SECRET (session signing).
+    ZIPLINE_CORE_SECRET: alnum:64
