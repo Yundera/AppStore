@@ -8,7 +8,7 @@ x-logging: &logging
 
 services:
   zipline:
-    image: ghcr.io/diced/zipline:4.4.2
+    image: ghcr.io/diced/zipline:4.8.4
     container_name: zipline
     restart: unless-stopped
     # Root image (no USER in its Dockerfile); it touches only its own app folder.
@@ -23,6 +23,9 @@ services:
       # Behind the platform's HTTPS proxy: trust its X-Forwarded-* headers, mark the
       # session cookie Secure and hand out https:// links to uploads.
       CORE_TRUST_PROXY: "true"
+      # Since 4.8.0 forwarded headers are only honoured from listed proxies. The
+      # platform's proxy reaches Zipline over a private Docker network.
+      CORE_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
       CORE_RETURN_HTTPS_URLS: "true"
       TZ: $TZ
     volumes:
@@ -132,7 +135,18 @@ x-casaos:
 x-compose-app:
   schema_version: 2
   id: zipline
-  version: "4.4.2"
+  version: "4.8.4"
+  data_version: 2
+  migrations:
+    # Zipline 4.8 moved from Prisma to Drizzle and refuses a database that is not
+    # on the 4.7.0 schema yet. The step boots 4.7.0 once on an older database and
+    # exits without touching one that is already converted.
+    - id: 2
+      name:
+        en_us: zipline-4.7-schema
+      file: scripts/0002-zipline-4.7-schema.sh
+      images: [postgres:15.20-alpine, ghcr.io/diced/zipline:4.7.0]
+      timeout: 20m
   routes:
     - { service: zipline, name: zipline, upstream-port: 3000 }
   title:
