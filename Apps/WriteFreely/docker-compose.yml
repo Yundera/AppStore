@@ -1,0 +1,223 @@
+name: writefreely
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  writefreely:
+    image: nephatrine/write-freely:0.17.2
+    container_name: writefreely
+    restart: unless-stopped
+    # The image starts as root (s6-overlay): it remaps its `guardian` user to
+    # PUID:PGID and runs WriteFreely as that user. It writes only to /mnt/config.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    networks:
+      - pcs
+    expose:
+      - "8080"
+    volumes:
+      # Everything WriteFreely keeps: writefreely.ini (etc/), the SQLite database and
+      # the cookie keys (data/), and custom pages/templates (www/).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/mnt/config
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 80
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  category: Social
+  developer: Musing Studio
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  tagline:
+    en_us: A clean, minimalist publishing platform made for writers.
+  title:
+    en_us: WriteFreely
+  store_app_id: writefreely
+  main: writefreely
+  webui_port: 8080
+  description:
+    en_us: |
+      **A quiet place to write, and to publish what you write**
+
+      WriteFreely is a clean, minimalist publishing platform made for writers. Start a
+      blog, share knowledge within your organization, or build a community around the
+      shared act of writing.
+
+      **What you can do:**
+      - Write in a distraction-free Markdown editor, with drafts that save as you type
+      - Run up to three blogs per account, each with its own address and theme
+      - Publish posts publicly, unlisted, or keep a blog private or password-protected
+      - Invite other writers to your instance
+      - Optionally federate with the Fediverse (ActivityPub), so people on Mastodon can follow your blogs
+
+      Your posts are stored on your own server, in a SQLite database in the app folder.
+      Published blogs can be read by anyone who has their address; writing and
+      administration need your login.
+  tips:
+    before_install:
+      en_us: |
+        **Signing in**
+
+        | | |
+        | --- | --- |
+        | Address | `${APP_URL:-https://writefreely-${APP_DOMAIN}}` |
+        | User | `writer` |
+        | Password | shown when you open the app (tile menu → Credentials) |
+
+        `writer` is the administrator and owns the first blog. Change the password in
+        WriteFreely under **Account settings**; the Credentials dialog keeps showing the
+        first one.
+
+        **Who can read and write**
+
+        Public sign-up is off: invite other writers from **Admin → Settings** (allow
+        invites) and then **Invite people**. New blogs are *unlisted* until you change
+        their visibility, and the public reader and Fediverse federation are off until you
+        enable them in **Admin → Settings**. A published blog can be read without logging
+        in; that is what publishing means.
+
+x-compose-app:
+  schema_version: 2
+  version: "0.17.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: writefreely, name: writefreely, upstream-port: 8080 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: writefreely
+  title:
+    en_us: WriteFreely
+  tagline:
+    en_us: A clean, minimalist publishing platform made for writers.
+  description:
+    en_us: |
+      **A quiet place to write, and to publish what you write**
+
+      WriteFreely is a clean, minimalist publishing platform made for writers. Start a
+      blog, share knowledge within your organization, or build a community around the
+      shared act of writing.
+
+      **What you can do:**
+      - Write in a distraction-free Markdown editor, with drafts that save as you type
+      - Run up to three blogs per account, each with its own address and theme
+      - Publish posts publicly, unlisted, or keep a blog private or password-protected
+      - Invite other writers to your instance
+      - Optionally federate with the Fediverse (ActivityPub), so people on Mastodon can follow your blogs
+
+      Your posts are stored on your own server, in a SQLite database in the app folder.
+      Published blogs can be read by anyone who has their address; writing and
+      administration need your login.
+  developer: Musing Studio
+  category: Social
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Signing in**
+
+      | | |
+      | --- | --- |
+      | Address | `${APP_URL:-https://writefreely-${APP_DOMAIN}}` |
+      | User | `writer` |
+      | Password | shown when you open the app (tile menu → Credentials) |
+
+      `writer` is the administrator and owns the first blog. Change the password in
+      WriteFreely under **Account settings**; the Credentials dialog keeps showing the
+      first one.
+
+      **Who can read and write**
+
+      Public sign-up is off: invite other writers from **Admin → Settings** (allow
+      invites) and then **Invite people**. New blogs are *unlisted* until you change
+      their visibility, and the public reader and Fediverse federation are off until you
+      enable them in **Admin → Settings**. A published blog can be read without logging
+      in; that is what publishing means.
+  folders:
+    # The image chowns /mnt/config itself but not what is below it, and seed/ writes
+    # etc/writefreely.ini before the first start: both must belong to PUID:PGID.
+    - /DATA/AppData/$AppID/config
+    - /DATA/AppData/$AppID/config/etc
+  secrets:
+    # alnum: WriteFreely's CLI takes `user:password` and refuses a password with a colon.
+    WRITEFREELY_ADMIN_PASSWORD: alnum:24
+  variables:
+    # writefreely.ini `host`: the address WriteFreely builds every blog and post link from.
+    WRITEFREELY_URL: ${APP_URL:-https://writefreely-${APP_DOMAIN}}
+  credentials:
+    - label:
+        en_us: Administrator
+      username: writer
+      password: ${WRITEFREELY_ADMIN_PASSWORD}
+      note:
+        en_us: WriteFreely keeps the password in its own database. Change it in the app under Account settings.
+  steps:
+    # seed/ writes writefreely.ini once, so the admin's later edits (Admin → Settings
+    # saves into it) are kept. Only `host` follows the box's address on every up,
+    # edited as PUID:PGID so the file keeps its owner.
+    - name: track-address
+      at: setup
+      run: always
+      images:
+        - nephatrine/write-freely:0.17.2
+      script: |
+        ini="$APP_DIR/config/etc/writefreely.ini"
+        [ -f "$ini" ] || exit 0
+        grep -qxF "host                  = $WRITEFREELY_URL" "$ini" && exit 0
+        docker run --rm --user "$PUID:$PGID" --entrypoint sh -e WRITEFREELY_URL \
+          -v "$APP_DIR/config/etc:/cfg" nephatrine/write-freely:0.17.2 \
+          -c 'sed -i "s|^host[[:space:]]*=.*|host                  = $WRITEFREELY_URL|" /cfg/writefreely.ini'
+    # The image creates an empty database on first start, with no account and sign-up
+    # closed. Create the administrator with WriteFreely's documented CLI
+    # (`user create --admin`), guarded on the data: only while the database has no user.
+    - name: create-admin
+      at: started
+      run: always
+      timeout: 10m
+      script: |
+        ready=
+        for i in $(seq 180); do
+          if compose exec writefreely curl -fsS -o /dev/null http://127.0.0.1:8080/login >/dev/null 2>&1; then
+            ready=1; break
+          fi
+          sleep 3
+        done
+        [ -n "$ready" ] || { echo "WriteFreely did not answer in time" >&2; exit 1; }
+        users=$(compose exec writefreely /command/s6-setuidgid guardian \
+          sqlite3 /mnt/config/data/writefreely.db 'SELECT COUNT(*) FROM users;')
+        users=$(printf '%s' "$users" | tr -dc '0-9')
+        [ "$users" = "0" ] || exit 0
+        compose exec -e WRITEFREELY_ADMIN_PASSWORD writefreely /command/s6-setuidgid guardian sh -c \
+          '/usr/bin/writefreely -c /mnt/config/etc/writefreely.ini user create --admin "writer:$WRITEFREELY_ADMIN_PASSWORD"'
