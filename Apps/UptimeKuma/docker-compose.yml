@@ -33,7 +33,10 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
+          # Node (~270 MB) and the embedded MariaDB (~210 MB, 128 MB buffer pool)
+          # share this cap: at 512M a ~100-monitor instance swaps its page cache
+          # and the dashboard takes seconds to open.
+          memory: 1G
     cpu_shares: 90
     logging: *logging
 
