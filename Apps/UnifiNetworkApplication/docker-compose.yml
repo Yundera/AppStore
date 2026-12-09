@@ -9,9 +9,11 @@ x-logging: &logging
 
 services:
   unifinetworkapplication-db:
-    # UniFi Network Application 9.0+ supports MongoDB 3.6 to 8.0. Keep the major
-    # pinned: MongoDB does not upgrade its data across majors by itself.
-    image: mongo:8.0.40
+    # MongoDB 8.3 starts on data written by 8.0 or 8.2 as it is (the data keeps
+    # its featureCompatibilityVersion). UniFi documents MongoDB up to 8.0; 10.6.109
+    # runs on 8.3. Keep the version pinned: MongoDB does not upgrade its data
+    # across more than one release by itself.
+    image: mongo:8.3.18
     container_name: unifinetworkapplication-db
     restart: unless-stopped
     # Root at start: the image's entrypoint hands /data/db and /data/configdb
@@ -194,7 +196,7 @@ x-casaos:
 
       **How devices find it:** this PCS is not on your devices' local network, so they cannot discover the application by broadcast. Point them at it instead (Layer 3 adoption) with `set-inform http://<PCS public address>:8080/inform`, DHCP option 43 or a DNS record. The device ports 8080 (TCP) and 3478 (UDP) are published for that, so the PCS needs a public IP address.
 
-      Runs the `linuxserver/unifi-network-application` image with its own MongoDB 8.0 database (which needs a CPU with AVX on x86, or ARMv8.2 on ARM); data is kept in `/DATA/AppData/unifinetworkapplication`.
+      Runs the `linuxserver/unifi-network-application` image with its own MongoDB 8.3 database (which needs a CPU with AVX on x86, or ARMv8.2 on ARM); data is kept in `/DATA/AppData/unifinetworkapplication`.
   tips:
     before_install:
       en_us: &tips |
