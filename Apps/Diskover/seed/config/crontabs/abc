@@ -1,0 +1,4 @@
+# min hour day month weekday command
+# Rebuild the diskover-data index of /data (Documents, Downloads, Gallery, Media; read-only) every night.
+# Cron does not pass the container environment on, so the Elasticsearch host and database are named here.
+0 3 * * * ES_HOST=diskover-elasticsearch ES_PORT=9200 DATABASE=/config/diskoverdb.sqlite3 /lsiopy/bin/python3 /app/diskover/diskover.py -f -i diskover-data /data 2>&1
