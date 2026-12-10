@@ -1,0 +1,278 @@
+name: embystat
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The login gate. EmbyStat's own sign-in only guards its web pages: its API
+  # (settings with the media server's API key, logs, statistics, password reset)
+  # answers without a token, so the whole app sits behind AppShield.
+  embystat-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: embystat
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: embystat
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "embystat-backend"
+      BACKEND_PORT: "6555"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - embystat-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be reached by back-channel logout, and on the app's own network,
+      # where the router and the backend live.
+      - pcs
+      - embystat-internal
+
+  embystat-backend:
+    # LinuxServer's final build: the image was deprecated on 2023-10-25 because
+    # EmbyStat itself is no longer developed. Same digest as `latest`; amd64 + arm64.
+    image: lscr.io/linuxserver/embystat:0.2.0-beta.38-ls134
+    container_name: embystat-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and then
+    # runs EmbyStat as PUID:PGID (`s6-setuidgid abc`). It touches its own app
+    # folder only.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    # Reached only through the gate (and, for the manifest alone, the router): no
+    # route, no published port, not on `pcs`.
+    expose:
+      - 6555
+    volumes:
+      # Everything EmbyStat keeps: its settings, its SQLite database (account,
+      # media server link, collected statistics) and its logs.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - embystat-internal
+
+  # The app's own router: the only routed service. It sends exactly one path,
+  # /manifest.json, straight to EmbyStat and everything else to the AppShield
+  # gate. Browsers fetch a <link rel="manifest"> without cookies, so behind the
+  # gate it was redirected to the sign-in and blocked (a console error on the
+  # first visit). AppShield's ALLOWED_PATHS is not used: it matches by prefix.
+  embystat-router:
+    image: nginx:1.31.11-alpine
+    container_name: embystat-router
+    restart: unless-stopped
+    depends_on:
+      - embystat-proxy
+      - embystat-backend
+    expose:
+      - 80
+    configs:
+      - source: embystat-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - pcs
+      - embystat-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # A plain bridge: the backend still reaches the media server at its public address.
+  embystat-internal:
+    driver: bridge
+
+configs:
+  embystat-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate embystat:80;
+        set $$app embystat-backend:6555;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The web app manifest, and nothing else, bypasses the gate. nginx matches
+        # the normalised path exactly (dot segments and %-escapes resolved), and
+        # the URI sent on is fixed, so no other path can ride this location.
+        location = /manifest.json {
+          limit_except GET { deny all; }
+          proxy_pass http://$$app/manifest.json;
+        }
+
+        # Every other path, including the gate's own /AppShield/ endpoints and
+        # EmbyStat's SignalR websocket (/hub): through the gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  main: embystat-router
+  webui_port: 80
+  store_app_id: embystat
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "statistics", "emby", "jellyfin"]
+  developer: mregni
+  title:
+    en_us: EmbyStat
+  tagline:
+    en_us: &tagline Statistics and charts about your Emby or Jellyfin library and its users.
+  description:
+    en_us: &description >-
+      EmbyStat connects to your Emby or Jellyfin media server and turns its library
+      into statistics: how many movies and shows you have, their genres, ratings,
+      runtimes and resolutions, missing episodes, duplicates, and what your users
+      watch. It reads everything through the media server's API, so it needs no
+      access to your media files. The app is protected by this server's sign-in.
+      On first open, EmbyStat's setup wizard creates its own account and asks for
+      the address of your Emby or Jellyfin server and an API key made in that
+      server's dashboard. EmbyStat is no longer developed upstream; this is its
+      last release.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  tips:
+    before_install:
+      en_us: &tips |
+        🔐 **Sign-in.** EmbyStat is behind this server's sign-in. On a server without
+        single sign-on, use the app password in the tile menu under **Credentials**.
+        Past that, EmbyStat's setup wizard creates an EmbyStat account of its own,
+        which it asks for afterwards: open the app right after installing.
+
+        📺 **Connecting your media server.** On the wizard's server step, click the
+        **+** card, pick Emby or Jellyfin, and give:
+        - **Full server URL**: the address you open that server at in your browser,
+          for example `https://emby-<your domain>` for Emby installed on this server.
+        - **API key**: create one in Emby under **Settings → Advanced → API Keys**, or in
+          Jellyfin under **Dashboard → API Keys**.
+
+        Then run the sync jobs from the **Jobs** page to fill the statistics.
+
+        ⚠️ EmbyStat is no longer developed upstream; this listing ships its last release.
+
+x-compose-app:
+  schema_version: 2
+  id: embystat
+  version: "0.2.0-beta.38"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI, served by the app's router.
+  routes:
+    - { service: embystat-router, name: embystat, upstream-port: 80 }
+  # The gate's OIDC client, registered by Maison at the box's provider.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  title:
+    en_us: EmbyStat
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: mregni
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # Created and owned before every `up`, so Docker never creates a root-owned
+  # bind source.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+  backup:
+    # Regenerable: EmbyStat's own log files.
+    exclude:
+      - config/logs/
