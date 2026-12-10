@@ -1,0 +1,211 @@
+name: babybuddy
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  babybuddy-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: babybuddy
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: babybuddy
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "babybuddy-app"
+      BACKEND_PORT: "8000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/babybuddy/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - babybuddy-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network to reach the backend.
+      - pcs
+      - babybuddy-internal
+
+  babybuddy-app:
+    image: lscr.io/linuxserver/babybuddy:v2.11.0-ls263
+    container_name: babybuddy-app
+    restart: unless-stopped
+    # LinuxServer image: starts as root for its init, then runs Baby Buddy as
+    # $PUID:$PGID and owns /config to that user.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Django checks the browser's Origin on every form post: every address the
+      # app is served at, comma separated, as the image expects.
+      CSRF_TRUSTED_ORIGINS: "${APP_URLS:-https://babybuddy-${APP_DOMAIN}}"
+    volumes:
+      # All state: the SQLite database (data/), uploaded child photos (media/)
+      # and the Django secret key the image generates on first start (.secretkey).
+      - ${DATA_ROOT:-/DATA}/AppData/babybuddy/config:/config
+    expose:
+      - 8000
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private only: reached solely through the gate.
+      - babybuddy-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  babybuddy-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: babybuddy-proxy
+  webui_port: 80
+  index: /
+  store_app_id: babybuddy
+  category: Utilities
+  tags: ["family", "personal", "health"]
+  developer: Baby Buddy
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Baby Buddy
+  tagline:
+    en_us: Track your baby's sleep, feedings, diapers and more
+  description:
+    en_us: |
+      Baby Buddy helps caregivers track sleep, feedings, diaper changes, tummy time and
+      more, to learn about and predict a baby's needs without (as much) guess work.
+
+      **Key features:**
+      • Log feedings, sleep, naps, diaper changes, tummy time, pumping and medication
+      • Timers for feedings, sleep and tummy time, started with one tap
+      • Measurements: weight, height, head circumference, temperature and BMI
+      • Dashboard and timeline per child, with graphs and statistics
+      • Several children and several caregivers, each with their own account
+      • Works on phones and tablets; REST API and Home Assistant integration
+
+      Everything stays on your server, in a SQLite database in the app's folder.
+  tips:
+    before_install:
+      en_us: |
+        **Two sign-ins, the first time.**
+        1. The app is protected by your server account (single sign-on). On a server
+           without single sign-on, use the app password Maison shows on first open
+           (also in the tile menu under **Credentials**).
+        2. Baby Buddy then shows its own login. Baby Buddy creates its first account
+           itself, with username `admin` and password `admin`: sign in with it and
+           change that password right away (user menu, top right → **Password**).
+        -----------------------------
+        **Getting started:** add a child (Children → Add a child), then log feedings,
+        sleep and diaper changes from the dashboard. Add an account for each caregiver
+        under the user menu → **Users**.
+
+x-compose-app:
+  schema_version: 2
+  id: babybuddy
+  version: "2.11.0"
+  title:
+    en_us: Baby Buddy
+  tagline:
+    en_us: Track your baby's sleep, feedings, diapers and more
+  description:
+    en_us: |
+      Baby Buddy helps caregivers track sleep, feedings, diaper changes, tummy time and
+      more, to learn about and predict a baby's needs without (as much) guess work.
+
+      **Key features:**
+      • Log feedings, sleep, naps, diaper changes, tummy time, pumping and medication
+      • Timers for feedings, sleep and tummy time, started with one tap
+      • Measurements: weight, height, head circumference, temperature and BMI
+      • Dashboard and timeline per child, with graphs and statistics
+      • Several children and several caregivers, each with their own account
+      • Works on phones and tablets; REST API and Home Assistant integration
+
+      Everything stays on your server, in a SQLite database in the app's folder.
+  developer: Baby Buddy
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Two sign-ins, the first time.**
+      1. The app is protected by your server account (single sign-on). On a server
+         without single sign-on, use the app password Maison shows on first open
+         (also in the tile menu under **Credentials**).
+      2. Baby Buddy then shows its own login. Baby Buddy creates its first account
+         itself, with username `admin` and password `admin`: sign in with it and
+         change that password right away (user menu, top right → **Password**).
+      -----------------------------
+      **Getting started:** add a child (Children → Add a child), then log feedings,
+      sleep and diaper changes from the dashboard. Add an account for each caregiver
+      under the user menu → **Users**.
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: babybuddy-proxy, name: babybuddy, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it and writes OIDC_* into the .env.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the gate in front of Baby Buddy. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/babybuddy/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/babybuddy/config
+      user: $PUID
+      group: $PGID
