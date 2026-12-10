@@ -1,0 +1,170 @@
+name: calibreweb
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  calibreweb:
+    image: lscr.io/linuxserver/calibre-web:0.6.27-ls413
+    container_name: calibreweb
+    restart: unless-stopped
+    # LinuxServer convention: the image starts as root, re-owns /config and runs
+    # Calibre-Web as PUID:PGID, so everything it writes belongs to the box user.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - 8083
+    networks:
+      - pcs
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/calibreweb/config:/config     # app.db (users, settings), logs
+      - ${DATA_ROOT:-/DATA}/AppData/calibreweb/library:/books     # the Calibre library: metadata.db and the book files
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: calibreweb
+  webui_port: 8083
+  index: /
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "books", "ebooks", "reader"]
+  developer: janeczku (Calibre-Web), LinuxServer.io (image)
+  title:
+    en_us: Calibre-Web
+  tagline:
+    en_us: Browse, read and download your eBooks from a Calibre library
+  description:
+    en_us: |
+      Calibre-Web is a web app for browsing, reading and downloading eBooks stored in a Calibre library. Read in the browser, send books to an e-reader, serve them to reading apps over OPDS, sync Kobo devices, and edit book metadata and covers, all on top of a standard Calibre `metadata.db`.
+
+      • Browse by author, series, tag, language and rating, with full-text search of the metadata
+      • Read EPUB, PDF, CBZ/CBR and more in the browser
+      • Upload books and edit their metadata and covers
+      • OPDS feed for reading apps, Kobo sync and send-to-eReader by email
+      • Several users, each with their own permissions, shelves and reading progress
+
+      **Your library:** an empty Calibre library is created in `/DATA/AppData/calibreweb/library` on first start. To use the library you already keep with Calibre on your computer, copy the contents of your *Calibre Library* folder (with its `metadata.db`) there.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tips:
+    before_install:
+      en_us: |
+        📚 **Sign in as `admin`**. The password is generated for this install and shown when you first open the app, and again from the tile menu (Credentials). Change it from the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
+
+        🗂️ **First sign-in:** Calibre-Web asks for the **Location of Calibre database**. Enter `/books` and save. An empty library is already waiting there.
+
+        📖 **Adding books:** turn on uploads in **Admin → Edit Basic Configuration → Feature Configuration → Enable Uploads**, then use **Upload** in the top bar. Or copy an existing Calibre library (the folder holding `metadata.db`) into `/DATA/AppData/calibreweb/library`.
+
+        ❓ Questions? Contact us at help@yundera.com
+  store_app_id: calibreweb
+  is_uncontrolled: false
+
+x-compose-app:
+  schema_version: 2
+  version: "0.6.27"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: calibreweb, name: calibreweb, upstream-port: 8083 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: calibreweb
+  title:
+    en_us: Calibre-Web
+  tagline:
+    en_us: Browse, read and download your eBooks from a Calibre library
+  description:
+    en_us: |
+      Calibre-Web is a web app for browsing, reading and downloading eBooks stored in a Calibre library. Read in the browser, send books to an e-reader, serve them to reading apps over OPDS, sync Kobo devices, and edit book metadata and covers, all on top of a standard Calibre `metadata.db`.
+
+      • Browse by author, series, tag, language and rating, with full-text search of the metadata
+      • Read EPUB, PDF, CBZ/CBR and more in the browser
+      • Upload books and edit their metadata and covers
+      • OPDS feed for reading apps, Kobo sync and send-to-eReader by email
+      • Several users, each with their own permissions, shelves and reading progress
+
+      **Your library:** an empty Calibre library is created in `/DATA/AppData/calibreweb/library` on first start. To use the library you already keep with Calibre on your computer, copy the contents of your *Calibre Library* folder (with its `metadata.db`) there.
+  developer: janeczku (Calibre-Web), LinuxServer.io (image)
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      📚 **Sign in as `admin`**. The password is generated for this install and shown when you first open the app, and again from the tile menu (Credentials). Change it from the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
+
+      🗂️ **First sign-in:** Calibre-Web asks for the **Location of Calibre database**. Enter `/books` and save. An empty library is already waiting there.
+
+      📖 **Adding books:** turn on uploads in **Admin → Edit Basic Configuration → Feature Configuration → Enable Uploads**, then use **Upload** in the top bar. Or copy an existing Calibre library (the folder holding `metadata.db`) into `/DATA/AppData/calibreweb/library`.
+
+      ❓ Questions? Contact us at help@yundera.com
+  # The admin login. Calibre-Web's default password policy wants a lower, an
+  # upper, a digit and a symbol; base64 of 32 bytes is 44 characters ending in
+  # "=", so it always carries a symbol. Generated once into the app's .env.
+  secrets:
+    CALIBREWEB_ADMIN_PASSWORD: base64:32
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${CALIBREWEB_ADMIN_PASSWORD}
+      # Calibre-Web keeps the password hash in app.db. Its documented CLI
+      # (`cps.py -s user:pass`) sets it and exits; run it as the app's user
+      # inside the running container.
+      change:
+        apply: script
+        script: |
+          compose exec -T -e CALIBREWEB_ADMIN_PASSWORD calibreweb sh -c \
+            'cd /app/calibre-web && exec s6-setuidgid abc env CALIBRE_DBPATH=/config python3 cps.py -p /config/app.db -s "admin:$CALIBREWEB_ADMIN_PASSWORD"'
+        policy:
+          min_length: 8
+          require: [lower, upper, digit, symbol]
+  # Created and owned by the box user before every start. Calibre-Web runs as
+  # PUID:PGID and writes book files and metadata.db into the library.
+  # seed/library/metadata.db is the empty Calibre library Calibre-Web ships in
+  # its source tree (library/metadata.db at tag 0.6.27); seed/ writes it only
+  # when the library has none, so an existing library is never touched.
+  folders:
+    - path: /DATA/AppData/calibreweb/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/calibreweb/library
+      user: $PUID
+      group: $PGID
+  steps:
+    # Calibre-Web creates its settings database with the image's documented,
+    # publicly known default admin password. Create it before the first start and set the generated password with the
+    # app's own CLI, so the default login is never reachable. Built under a
+    # temporary name and moved into place only on success, and skipped once
+    # app.db exists, so a password changed later is never reset.
+    - name: admin-password
+      at: setup
+      run: always
+      script: |
+        [ -e "$APP_DIR/config/app.db" ] && exit 0
+        docker run --rm --user "$PUID:$PGID" -e CALIBREWEB_ADMIN_PASSWORD -e CALIBRE_DBPATH=/config \
+          -v "$APP_DIR/config:/config" --entrypoint sh \
+          lscr.io/linuxserver/calibre-web:0.6.27-ls413 -c \
+          'cd /app/calibre-web && rm -f /config/app.db.init && python3 cps.py -p /config/app.db.init -s "admin:$CALIBREWEB_ADMIN_PASSWORD" && mv /config/app.db.init /config/app.db'
