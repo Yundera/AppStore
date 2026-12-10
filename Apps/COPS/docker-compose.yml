@@ -1,0 +1,152 @@
+name: cops
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  cops:
+    image: lscr.io/linuxserver/cops:4.6.1-ls24
+    container_name: cops
+    restart: unless-stopped
+    # LinuxServer convention: the image starts as root, re-owns /config and runs
+    # nginx and PHP as PUID:PGID.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The admin login, read by seed/config/config/local.php (getenv). Being in
+      # the environment, a change from Maison recreates the container with it.
+      COPS_ADMIN_PASSWORD: ${COPS_ADMIN_PASSWORD}
+    expose:
+      - 80
+    networks:
+      - pcs
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/cops/config:/config     # config/local.php (settings, login), thumbnail cache
+      - ${DATA_ROOT:-/DATA}/AppData/cops/library:/books     # the Calibre library: metadata.db and the book files
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: cops
+  webui_port: 80
+  index: /
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "books", "ebooks", "opds", "calibre"]
+  developer: Sébastien Lucas and mikespub (COPS), LinuxServer.io (image)
+  title:
+    en_us: COPS
+  tagline:
+    en_us: Serve your Calibre library to browsers and e-readers over OPDS
+  description:
+    en_us: |
+      COPS (Calibre OPDS PHP Server) publishes a Calibre library on the web. Browse and download your eBooks from any browser, and connect e-reader apps (KOReader, Moon+ Reader, Thorium, Aldiko…) to its OPDS feed to download straight to your device. Changes made to the library with Calibre show up immediately.
+
+      • Browse by author, series, tag, publisher, language and rating, with search
+      • Download in every format the library holds, or read EPUB in the browser
+      • OPDS feed for e-reader apps, with the same login as the web pages
+      • Lightweight: no database of its own, it reads Calibre's `metadata.db` directly
+
+      **Your library:** COPS reads a Calibre library, it does not add or edit books. An empty library is created in `/DATA/AppData/cops/library` on first start. To publish the library you keep with Calibre on your computer, copy the contents of your *Calibre Library* folder (with its `metadata.db`) there.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tips:
+    before_install:
+      en_us: |
+        🔑 **Sign in as `admin`**. The password is generated for this install and shown when you first open the app, and again from the tile menu (Credentials). Your browser asks for it in its own sign-in prompt. Change it from the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
+
+        📚 **Adding books:** COPS only publishes a Calibre library. Copy the contents of your *Calibre Library* folder (the one holding `metadata.db`) into `/DATA/AppData/cops/library`, replacing the empty library created at install. Changes show up on the next page load.
+
+        📱 **E-readers:** add an OPDS catalog in your reading app: the address COPS opens at, followed by `/feed`, with user `admin` and the same password.
+
+        ⚙️ **Settings** (title, mail for send-to-Kindle, …) are in `/DATA/AppData/cops/config/config/local.php`. Restart the app after editing it.
+
+        ❓ Questions? Contact us at help@yundera.com
+  store_app_id: cops
+  is_uncontrolled: false
+
+x-compose-app:
+  schema_version: 2
+  version: "4.6.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: cops, name: cops, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: cops
+  title:
+    en_us: COPS
+  tagline:
+    en_us: Serve your Calibre library to browsers and e-readers over OPDS
+  description:
+    en_us: |
+      COPS (Calibre OPDS PHP Server) publishes a Calibre library on the web. Browse and download your eBooks from any browser, and connect e-reader apps (KOReader, Moon+ Reader, Thorium, Aldiko…) to its OPDS feed to download straight to your device. Changes made to the library with Calibre show up immediately.
+
+      • Browse by author, series, tag, publisher, language and rating, with search
+      • Download in every format the library holds, or read EPUB in the browser
+      • OPDS feed for e-reader apps, with the same login as the web pages
+      • Lightweight: no database of its own, it reads Calibre's `metadata.db` directly
+
+      **Your library:** COPS reads a Calibre library, it does not add or edit books. An empty library is created in `/DATA/AppData/cops/library` on first start. To publish the library you keep with Calibre on your computer, copy the contents of your *Calibre Library* folder (with its `metadata.db`) there.
+  developer: Sébastien Lucas and mikespub (COPS), LinuxServer.io (image)
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🔑 **Sign in as `admin`**. The password is generated for this install and shown when you first open the app, and again from the tile menu (Credentials). Your browser asks for it in its own sign-in prompt. Change it from the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
+
+      📚 **Adding books:** COPS only publishes a Calibre library. Copy the contents of your *Calibre Library* folder (the one holding `metadata.db`) into `/DATA/AppData/cops/library`, replacing the empty library created at install. Changes show up on the next page load.
+
+      📱 **E-readers:** add an OPDS catalog in your reading app: the address COPS opens at, followed by `/feed`, with user `admin` and the same password.
+
+      ⚙️ **Settings** (title, mail for send-to-Kindle, …) are in `/DATA/AppData/cops/config/config/local.php`. Restart the app after editing it.
+
+      ❓ Questions? Contact us at help@yundera.com
+  # The login. COPS checks HTTP basic authentication on every page and on the
+  # OPDS feed against `cops_basic_authentication`, which seed/config/config/local.php
+  # sets from this variable. Generated once into the app's .env.
+  secrets:
+    COPS_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${COPS_ADMIN_PASSWORD}
+      # COPS reads the variable on every request; Maison rewrites .env and
+      # recreates the container.
+      change:
+        apply: env
+  # Created and owned by the box user before every start.
+  # seed/library/metadata.db is the empty Calibre library that Calibre-Web ships
+  # in its source tree (library/metadata.db at tag 0.6.27); seed/ writes it only
+  # when the library has none, so a library copied in is never touched.
+  folders:
+    - path: /DATA/AppData/cops/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/cops/library
+      user: $PUID
+      group: $PGID
