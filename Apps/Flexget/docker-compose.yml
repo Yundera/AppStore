@@ -1,0 +1,148 @@
+name: flexget
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # FlexGet daemon with its web UI and API on 5050, in one LinuxServer image.
+  # The web UI has its own mandatory login (user `flexget`); its password is
+  # generated per install (x-compose-app.secrets) and applied by the image's
+  # init through FG_WEBUI_PASSWORD (`flexget web passwd`) on every start.
+  flexget:
+    image: lscr.io/linuxserver/flexget:v3.22.19-ls405
+    container_name: flexget
+    # No `user:`: the s6 init needs root to apply PUID/PGID, then runs FlexGet
+    # as PUID:PGID. See rationale.md.
+    restart: unless-stopped
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      FG_WEBUI_PASSWORD: ${FLEXGET_WEBUI_PASSWORD}
+    expose:
+      - 5050
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/flexget/config:/config
+      - ${DATA_ROOT:-/DATA}/Downloads:/data
+    networks:
+      - pcs
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: flexget
+  webui_port: 5050
+  architectures:
+    - amd64
+    - arm64
+  category: Downloader
+  tags: ["files", "personal"]
+  developer: FlexGet Team
+  author: LinuxServer.io
+  title:
+    en_us: FlexGet
+  tagline:
+    en_us: A multipurpose automation tool for all of your media.
+  description:
+    en_us: FlexGet is a multipurpose automation tool for your media. It reads RSS feeds, HTML pages, APIs and more, filters what it finds (series, movies, quality) and fetches it or hands it to your download client (Deluge, qBittorrent, Transmission). Tasks are written in its YAML config, which you can edit, run and schedule from the web UI. Files it downloads go to your shared /DATA/Downloads folder (read and write). The web UI asks for the user flexget and the password Maison shows on first open (also in the tile menu under Credentials).
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  store_app_id: flexget
+  tips:
+    before_install:
+      en_us: |
+        🔐 The web UI asks you to sign in as **flexget** with a password Maison generates
+        for this install. It is shown the first time you open the app (also in the tile
+        menu under **Credentials**). Change it from the app's **Security** tab in Maison:
+        the container re-applies it on every start, so a password changed inside FlexGet
+        is replaced at the next restart.
+
+        📝 FlexGet does nothing until you give it tasks. Open **Config** in the web UI to
+        edit `config.yml` (it ships with one example task and scheduling off), then run a
+        task from **Tasks**, or set `schedules` to run them automatically. See
+        https://flexget.com/Configuration.
+
+        📂 Files it downloads go to `/data`, which is your `/DATA/Downloads` folder (this
+        app can read and write that whole folder). Settings and history live in
+        `/DATA/AppData/flexget/`.
+
+        🔗 Download clients installed on this box (Deluge, qBittorrent, Transmission) are
+        reached by their app name as the host, for example `qbittorrent`.
+
+x-compose-app:
+  schema_version: 2
+  id: flexget
+  version: "3.22.19"
+  # The first route is the web UI. Its upstream-port is in the service's expose:.
+  routes:
+    - { service: flexget, name: flexget, upstream-port: 5050 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and older Maison builds, and must match.
+  title:
+    en_us: FlexGet
+  tagline:
+    en_us: A multipurpose automation tool for all of your media.
+  description:
+    en_us: FlexGet is a multipurpose automation tool for your media. It reads RSS feeds, HTML pages, APIs and more, filters what it finds (series, movies, quality) and fetches it or hands it to your download client (Deluge, qBittorrent, Transmission). Tasks are written in its YAML config, which you can edit, run and schedule from the web UI. Files it downloads go to your shared /DATA/Downloads folder (read and write). The web UI asks for the user flexget and the password Maison shows on first open (also in the tile menu under Credentials).
+  developer: FlexGet Team
+  category: Downloader
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🔐 The web UI asks you to sign in as **flexget** with a password Maison generates
+      for this install. It is shown the first time you open the app (also in the tile
+      menu under **Credentials**). Change it from the app's **Security** tab in Maison:
+      the container re-applies it on every start, so a password changed inside FlexGet
+      is replaced at the next restart.
+
+      📝 FlexGet does nothing until you give it tasks. Open **Config** in the web UI to
+      edit `config.yml` (it ships with one example task and scheduling off), then run a
+      task from **Tasks**, or set `schedules` to run them automatically. See
+      https://flexget.com/Configuration.
+
+      📂 Files it downloads go to `/data`, which is your `/DATA/Downloads` folder (this
+      app can read and write that whole folder). Settings and history live in
+      `/DATA/AppData/flexget/`.
+
+      🔗 Download clients installed on this box (Deluge, qBittorrent, Transmission) are
+      reached by their app name as the host, for example `qbittorrent`.
+  secrets:
+    # The web UI password a person signs in with (user `flexget`).
+    FLEXGET_WEBUI_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Web UI login
+      username: flexget
+      password: ${FLEXGET_WEBUI_PASSWORD}
+      # The image's init runs `flexget web passwd "$FG_WEBUI_PASSWORD"` on every
+      # start, so a new value only needs the container recreated.
+      change:
+        apply: env
+  folders:
+    - path: /DATA/AppData/flexget/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID
