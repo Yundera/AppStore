@@ -1,0 +1,278 @@
+name: dillinger
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  dillinger:
+    # AppShield gate: Dillinger has no login of its own, so every request goes
+    # through this SSO sidecar first.
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: dillinger
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: dillinger
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      # Behind the gate sits the app's own router (dillinger-router), then Dillinger.
+      BACKEND_HOST: "dillinger-router"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/dillinger/gate:/data
+    depends_on:
+      - dillinger-router
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the app's
+      # own network to reach the router.
+      - pcs
+      - dillinger-internal
+
+  dillinger-backend:
+    # LinuxServer's image of Dillinger v3.39.1 (amd64 + arm64). LinuxServer marked
+    # the image deprecated on 2024-03-20 and this build is its last.
+    image: lscr.io/linuxserver/dillinger:v3.39.1-ls196
+    container_name: dillinger-backend
+    restart: unless-stopped
+    expose:
+      - 8080
+    environment:
+      # LinuxServer convention: the init runs as root, then the app drops to PUID:PGID.
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # PDF export runs Chromium (via Puppeteer). Docker's default seccomp profile
+      # refuses the namespaces Chromium's sandbox needs ("Failed to move to new
+      # namespace"), so the export fails. Alpine's chromium-browser wrapper
+      # appends this variable to Chromium's flags. That is enough without granting
+      # the container any privilege. See rationale.md.
+      CHROMIUM_USER_FLAGS: "--no-sandbox"
+    volumes:
+      # Dillinger's only server-side state: its plugin configuration
+      # (/config/configs). Documents themselves are kept in the browser.
+      - ${DATA_ROOT:-/DATA}/AppData/dillinger/config:/config
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          # Node, plus Chromium when a document is exported to PDF.
+          memory: 768M
+    networks:
+      # App-private: reached only through the gate.
+      - dillinger-internal
+
+  # The app's own router, behind the gate (every request is gated anyway). It
+  # proxies everything to Dillinger and answers one path itself: the editor
+  # theme file Dillinger asks for but does not ship (see rationale.md).
+  dillinger-router:
+    image: nginx:1.31.10-alpine
+    container_name: dillinger-router
+    restart: unless-stopped
+    depends_on:
+      - dillinger-backend
+    expose:
+      - 80
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    configs:
+      - source: dillinger-router
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      # App-private: reached only by the gate.
+      - dillinger-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate, the router and the backend.
+  dillinger-internal:
+    driver: bridge
+
+configs:
+  dillinger-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Document import/export pass through unbuffered and unbounded (the gate caps them).
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # PDF export renders in Chromium and can take a while.
+        proxy_read_timeout 300s;
+
+        proxy_http_version 1.1;
+        # The gate already set these from the real client; pass them on as they are.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$app dillinger-backend:8080;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Dillinger 3.39.1 calls setTheme("ace/theme/github") but does not bundle
+        # that theme, so the editor fetches /theme-github.js, gets a 404 and a
+        # console error, and keeps Ace's default (textmate) theme. This answers
+        # that one request with the theme module defined as that same default,
+        # so the editor looks exactly as before and loads without the error.
+        location = /theme-github.js {
+          default_type application/javascript;
+          add_header Cache-Control "public, max-age=86400";
+          return 200 'ace.define("ace/theme/github",["require","exports","module","ace/theme/textmate"],function(r,e,m){m.exports=r("ace/theme/textmate");});';
+        }
+
+        location / { proxy_pass http://$$app; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: dillinger
+  webui_port: 80
+  index: /
+  category: Productivity
+  tags: ["markdown", "editor", "writing"]
+  developer: Joe McCann (packaged by LinuxServer.io)
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Dillinger
+  tagline:
+    en_us: Online Markdown editor with live preview
+  description:
+    en_us: |
+      Dillinger is a Markdown editor that runs in your browser: write on the left, see the rendered result live on the right. Documents can be exported as Markdown, styled HTML or PDF, and the editor offers a distraction-free mode, word count, scroll sync and GitHub-flavoured Markdown.
+
+      **Where your documents are kept:** Dillinger stores your documents in your web browser (its local storage), not on the server. They stay in the browser you wrote them in; export a document to keep a copy elsewhere. The server keeps only Dillinger's plugin settings.
+
+      **Note:** this listing uses LinuxServer.io's Dillinger image, which LinuxServer marked deprecated in March 2024 and no longer updates.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Dillinger is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Your documents live in your browser:** Dillinger saves them in the browser's local storage, not on the server. Clearing your browser data deletes them; use **Export as** to keep a copy.
+
+        Access via: `${APP_URL:-https://dillinger-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: dillinger
+  version: "3.39.1"
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: dillinger, name: dillinger, upstream-port: 80 }
+  title:
+    en_us: Dillinger
+  tagline:
+    en_us: Online Markdown editor with live preview
+  description:
+    en_us: |
+      Dillinger is a Markdown editor that runs in your browser: write on the left, see the rendered result live on the right. Documents can be exported as Markdown, styled HTML or PDF, and the editor offers a distraction-free mode, word count, scroll sync and GitHub-flavoured Markdown.
+
+      **Where your documents are kept:** Dillinger stores your documents in your web browser (its local storage), not on the server. They stay in the browser you wrote them in; export a document to keep a copy elsewhere. The server keeps only Dillinger's plugin settings.
+
+      **Note:** this listing uses LinuxServer.io's Dillinger image, which LinuxServer marked deprecated in March 2024 and no longer updates.
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: Joe McCann (packaged by LinuxServer.io)
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Dillinger is protected by your server account (single sign-on).
+      On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Your documents live in your browser:** Dillinger saves them in the browser's local storage, not on the server. Clearing your browser data deletes them; use **Export as** to keep a copy.
+
+      Access via: `${APP_URL:-https://dillinger-${APP_DOMAIN}}`
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/dillinger/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/dillinger/config
+      user: $PUID
+      group: $PGID
