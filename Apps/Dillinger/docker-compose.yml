@@ -93,7 +93,7 @@ services:
   # proxies everything to Dillinger and answers one path itself: the editor
   # theme file Dillinger asks for but does not ship (see rationale.md).
   dillinger-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: dillinger-router
     restart: unless-stopped
     depends_on:
@@ -276,3 +276,4 @@ x-compose-app:
     - path: /DATA/AppData/dillinger/config
       user: $PUID
       group: $PGID
+
