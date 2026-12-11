@@ -1,0 +1,206 @@
+name: netbox
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # LinuxServer's NetBox: uWSGI serves the web UI and the API on port 8000 and runs the
+  # background worker (rqworker). Runs as root under s6 and drops to $PUID:$PGID;
+  # touches only its app folder. Every start applies the database migrations and
+  # creates the `admin` superuser from SUPERUSER_EMAIL/SUPERUSER_PASSWORD if it is missing.
+  # Its settings are /config/configuration.py, seeded from seed/config/ and read from
+  # the environment below (LinuxServer's own template leaves LOGIN_REQUIRED off).
+  netbox:
+    image: lscr.io/linuxserver/netbox:v4.7.7-ls399
+    container_name: netbox
+    restart: unless-stopped
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The image's own health check calls localhost with this Host header.
+      ALLOWED_HOST: localhost
+      # Every address the box serves the app at (Django host and CSRF checks).
+      NETBOX_ALLOWED_HOSTS: ${APP_HOSTS:-netbox-${APP_DOMAIN},netbox.${APP_DOMAIN}}
+      NETBOX_CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://netbox-${APP_DOMAIN},https://netbox.${APP_DOMAIN}}
+      NETBOX_SECRET_KEY: ${NETBOX_SECRET_KEY}
+      SUPERUSER_EMAIL: ${APP_EMAIL:-admin@${APP_DOMAIN}}
+      SUPERUSER_PASSWORD: ${NETBOX_ADMIN_PASSWORD}
+      DB_HOST: netbox-db
+      DB_PORT: "5432"
+      DB_NAME: netbox
+      DB_USER: netbox
+      DB_PASSWORD: ${NETBOX_DB_PASSWORD}
+      REDIS_HOST: netbox-valkey
+      REDIS_PORT: "6379"
+    volumes:
+      # configuration.py, uploaded images and attachments (media/) and custom scripts.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    depends_on:
+      netbox-db:
+        condition: service_healthy
+      netbox-valkey:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8000/login/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # The first start applies several hundred migrations, which take over ten minutes on a small box.
+      start_period: 1800s
+    expose:
+      - 8000
+    networks:
+      # On `pcs` because the route serves it; the database and cache are on the app's own network.
+      - pcs
+      - netbox-internal
+
+  netbox-db:
+    image: postgres:17.12-alpine
+    container_name: netbox-db
+    restart: unless-stopped
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    environment:
+      POSTGRES_DB: netbox
+      POSTGRES_USER: netbox
+      POSTGRES_PASSWORD: ${NETBOX_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netbox -d netbox"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - netbox-internal
+
+  # Background task queue and cache.
+  netbox-valkey:
+    image: docker.io/valkey/valkey:9.2.2-alpine
+    container_name: netbox-valkey
+    restart: unless-stopped
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/valkey:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - netbox-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  netbox-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: netbox
+  store_app_id: netbox
+  webui_port: 8000
+  index: /
+  category: Network
+  developer: NetBox Labs
+  author: LinuxServer.io
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: NetBox
+  tagline:
+    en_us: The source of truth for your network and data centre
+  description:
+    en_us: &desc |
+      **NetBox** is the open-source source of truth for network and infrastructure engineers. Originally built by DigitalOcean's network engineering team, it models everything your network is made of and how it fits together.
+
+      **What you get:**
+      - **IPAM:** IP prefixes, addresses, ranges, VRFs, VLANs and ASNs, with utilisation at a glance
+      - **DCIM:** sites, racks with elevations, devices, interfaces, cables and power
+      - Circuits and providers, virtual machines and clusters, tenancy and contacts
+      - Custom fields, tags, journals and a full change log
+      - A complete REST and GraphQL API for automation (Ansible, Terraform, scripts)
+
+      An **admin** account is created at install; its password is shown when you first open the app. Nothing is visible without signing in.
+  tips:
+    before_install:
+      en_us: &tips |
+        **🔑 Admin account**
+
+        The first start builds the database, which can take up to 15 minutes on a small server. Then sign in as `admin` with the password shown when you open the app, and again from the tile menu → **Credentials**. Change it in NetBox from the user menu → **Change Password**.
+
+        **More people:** NetBox has no self sign-up. Add users under **Admin → Authentication → Users**.
+
+        **API:** create a token under the user menu → **API Tokens**, then call the app's address followed by `/api/`.
+
+        Outgoing email is not configured.
+
+x-compose-app:
+  schema_version: 2
+  version: "4.7.7"
+  id: netbox
+  title:
+    en_us: NetBox
+  tagline:
+    en_us: The source of truth for your network and data centre
+  description:
+    en_us: *desc
+  developer: NetBox Labs
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  resources:
+    recommended:
+      memory: 2G
+  routes:
+    - service: netbox
+      name: netbox
+      upstream-port: 8000
+  # LinuxServer's init starts as root and hands /config to PUID:PGID, the user uWSGI
+  # and the worker run as; the folder is created for that user before the first start.
+  folders:
+    - /DATA/AppData/$AppID/config
+  secrets:
+    NETBOX_SECRET_KEY: alnum:64
+    NETBOX_DB_PASSWORD: alnum:32
+    # Alphanumeric: the image splices it into a Python string when it creates the admin.
+    NETBOX_ADMIN_PASSWORD: alnum:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${NETBOX_ADMIN_PASSWORD}
+      note:
+        en_us: Sign in with this username and password. Change the password in NetBox from the user menu → Change Password.
