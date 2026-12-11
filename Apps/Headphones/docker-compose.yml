@@ -1,0 +1,162 @@
+name: headphones
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  headphones:
+    # LinuxServer deprecated this image in October 2023; a78f38c1-ls156 is its
+    # last build (amd64 + arm64) and the digest `latest` still points at.
+    image: lscr.io/linuxserver/headphones:a78f38c1-ls156
+    container_name: headphones
+    restart: unless-stopped
+    # No `user:`: the image's s6 init needs root to map PUID/PGID onto its `abc`
+    # user and own /config, then starts Headphones as `abc` (= PUID:PGID).
+    # See rationale.md.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - 8181
+    networks:
+      - pcs
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/headphones/config:/config   # config.ini, database, logs, cache
+      - ${DATA_ROOT:-/DATA}/Downloads:/downloads                # where download clients put finished files
+      - ${DATA_ROOT:-/DATA}/Media/Music:/music                  # music library (same folder as Lidarr, Jellyfin)
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: headphones
+  webui_port: 8181
+  index: /
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "personal"]
+  developer: rembo10 (Headphones)
+  author: LinuxServer.io
+  title:
+    en_us: Headphones
+  tagline:
+    en_us: Automated music downloader for Usenet and BitTorrent.
+  description:
+    en_us: Headphones watches the artists you follow and automatically finds and downloads their albums through your Usenet (SABnzbd, NZBGet) or BitTorrent (Transmission, qBittorrent, Deluge, µTorrent) client, then tags, renames and moves them into your music library. It reads and writes in your shared /DATA/Media/Music folder (the library Jellyfin and Lidarr use) and /DATA/Downloads. The web UI is behind a password login from the first start. Note that LinuxServer no longer updates this image (last build October 2023).
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  store_app_id: headphones
+  is_uncontrolled: false
+  tips:
+    before_install:
+      en_us: |
+        🎧 **Headphones** follows your favourite artists and downloads their albums automatically.
+
+        🔐 **Sign in as `admin`**. The password is shown when you first open the app, and again from the tile menu (Credentials). To change it, use the app's **Security** tab in Maison, so the Credentials dialog stays correct.
+
+        📂 Headphones reads and writes in your shared folders: `/DATA/Media/Music` (seen as `/music`, the library it scans and moves finished albums into) and `/DATA/Downloads` (seen as `/downloads`). Its own settings stay in `/DATA/AppData/headphones/`.
+
+        🔗 To download, open **Settings → Download settings** and add your client: for example **SABnzbd** at `http://sabnzbd:8080`, or **Transmission**/**Deluge** by container name. Add indexers under **Settings → Search providers**, then search for an artist from the top bar.
+
+        ⚠️ LinuxServer no longer updates this image (last build October 2023).
+
+        ❓ Questions? Contact us at help@yundera.com
+
+x-compose-app:
+  schema_version: 2
+  id: headphones
+  version: "a78f38c1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: headphones, name: headphones, upstream-port: 8181 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Headphones
+  tagline:
+    en_us: Automated music downloader for Usenet and BitTorrent.
+  description:
+    en_us: Headphones watches the artists you follow and automatically finds and downloads their albums through your Usenet (SABnzbd, NZBGet) or BitTorrent (Transmission, qBittorrent, Deluge, µTorrent) client, then tags, renames and moves them into your music library. It reads and writes in your shared /DATA/Media/Music folder (the library Jellyfin and Lidarr use) and /DATA/Downloads. The web UI is behind a password login from the first start. Note that LinuxServer no longer updates this image (last build October 2023).
+  developer: rembo10 (Headphones)
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🎧 **Headphones** follows your favourite artists and downloads their albums automatically.
+
+      🔐 **Sign in as `admin`**. The password is shown when you first open the app, and again from the tile menu (Credentials). To change it, use the app's **Security** tab in Maison, so the Credentials dialog stays correct.
+
+      📂 Headphones reads and writes in your shared folders: `/DATA/Media/Music` (seen as `/music`, the library it scans and moves finished albums into) and `/DATA/Downloads` (seen as `/downloads`). Its own settings stay in `/DATA/AppData/headphones/`.
+
+      🔗 To download, open **Settings → Download settings** and add your client: for example **SABnzbd** at `http://sabnzbd:8080`, or **Transmission**/**Deluge** by container name. Add indexers under **Settings → Search providers**, then search for an artist from the top bar.
+
+      ⚠️ LinuxServer no longer updates this image (last build October 2023).
+
+      ❓ Questions? Contact us at help@yundera.com
+  # The web UI login. Headphones' own HTTP basic auth turns on when config.ini
+  # has an http_password; seed/config/config.ini.tmpl writes this value there on
+  # first install. `alnum` because config.ini is parsed by ConfigObj, where `#`
+  # and quotes would need escaping.
+  secrets:
+    HEADPHONES_ADMIN_PASSWORD: alnum:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${HEADPHONES_ADMIN_PASSWORD}
+      # Headphones reads config.ini at start and writes it back at shutdown, so
+      # the change is made while it is stopped: stop, set http_password in
+      # config.ini (in the app's own image, as PUID:PGID, the value passed with
+      # -e), start again.
+      change:
+        apply: script
+        images:
+          - lscr.io/linuxserver/headphones:a78f38c1-ls156
+        script: |
+          compose stop headphones
+          docker run --rm -i --user "$PUID:$PGID" --entrypoint sh \
+            -e HEADPHONES_ADMIN_PASSWORD \
+            -v "$APP_DIR/config:/config" \
+            lscr.io/linuxserver/headphones:a78f38c1-ls156 -s <<'SH'
+          set -e
+          [ -n "$HEADPHONES_ADMIN_PASSWORD" ]
+          sed -i "s/^http_password = .*/http_password = $HEADPHONES_ADMIN_PASSWORD/" /config/config.ini
+          grep -qx "http_password = $HEADPHONES_ADMIN_PASSWORD" /config/config.ini
+          SH
+          compose start headphones
+        policy:
+          charset: alnum
+  # Created and chowned to $PUID:$PGID before every up.
+  folders:
+    - path: /DATA/AppData/headphones/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Music
+      user: $PUID
+      group: $PGID
