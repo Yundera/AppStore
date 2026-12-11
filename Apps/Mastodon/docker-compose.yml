@@ -1,0 +1,262 @@
+name: mastodon
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # LinuxServer's all-in-one Mastodon: web (puma), streaming and sidekiq under s6,
+  # behind the image's own nginx. The platform's proxy reaches it over plain HTTP on
+  # port 80; seed/config/nginx/site-confs/default.conf makes that nginx forward the
+  # proxy's X-Forwarded-Proto rather than its own http (Rails' force_ssl loops on it).
+  # Runs as root under s6 and drops to $PUID:$PGID; touches only its app folder.
+  # Its first start runs `rails db:prepare`, which creates the schema.
+  mastodon:
+    image: lscr.io/linuxserver/mastodon:v5.0.1-ls231
+    container_name: mastodon
+    hostname: mastodon
+    restart: unless-stopped
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The server's permanent identity: every account is @name@mastodon.<domain> and
+      # every post URI is built on it, so it can never move once the database exists.
+      # Spelled on the dot form on purpose (own-address exception), like Synapse's
+      # matrix.<domain>, and never from APP_HOST, which follows the box's name form.
+      LOCAL_DOMAIN: mastodon.${APP_DOMAIN}
+      # Mastodon refuses any Host it does not know (Rails host authorization): every
+      # address the box serves the app at is allowed.
+      ALTERNATE_DOMAINS: ${APP_HOSTS:-mastodon-${APP_DOMAIN},mastodon.${APP_DOMAIN}}
+      DB_HOST: mastodon-db
+      DB_PORT: "5432"
+      DB_NAME: mastodon
+      DB_USER: mastodon
+      DB_PASS: ${MASTODON_DB_PASSWORD}
+      REDIS_HOST: mastodon-valkey
+      REDIS_PORT: "6379"
+      ES_ENABLED: "false"
+      SECRET_KEY_BASE: ${MASTODON_SECRET_KEY_BASE}
+      OTP_SECRET: ${MASTODON_OTP_SECRET}
+      ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY: ${MASTODON_AR_PRIMARY_KEY}
+      ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY: ${MASTODON_AR_DETERMINISTIC_KEY}
+      ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT: ${MASTODON_AR_DERIVATION_SALT}
+      # Web push keys, an EC keypair no secrets generator produces: written to .env
+      # once by the `vapid-keys` step below.
+      VAPID_PRIVATE_KEY: ${MASTODON_VAPID_PRIVATE_KEY:-}
+      VAPID_PUBLIC_KEY: ${MASTODON_VAPID_PUBLIC_KEY:-}
+    volumes:
+      # nginx config (seeded), its keys and all uploaded media (mastodon/public/system).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    depends_on:
+      mastodon-db:
+        condition: service_healthy
+      mastodon-valkey:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+    expose:
+      - 80
+    networks:
+      # On `pcs` because the route serves it; the database and cache are on the app's own network.
+      - pcs
+      - mastodon-internal
+
+  mastodon-db:
+    image: postgres:17.12-alpine
+    container_name: mastodon-db
+    restart: unless-stopped
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    environment:
+      POSTGRES_DB: mastodon
+      POSTGRES_USER: mastodon
+      POSTGRES_PASSWORD: ${MASTODON_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mastodon -d mastodon"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - mastodon-internal
+
+  # Sidekiq queues, home feeds and caches.
+  mastodon-valkey:
+    image: docker.io/valkey/valkey:9.2.0-alpine
+    container_name: mastodon-valkey
+    restart: unless-stopped
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/valkey:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - mastodon-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  mastodon-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: mastodon
+  store_app_id: mastodon
+  webui_port: 80
+  index: /auth/sign_in
+  category: Social
+  developer: Mastodon gGmbH
+  author: LinuxServer.io
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Mastodon
+  tagline:
+    en_us: Your own server on the decentralised social network
+  description:
+    en_us: &desc |
+      **Mastodon** is a free, open-source social network server built on ActivityPub. Run your own server, post to your followers and follow people on any other Mastodon or fediverse server, like email between providers.
+
+      **What you get:**
+      - Your own social identity: `@you@mastodon.<your-domain>`
+      - Posts with images, video and polls, a chronological home timeline, no ads and no algorithm
+      - Follow and be followed across the fediverse (mastodon.social, Pixelfed, PeerTube and thousands more)
+      - The full web app, and the official Mastodon apps for iOS and Android
+      - Moderation tools and an admin dashboard
+
+      An **Owner** account is created at install; its email and password are shown when you first open the app. Registration is closed: the owner invites or approves new people.
+
+      Profiles and public posts are public on purpose: that is how other servers and people find them. Outgoing email is not configured.
+  tips:
+    before_install:
+      en_us: &tips |
+        **⚠️ Your server's identity is permanent.** Accounts are `@name@mastodon.<your-domain>` and cannot move to another domain later.
+
+        **🔑 Owner account**
+
+        An Owner account is created on first start (allow a few minutes: the database is built first). Its email and password are shown when you open the app, and again from the tile menu → **Credentials**. Change the password in Mastodon under **Preferences → Account**.
+
+        **Adding people:** registrations are closed. Invite people from **Preferences → Invite people**, or open sign-ups with approval under **Administration → Server settings → Registrations**.
+
+        **Public by design:** your profile, public posts and the server's About page can be read without signing in, and other servers fetch them. Everything else needs a login.
+
+        **Mobile apps:** in the official Mastodon app, pick "Log in" and enter `mastodon.<your-domain>`.
+
+        Outgoing email is not configured, so Mastodon sends no notification or password-reset emails.
+
+x-compose-app:
+  schema_version: 2
+  version: "5.0.1"
+  id: mastodon
+  title:
+    en_us: Mastodon
+  tagline:
+    en_us: Your own server on the decentralised social network
+  description:
+    en_us: *desc
+  developer: Mastodon gGmbH
+  category: Social
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  resources:
+    recommended:
+      memory: 4G
+  # The tile opens the sign-in page; a signed-in user is sent on to their home timeline.
+  routes:
+    - service: mastodon
+      name: mastodon
+      upstream-port: 80
+      path: /auth/sign_in
+  # LinuxServer's init starts as root and hands /config to PUID:PGID, the user puma,
+  # sidekiq and nginx run as; the folder is created for that user before the first start.
+  folders:
+    - /DATA/AppData/$AppID/config
+  secrets:
+    MASTODON_DB_PASSWORD: alnum:32
+    MASTODON_SECRET_KEY_BASE: hex:64
+    MASTODON_OTP_SECRET: hex:64
+    MASTODON_AR_PRIMARY_KEY: alnum:32
+    MASTODON_AR_DETERMINISTIC_KEY: alnum:32
+    MASTODON_AR_DERIVATION_SALT: alnum:32
+  credentials:
+    - label:
+        en_us: Owner
+      username: ${APP_EMAIL}
+      password: ${MASTODON_OWNER_PASSWORD}
+      note:
+        en_us: Sign in with this email and password. Change the password in Mastodon under Preferences → Account.
+  steps:
+    # VAPID (web push) keys: an EC keypair in Mastodon's own encoding, which no secrets
+    # generator produces. Generated once with the image's documented helper and kept
+    # in .env ($MAISON_ENV only adds absent keys); guarded on the value.
+    - name: vapid-keys
+      at: setup
+      run: always
+      images:
+        - lscr.io/linuxserver/mastodon:v5.0.1-ls231
+      script: |
+        [ -n "${MASTODON_VAPID_PRIVATE_KEY:-}" ] && exit 0
+        keys=$(docker run --rm --entrypoint /bin/bash lscr.io/linuxserver/mastodon:v5.0.1-ls231 /generate-vapid)
+        priv=$(printf '%s\n' "$keys" | sed -n 's/^VAPID_PRIVATE_KEY=//p' | tr -d '\r')
+        pub=$(printf '%s\n' "$keys" | sed -n 's/^VAPID_PUBLIC_KEY=//p' | tr -d '\r')
+        if [ -z "$priv" ] || [ -z "$pub" ]; then printf '%s\n' "$keys"; exit 1; fi
+        echo "MASTODON_VAPID_PRIVATE_KEY=$priv" >> "$MAISON_ENV"
+        echo "MASTODON_VAPID_PUBLIC_KEY=$pub" >> "$MAISON_ENV"
+    # The Owner account, through Mastodon's documented CLI (tootctl). tootctl picks the
+    # password itself and has no option to set one, so the step keeps what it printed
+    # in .env, where the Credentials dialog reads it. It also closes registrations.
+    # Guarded on that value, which travels with the app folder on a restore.
+    - name: owner-account
+      at: started
+      run: always
+      timeout: 15m
+      script: |
+        [ -n "${MASTODON_OWNER_PASSWORD:-}" ] && exit 0
+        for i in $(seq 1 150); do
+          compose exec mastodon curl -fsS -o /dev/null http://localhost:3000/health >/dev/null 2>&1 && break
+          sleep 5
+        done
+        out=$(compose exec mastodon /tootctl accounts create owner --email "$APP_EMAIL" --confirmed --approve --role Owner)
+        pw=$(printf '%s\n' "$out" | sed -n 's/^New password: //p' | tr -d '\r')
+        if [ -z "$pw" ]; then printf '%s\n' "$out"; exit 1; fi
+        echo "MASTODON_OWNER_PASSWORD=$pw" >> "$MAISON_ENV"
+        compose exec mastodon /tootctl settings registrations close
