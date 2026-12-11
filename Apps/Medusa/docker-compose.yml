@@ -1,0 +1,198 @@
+name: medusa
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate. It is the routed service, so it is the only service the
+  # internet can reach. Medusa has no login of its own by default, so the gate
+  # is what keeps the dashboard private.
+  #
+  # The gate owns the bare name `medusa`: its hostname is the gate's APP_NAME
+  # (session cookie, assertion audience) and its container_name is where the
+  # provider POSTs back-channel logout. The backend is therefore
+  # `medusa-backend`.
+  medusa-gate:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: medusa
+    hostname: medusa
+    restart: unless-stopped
+    expose:
+      - 80
+    networks:
+      - pcs
+    environment:
+      BACKEND_HOST: medusa-backend
+      BACKEND_PORT: "8081"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/medusa/gate:/data
+    depends_on:
+      - medusa-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  medusa-backend:
+    image: lscr.io/linuxserver/medusa:v1.0.28-ls302
+    container_name: medusa-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init needs root to map PUID/PGID onto its
+    # `abc` user, then runs Medusa as `abc` = $PUID:$PGID (see rationale.md).
+    expose:
+      - 8081
+    # Not routed and not published. It sits on `pcs` because Medusa is the
+    # client of other apps on this server: it sends episodes to qBittorrent,
+    # SABnzbd or Deluge, queries Jackett/Prowlarr Torznab feeds and notifies
+    # Jellyfin, all by container name. Nothing outside the host reaches it.
+    networks:
+      - pcs
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    volumes:
+      # config.ini, main.db (shows, episodes, history), cache.db, failed.db,
+      # logs and the artwork cache: all of Medusa's state.
+      - ${DATA_ROOT:-/DATA}/AppData/medusa/config:/config
+      # Shared TV library, the same folder Sonarr and Jellyfin use.
+      - ${DATA_ROOT:-/DATA}/Media/TV Shows:/tv
+      # Shared downloads folder, where the download clients finish their files.
+      - ${DATA_ROOT:-/DATA}/Downloads:/downloads
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: medusa-gate
+  index: /
+  webui_port: 80
+  tips:
+    before_install:
+      en_us: |
+        📺 **Medusa** watches for new episodes of the shows you follow, downloads them through your download client and files them, renamed, into your TV library.
+
+        🔐 **Protected by your server account (single sign-on).** Medusa sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        ➕ **Getting started:** in **Settings → Search Providers**, enable the indexers you use; in **Settings → Search Settings**, set your torrent or NZB client; then **Shows → Add Shows** and pick `/tv` as the parent folder.
+
+        🔗 **Use container names for other apps on this server:** `http://qbittorrent-backend:80` for qBittorrent, `http://jackett-backend:9117` or `http://prowlarr-backend:9696` for Torznab indexers. In **Settings → Post Processing**, use `/downloads` as the folder to scan.
+
+        📂 Settings and the show database live in `/DATA/AppData/medusa/`. Medusa can read and write `/DATA/Media/TV Shows` (mounted at `/tv`, shared with Sonarr and Jellyfin) and `/DATA/Downloads` (mounted at `/downloads`).
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "personal"]
+  developer: pymedusa
+  description:
+    en_us: Medusa is an automatic video library manager for TV shows. It watches for new episodes of your favourite shows and, when they are posted, sends them to your torrent or Usenet download client, then renames and files them into your library with artwork and metadata. It also searches for subtitles, handles failed downloads and keeps a history of everything it grabbed. Medusa has read and write access to /DATA/Media/TV Shows (your TV library) and /DATA/Downloads.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: Automatic TV show downloader and library manager.
+  title:
+    en_us: Medusa
+  store_app_id: medusa
+  is_uncontrolled: false
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  version: "1.0.28"
+  # The first route is the web UI.
+  routes:
+    - { service: medusa-gate, name: medusa, upstream-port: 80 }
+  id: medusa
+  title:
+    en_us: Medusa
+  tagline:
+    en_us: Automatic TV show downloader and library manager.
+  description:
+    en_us: Medusa is an automatic video library manager for TV shows. It watches for new episodes of your favourite shows and, when they are posted, sends them to your torrent or Usenet download client, then renames and files them into your library with artwork and metadata. It also searches for subtitles, handles failed downloads and keeps a history of everything it grabbed. Medusa has read and write access to /DATA/Media/TV Shows (your TV library) and /DATA/Downloads.
+  developer: pymedusa
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      📺 **Medusa** watches for new episodes of the shows you follow, downloads them through your download client and files them, renamed, into your TV library.
+
+      🔐 **Protected by your server account (single sign-on).** Medusa sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      ➕ **Getting started:** in **Settings → Search Providers**, enable the indexers you use; in **Settings → Search Settings**, set your torrent or NZB client; then **Shows → Add Shows** and pick `/tv` as the parent folder.
+
+      🔗 **Use container names for other apps on this server:** `http://qbittorrent-backend:80` for qBittorrent, `http://jackett-backend:9117` or `http://prowlarr-backend:9696` for Torznab indexers. In **Settings → Post Processing**, use `/downloads` as the folder to scan.
+
+      📂 Settings and the show database live in `/DATA/AppData/medusa/`. Medusa can read and write `/DATA/Media/TV Shows` (mounted at `/tv`, shared with Sonarr and Jellyfin) and `/DATA/Downloads` (mounted at `/downloads`).
+  # Created and chowned before every up. Medusa runs as $PUID:$PGID once the
+  # image's init has dropped root, so the library and download folders must be
+  # the user's for it to write there.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/TV Shows
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID
