@@ -102,7 +102,7 @@ services:
       - manyfold-internal
 
   manyfold-valkey:
-    image: docker.io/valkey/valkey:9.2.0-alpine
+    image: docker.io/valkey/valkey:9.2.2-alpine
     container_name: manyfold-valkey
     restart: unless-stopped
     environment:
@@ -224,3 +224,4 @@ x-compose-app:
     APPSHIELD_PASSWORD: password:24
     # Manyfold's SECRET_KEY_BASE (cookies, database encryption); nobody types it.
     MANYFOLD_SECRET_KEY_BASE: hex:64
+
