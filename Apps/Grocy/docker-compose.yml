@@ -1,0 +1,277 @@
+name: grocy
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The login gate, and the app's only routed service. Grocy's own login ships as
+  # admin/admin and nothing documented sets that password, so the whole app sits
+  # behind AppShield and Grocy trusts the user the gate signed in (see below).
+  grocy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: grocy
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: grocy
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "grocy-router"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/grocy/gate:/data
+    expose:
+      - "80"
+    depends_on:
+      - grocy-router
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the app's own
+      # network to reach Grocy.
+      - pcs
+      - grocy-internal
+
+  grocy-backend:
+    image: lscr.io/linuxserver/grocy:v4.7.1-ls354
+    container_name: grocy-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and runs
+    # nginx and php-fpm as PUID:PGID (`abc`). It touches its own app folder only.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Grocy reads any setting from a GROCY_<name> variable (config.php). Sign-in
+      # is the gate's: Grocy takes the user from the Remote-User header AppShield
+      # sets on every request (and strips from the client's), and creates a Grocy
+      # account on that user's first visit. Grocy's own login form is not used, so
+      # its default admin/admin account cannot sign in.
+      GROCY_AUTH_CLASS: 'Grocy\Middleware\Auth\ReverseProxyAuthMiddleware'
+      GROCY_REVERSE_PROXY_AUTH_HEADER: "Remote-User"
+    # Reached only through the gate and its router: no route, no published port,
+    # not on `pcs`.
+    expose:
+      - "80"
+    volumes:
+      # Everything Grocy keeps: data/grocy.db (SQLite), config.php, uploaded
+      # pictures and files, plugins, and the image's nginx/php settings.
+      - ${DATA_ROOT:-/DATA}/AppData/grocy/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - grocy-internal
+
+  # The app's router, behind the gate (every request is gated anyway). It fixes
+  # the two pages of Grocy's own login that make no sense when the gate signs
+  # users in: Grocy's Logout crashes with a server error when it has no session
+  # of its own (a TypeError in LoginController::Logout), so it is sent to the
+  # gate's sign-out instead; and Grocy's login form is sent to the start page.
+  # Everything else goes to Grocy unchanged. On the app's own network only.
+  grocy-router:
+    image: nginx:1.31.11-alpine
+    container_name: grocy-router
+    restart: unless-stopped
+    depends_on:
+      - grocy-backend
+    expose:
+      - "80"
+    configs:
+      - source: grocy-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - grocy-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # A plain bridge: Grocy still reaches the internet for barcode lookups
+  # (Open Food Facts).
+  grocy-internal:
+    driver: bridge
+
+configs:
+  grocy-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # The gate caps uploads; nothing to add here.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+
+        proxy_http_version 1.1;
+        # The gate already set these from the real client, and the identity headers
+        # (Remote-User & co) Grocy reads: they pass on as they are.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$app grocy-backend:80;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Grocy's own sign-in pages: the gate signs users in and out.
+        location = /logout { return 302 /AppShield/logout; }
+        location = /login { return 302 /; }
+
+        location / { proxy_pass http://$$app; }
+      }
+
+x-casaos:
+  main: grocy
+  webui_port: 80
+  index: /
+  store_app_id: grocy
+  architectures:
+    - amd64
+    - arm64
+  category: Utilities
+  tags: ["groceries", "household", "inventory", "chores"]
+  developer: Bernd Bestel
+  title:
+    en_us: Grocy
+  tagline:
+    en_us: &tagline An ERP system for your kitchen and household.
+  description:
+    en_us: &description |
+      Grocy is a self-hosted groceries and household management system. Keep track of
+      what is in your fridge and pantry, cut down on food waste and stay on top of
+      household tasks.
+
+      - Stock: purchases, consumption, best-before dates and what is about to expire
+      - Shopping lists, filled automatically from what is running low
+      - Recipes and meal plans, checked against what you have in stock
+      - Chores, tasks, batteries and equipment manuals
+      - Barcode scanning, with product lookups from Open Food Facts
+
+      Grocy is protected by this server's sign-in: each person who signs in gets their
+      own Grocy account automatically. Its data stays on your own server, in a SQLite
+      database under `/DATA/AppData/grocy/`.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tips:
+    before_install:
+      en_us: &tips |
+        🔐 **Sign-in.** Grocy is behind this server's sign-in, so it has no login screen
+        or password of its own. The first time someone opens it, Grocy creates an account
+        for them under their server user name, with administrator rights. On a server
+        without single sign-on, use the app password in the tile menu under
+        **Credentials**: everyone who uses it shares the Grocy account `admin`.
+        **Logout** in Grocy's user menu signs you out of this app.
+
+        🛒 **Getting started.** Open **Manage master data** (the wrench menu, top right)
+        to set up locations, quantity units and products, then use **Purchase** and
+        **Consume** to keep your stock up to date. Currency, language and the features
+        you want to see are under **User settings** and **Stock settings**.
+
+        📱 **API and mobile apps.** The API and the mobile apps sign in with an API key
+        (**Manage API keys** in the wrench menu), which this server's sign-in does not
+        pass through: they are not supported in this listing.
+
+        ❓ Questions? Contact us at help@yundera.com
+
+x-compose-app:
+  schema_version: 2
+  id: grocy
+  version: "4.7.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI, served by the gate.
+  routes:
+    - { service: grocy, name: grocy, upstream-port: 80 }
+  # The gate's OIDC client, registered by Maison at the box's provider.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  title:
+    en_us: Grocy
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Bernd Bestel
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # Created and owned before every `up`, so Docker never creates a root-owned
+  # bind source.
+  folders:
+    - path: /DATA/AppData/grocy/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/grocy/gate
+      user: "65534"
+      group: "65534"
