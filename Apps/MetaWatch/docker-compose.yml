@@ -5,14 +5,25 @@ name: metawatch
 # network.
 #
 # SELF-CONTAINED by design. The stack ships its own discovery peer
-# (meta-search), content transport peer (meta-share) and a dedicated meta-core
-# for identity + user state, so it installs on its own with no companion apps:
+# (meta-search), content transport (the meta-share hull and its two transport
+# plugins) and a dedicated meta-core for identity + user state, so it installs
+# on its own with no companion apps:
 #
-#   metawatch-core   → identity keystore + the User Data Layer op-log
-#   metawatch-search → discovery (federated Kamilata search, poster recovery)
-#   metawatch-share  → content transport (byte Range, bitswap, BitTorrent)
-#   metawatch-app    → the UI/back-end the browser talks to
-#   metawatch        → AppShield OIDC gate, the ONLY publicly reachable service
+#   metawatch               → AppShield OIDC gate, the ONLY publicly reachable service
+#   metawatch-app           → the UI/back-end the browser talks to
+#   metawatch-search        → discovery (federated Kamilata search, poster recovery,
+#                             the identity + User Data Layer chain to meta-core)
+#   metawatch-share         → content transport hull (HTTP API, cache, seed list)
+#   metawatch-share-ipfs    → its libp2p tier: DHT, bitswap, the blockstore
+#   metawatch-share-torrent → its BitTorrent tier
+#   metawatch-core          → identity keystore + the User Data Layer + records
+#
+# Images are the ones the MetaMesh project publishes on its own registry
+# (ipcr-metastar.nsl.sh), the same versions its MetaAppStore pins.
+#
+# NO HOST PORTS. Every libp2p peer dials OUT only (outbound DHT walk + bitswap
+# + BitTorrent), so the app works behind CGNAT or the mesh-router tunnel. The
+# trade-off: nobody dials in, so this box seeds nothing back to the swarm.
 #
 # The server does zero media work: playback is a flat Range/206 byte proxy and
 # all demux/transmux happens in the browser.
@@ -93,9 +104,9 @@ services:
 
   # ── The UI back-end (protected) ────────────────────────────────────
   # Not routed and not on `pcs`: reachable only through AppShield. Holds
-  # no libp2p identity of its own — it brokers to the two peers below.
+  # no libp2p identity of its own — it brokers to the peers below.
   metawatch-app:
-    image: ghcr.io/worph/meta-watch:1.0.85
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.4.38
     container_name: metawatch-app
     hostname: metawatch-app
     restart: unless-stopped
@@ -105,14 +116,25 @@ services:
     expose:
       - "3000"
     volumes:
+      # session.key, invites, revoked tokens, the /info history — real state.
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/data/:/app/data/
+      # Its own claim-signing key (subtitle-store claims). Config, backed up.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/keys/:/keys:rw
     environment:
+      # The app's own public address: advertised over beacon (other apps'
+      # menus) and used to build the device-pairing link.
+      BASE_URL: "${APP_URL:-https://metawatch-${APP_DOMAIN}}"
       META_SHARE_URL: "http://metawatch-share:3000"
       META_SEARCH_URL: "http://metawatch-search:3000"
       # META_SHARE_PUBLIC_URL / META_SEARCH_PUBLIC_URL are deliberately unset:
       # they only add topbar links to the two peers' own dashboards, and each
       # would need its own public hostname + AppShield gate. Unset → the links
       # stay hidden, and this app publishes exactly one hostname.
+      # This box's own core: sign-in (META_CORE_AUTH), the subtitle store and
+      # the bug-report inbox ("Send diagnostics").
+      META_CORE_URL: "http://metawatch-core:9000"
+      META_CORE_AUTH: "on"
+      METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-app.key"
       TZ: "$TZ"
     depends_on:
       metawatch-search:
@@ -137,53 +159,45 @@ services:
   # ── Discovery peer ─────────────────────────────────────────────────
   # Federated search, record metadata, poster/thumbnail recovery, and the
   # identity + User Data Layer chain (meta-watch → meta-search → meta-core).
+  # libp2p dials out only; no host port.
   metawatch-search:
-    image: ghcr.io/worph/meta-search:1.2.9
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.12.1
     container_name: metawatch-search
     hostname: metawatch-search
     restart: unless-stopped
-    # Root: writes the shared /meta-core volume (identity keystore) alongside
-    # meta-core itself. See rationale.md.
+    # Root: search-data was written by root on every install so far. See rationale.md.
     user: "0:0"
     expose:
       - "3000"
-    ports:
-      # libp2p TCP, published so the swarm can dial this peer. Raw libp2p
-      # traffic cannot go through an HTTP proxy — hence `needs-public-ip`.
-      - "4004:4001"
     volumes:
-      - ${DATA_ROOT:-/DATA}/AppData/$AppID/metacore/:/meta-core:rw
       # prefs.json + the redb blockstore holding posters recovered off the
       # swarm. Without it every image bump re-fetches every poster.
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/search-data/:/data:rw
+      # Its own claim-signing key. Config, backed up.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/keys/:/keys:rw
     environment:
       P2P_LISTEN: "/ip4/0.0.0.0/tcp/4001"
-      # NOTE: no PUBLIC_ADDR here, ON PURPOSE. meta-search supports it, but this
-      # peer only needs to WALK the DHT: with the bootstraps below it discovers
-      # remote gateways (the kad `metamesh-gateway` provider namespace) and
-      # dials them outbound. Announcing would publish this client's index to the
-      # swarm for no benefit.
-      # Walk the gateway namespace every 60 s instead of meta-search's 10-min
-      # default. A single DHT walk often misses a gateway's provider record, and
-      # the boot-time walk runs before the DHT bootstrap has converged — so with
-      # no co-located (mDNS) gateway, a fresh install stayed blind for tens of
-      # minutes (demostaging2 2026-11-09: 27 min, empty wall; 60 s: gateway
-      # connected in under 2 min). It is one cheap kad query per minute.
-      # meta-search >= the release after 1.5.1 does this by itself while no
-      # gateway is known; drop this line once the pin passes that version.
-      KAD_GATEWAY_DISCOVERY_SECS: "60"
+      # NOTE: no PUBLIC_ADDR here, ON PURPOSE. This peer only needs to WALK the
+      # DHT: with the bootstraps below it discovers remote gateways (the kad
+      # `metamesh-gateway` provider namespace) and dials them outbound.
       # Includes mars.i.ipfs.io — the only surviving legacy *.i.ipfs.io
-      # bootstrapper (neptune/pluto/uranus/earth/saturn/venus are all NXDOMAIN).
-      # It is here for resilience: the four IPFS-Foundation bootstrappers can
-      # refuse an individual IP, and when they do a peer cannot join the DHT AT
-      # ALL — no provider record, no discovery, no gateway fan-out. Observed on
-      # watch.nsl.sh 2026-09-01: 2 connections with the four alone, 126 once a
-      # reachable fifth was added. Costs nothing when the four work.
+      # bootstrapper. It is here for resilience: the four IPFS-Foundation
+      # bootstrappers can refuse an individual IP, and when they do a peer
+      # cannot join the DHT AT ALL — no discovery, no gateway fan-out. Observed
+      # on watch.nsl.sh 2026-09-01: 2 connections with the four alone, 126 once
+      # a reachable fifth was added. Costs nothing when the four work.
       KAD_BOOTSTRAP_PEERS: "/dns4/sg1.bootstrap.libp2p.io/tcp/4001/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt,/dns4/sv15.bootstrap.libp2p.io/tcp/4001/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN,/dns4/ny5.bootstrap.libp2p.io/tcp/4001/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa,/dns4/am6.bootstrap.libp2p.io/tcp/4001/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb,/dns4/mars.i.ipfs.io/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ"
+      # How long a federated search may run (gateways answer through Prowlarr
+      # and public indexers, which are slow). Kept explicit so a future default
+      # change cannot silently shorten it.
+      SEARCH_TIMEOUT_SECS: "300"
       META_CORE_URL: "http://metawatch-core:9000"
-      META_CORE_PATH: "/meta-core"
+      # Requests that come through a proxy need a meta-core token; its siblings
+      # on the app network are never gated.
+      AUTH_GATE: "enforce"
       BASE_URL: "http://metawatch-search:3000"
       INTERNAL_BASE_URL: "http://metawatch-search:3000"
+      METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-search.key"
       TZ: "$TZ"
     depends_on:
       metawatch-core:
@@ -202,56 +216,47 @@ services:
     logging: *logging
     networks:
       - metawatch-internal
-      # `pcs` so this peer can reach a co-located MetaGateway over the shared
-      # network (and find it by mDNS). Cross-host discovery rides the public
-      # DHT and needs no shared network.
+      # `pcs` so this peer can find a co-located MetaGateway by mDNS. Cross-host
+      # discovery rides the public DHT and needs no shared network.
       - pcs
 
-  # ── Content transport peer ─────────────────────────────────────────
-  # Fetches and serves bytes by CID over bitswap + a BitTorrent tier, and seeds
-  # whatever it fetches.
+  # ── Content transport ──────────────────────────────────────────────
+  # The meta-share HULL: HTTP API, cache, seed list, playback focus. Every
+  # byte-moving protocol is a plugin beside it (the two services below). The
+  # local NZB and vault tiers are not bundled: `off` keeps the hull from
+  # looking for the MetaShare app's `metashare-<tier>` hostnames.
   metawatch-share:
-    image: ghcr.io/worph/meta-share:1.0.37
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.14.1
     container_name: metawatch-share
     hostname: metawatch-share
     restart: unless-stopped
-    # Root: shares the /meta-core volume with meta-core. See rationale.md.
+    # Root: share-data is shared by three containers and was written by root
+    # on every install so far. See rationale.md.
     user: "0:0"
+    # material.redb writes its allocator state on Drop; give SIGTERM room.
+    stop_grace_period: 30s
     expose:
       - "3000"
-    ports:
-      # libp2p TCP — see the note on metawatch-search's port.
-      - "4003:4001"
+      # Plugin callback API, for the two plugins below only.
+      - "3001"
     volumes:
-      - ${DATA_ROOT:-/DATA}/AppData/$AppID/metacore/:/meta-core:rw
-      # Operator settings written by the dashboard (optional Usenet
-      # credentials). Persisted so edits survive a container recreate.
+      # settings.json — network endpoints and the plugin list.
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/metashare-config/:/config:rw
-      # The playback cache: redb blockstore, seed manifest, sparse torrent
-      # files. Without it every recreate re-downloads from a cold swarm.
+      # The playback cache: cache/, tmp/, seeds.json, material.redb are the
+      # hull's; ipfs/blocks.redb is the ipfs plugin's corner of the same
+      # folder (layout unchanged from meta-share 1.0.x, so an existing cache
+      # carries over).
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-data/:/data:rw
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/keys/:/keys:rw
     environment:
-      P2P_LISTEN: "/ip4/0.0.0.0/tcp/4001"
-      # Advertise the routable address (published host port 4003) so remote
-      # peers can dial in for the bytes this peer seeds. Behind Docker NAT the
-      # swarm otherwise only sees container-internal addresses.
-      #
-      # ${APP_PUBLIC_IPV4}, NOT ${APP_PUBLIC_IP}: on an IPv6-primary PCS the
-      # latter holds the v6 address, and `/ip4/<v6>/tcp/...` is not a parseable
-      # multiaddr — meta-share REFUSES TO START rather than announce a lie.
-      PUBLIC_ADDR: "/ip4/${APP_PUBLIC_IPV4}/tcp/4003"
-      # Includes mars.i.ipfs.io — the only surviving legacy *.i.ipfs.io
-      # bootstrapper (neptune/pluto/uranus/earth/saturn/venus are all NXDOMAIN).
-      # It is here for resilience: the four IPFS-Foundation bootstrappers can
-      # refuse an individual IP, and when they do a peer cannot join the DHT AT
-      # ALL — no provider record, no discovery, no gateway fan-out. Observed on
-      # watch.nsl.sh 2026-09-01: 2 connections with the four alone, 126 once a
-      # reachable fifth was added. Costs nothing when the four work.
-      KAD_BOOTSTRAP_PEERS: "/dns4/sg1.bootstrap.libp2p.io/tcp/4001/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt,/dns4/sv15.bootstrap.libp2p.io/tcp/4001/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN,/dns4/ny5.bootstrap.libp2p.io/tcp/4001/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa,/dns4/am6.bootstrap.libp2p.io/tcp/4001/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb,/dns4/mars.i.ipfs.io/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ"
       META_CORE_URL: "http://metawatch-core:9000"
-      META_CORE_PATH: "/meta-core"
       BASE_URL: "http://metawatch-share:3000"
       INTERNAL_BASE_URL: "http://metawatch-share:3000"
+      META_SHARE_PLUGIN_IPFS_URL: "http://metawatch-share-ipfs:3000"
+      META_SHARE_PLUGIN_TORRENT_URL: "http://metawatch-share-torrent:3000"
+      META_SHARE_PLUGIN_NZB_URL: "off"
+      META_SHARE_PLUGIN_VAULT_URL: "off"
+      METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-share.key"
       TZ: "$TZ"
     depends_on:
       metawatch-core:
@@ -261,35 +266,120 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-      start_period: 5s
+      start_period: 10s
     deploy:
       resources:
         limits:
-          memory: 3G
+          memory: 1G
     cpu_shares: 30
     logging: *logging
     networks:
       - metawatch-internal
+
+  # The hull's libp2p tier: kad-DHT, identify, mDNS, bitswap, the blockstore,
+  # and the gateway directory the hull uses to fetch posters and forward
+  # Usenet cids. Without it every poster a gateway holds answers 404.
+  # Waits up to 60 s for the hull's /health before opening blocks.redb, so no
+  # depends_on.
+  metawatch-share-ipfs:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-ipfs:1.3.5
+    container_name: metawatch-share-ipfs
+    hostname: metawatch-share-ipfs
+    restart: unless-stopped
+    user: "0:0"
+    stop_grace_period: 30s
+    expose:
+      - "3000"
+    # No `ports:` and no PUBLIC_ADDR → local mode: nothing announced that a
+    # remote peer could not dial. KAD_BOOTSTRAP_PEERS still make it walk the
+    # public DHT OUTBOUND, which is what fetching remote content needs.
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-data/:/data:rw
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-ipfs-state/:/state:rw
+    environment:
+      META_SHARE_HULL_URL: "http://metawatch-share:3001"
+      # Beacon: only this app's hull may list this plugin.
+      BEACON_BINDS: "metawatch-share"
+      # Same bootstraps as metawatch-search, same reason.
+      KAD_BOOTSTRAP_PEERS: "/dns4/sg1.bootstrap.libp2p.io/tcp/4001/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt,/dns4/sv15.bootstrap.libp2p.io/tcp/4001/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN,/dns4/ny5.bootstrap.libp2p.io/tcp/4001/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa,/dns4/am6.bootstrap.libp2p.io/tcp/4001/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb,/dns4/mars.i.ipfs.io/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ"
+      TZ: "$TZ"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    cpu_shares: 30
+    logging: *logging
+    networks:
+      - metawatch-internal
+      # `pcs` so bitswap finds a co-located MetaGateway by mDNS.
       - pcs
 
+  # The hull's BitTorrent tier (librqbit): byte-range fetch of torrent
+  # records, background completion of what is genuinely watched. Shares the
+  # hull's /data (tmp/ → cache/ promote is one rename). The listener (4240) is
+  # not published, so peers are dialled outbound only.
+  metawatch-share-torrent:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.0
+    container_name: metawatch-share-torrent
+    hostname: metawatch-share-torrent
+    restart: unless-stopped
+    user: "0:0"
+    stop_grace_period: 30s
+    expose:
+      - "3000"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-data/:/data:rw
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-torrent-state/:/state:rw
+    environment:
+      META_SHARE_HULL_URL: "http://metawatch-share:3001"
+      BEACON_BINDS: "metawatch-share"
+      TZ: "$TZ"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 20
+    logging: *logging
+    networks:
+      - metawatch-internal
+
   # ── Dedicated meta-core ────────────────────────────────────────────
-  # Identity keystore + the User Data Layer op-log (My List, Continue Watching,
-  # ratings) + ingested records. File watcher OFF: MetaWatch is a consumer, not
-  # a library indexer, so this core mounts no media and needs no rclone.
+  # Identity keystore + the User Data Layer (My List, Continue Watching,
+  # ratings) + ingested records, in one SQLite file. File watcher OFF:
+  # MetaWatch is a consumer, not a library indexer, so this core mounts no
+  # media and performs no mounts — hence NOT privileged, unlike the standalone
+  # MetaCore app.
+  #
+  # Its folder is `core/`, not `metacore/`: installs of MetaWatch 1.0.x keep
+  # the old core's Redis data in `metacore/`, which this core cannot read.
+  # That folder is left untouched (see the tips), so going back is possible.
   metawatch-core:
-    image: ghcr.io/worph/meta-core:1.0.23
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.8.6
     container_name: metawatch-core
     hostname: metawatch-core
     restart: unless-stopped
-    # Root: owns the Redis data dir and the lock/registry files under
-    # /meta-core, shared with the two peers above. See rationale.md.
-    # NOT privileged — unlike the standalone MetaCore app, this core runs no
-    # rclone remote mounts.
+    # Root, as the image expects. See rationale.md.
     user: "0:0"
     expose:
       - "9000"
     volumes:
-      - ${DATA_ROOT:-/DATA}/AppData/$AppID/metacore/:/meta-core:rw
+      # db/meta-core.db (the truth) + db-cache/ (rebuildable, not backed up).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/core/:/meta-core:rw
+      # Subtitle store: player-uploaded subtitles land in /files/plugin/subtitles.
+      # Plugin output only — no media mount, the watcher stays off.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/files/plugin/:/files/plugin:rw
     environment:
       BASE_URL: "http://metawatch-core:9000"
       ENABLE_FILE_WATCHER: "false"
@@ -318,10 +408,11 @@ networks:
     driver: bridge
 
 x-casaos:
-  # amd64 only: the four meta-* images (meta-watch, meta-search, meta-share,
-  # meta-core) publish a linux/amd64-only OCI index. AppShield is amd64+arm64,
-  # but the intersection across the whole stack is amd64 — declaring arm64
-  # would offer the app on arm64 PCS where the pull has no matching manifest.
+  # amd64 only: every meta-* image (meta-watch, meta-search, meta-share, its
+  # two transport plugins, meta-core) publishes a linux/amd64-only OCI index.
+  # AppShield is amd64+arm64, but the intersection across the whole stack is
+  # amd64 — declaring arm64 would offer the app on arm64 PCS where the pull has
+  # no matching manifest.
   architectures:
     - amd64
   main: metawatch
@@ -330,11 +421,9 @@ x-casaos:
   store_app_id: metawatch
   developer: Worph
   category: Media
-  # `needs-public-ip` is the reserved functional tag: this app publishes raw
-  # libp2p TCP ports (4003/4004) that remote peers must dial inbound. Behind
-  # CGNAT or the mesh-router tunnel it still installs and runs, but it can only
-  # make outbound connections.
-  tags: ["media", "personal", "needs-public-ip"]
+  # No `needs-public-ip`: the stack publishes no host port (outbound-only
+  # libp2p), so it works behind CGNAT / the mesh-router tunnel.
+  tags: ["media", "personal"]
   icon: icon.png
   thumbnail: thumbnail.png
   screenshot_link:
@@ -356,9 +445,9 @@ x-casaos:
       and a description is hidden, so the wall stays clean.
 
       This is a **self-contained** stack: it ships its own discovery
-      (meta-search), content transport (meta-share) and a dedicated meta-core
-      for identity and user state. Install it on its own — it needs no
-      companion app.
+      (meta-search), content transport (meta-share, IPFS + BitTorrent) and a
+      dedicated meta-core for identity and user state. Install it on its own —
+      it needs no companion app and no public IP.
 
       **Key features:**
       - **Curated rows + search** — popular / trending / top-rated / anime rows, plus federated search
@@ -374,8 +463,7 @@ x-casaos:
       hold several people's lists without them seeing each other's.
 
       **Note on content:** MetaWatch is a *client*. It discovers and plays what
-      other peers on the MetaMesh network publish, and seeds back what it
-      fetches. It ships no indexer and no content of its own. What is lawful to
+      other peers on the MetaMesh network publish. It ships no indexer and no content of its own. What is lawful to
       download or share differs by jurisdiction — use it accordingly.
     fr_fr: |
       **Un lecteur vidéo façon Stremio pour le réseau décentralisé MetaMesh.**
@@ -386,9 +474,9 @@ x-casaos:
       transcodage). Tout ce qui n'a ni affiche ni description est masqué.
 
       C'est une stack **autonome** : elle embarque sa propre découverte
-      (meta-search), son transport de contenu (meta-share) et un meta-core dédié
-      pour l'identité et les données utilisateur. Installez-la seule — elle ne
-      dépend d'aucune autre app.
+      (meta-search), son transport de contenu (meta-share, IPFS + BitTorrent) et
+      un meta-core dédié pour l'identité et les données utilisateur. Installez-la
+      seule — elle ne dépend d'aucune autre app ni d'une IP publique.
 
       **Fonctionnalités clés :**
       - **Rangées + recherche** — populaire / tendances / mieux notés / anime, plus recherche fédérée
@@ -405,8 +493,7 @@ x-casaos:
       celle des autres.
 
       **À propos du contenu :** MetaWatch est un *client*. Il découvre et lit ce
-      que d'autres pairs du réseau MetaMesh publient, et repartage ce qu'il
-      télécharge. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
+      que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
       de télécharger ou partager varie selon les juridictions — utilisez-le en
       conséquence.
   tips:
@@ -421,20 +508,26 @@ x-casaos:
           context: use the https URL, not a plain-http LAN address.
 
         **Network connectivity**
-        - Peer traffic uses TCP **4003** and **4004**, published to the host.
-          Forward/open them on your router so other peers can dial in.
-        - Needs a publicly reachable IPv4. Behind CGNAT, or on a PCS routed
-          through the mesh tunnel, the app still runs but only makes outbound
-          connections — discovery works, but nobody fetches from you.
+        - No ports to open: every peer dials out only, so the app works behind
+          CGNAT or on a PCS routed through the mesh tunnel. The flip side: this
+          box seeds nothing back to the network.
 
         **Disk use**
-        - Everything the app fetches is cached and seeded from
+        - Everything the app fetches is cached in
           `/DATA/AppData/metawatch/share-data`. It grows with what you watch;
           budget accordingly and clear it if space gets tight.
 
         **An empty wall on a fresh install is normal.** MetaWatch is a client:
         until it discovers gateways on the network that publish records, there
         is nothing to show. Give it a few minutes after first start.
+
+        **Updating from MetaWatch 1.0.x.** The new core cannot read the old
+        one's database, so it starts empty: everyone signs in again by choosing
+        *Create a profile → I already have a secret key* and pasting their saved
+        key. The first profile needs no invite; it can then invite the others.
+        My List and progress start over. The old database is kept, untouched, in
+        `/DATA/AppData/metawatch/metacore`; delete that folder once you are
+        happy with the new version.
 
 x-compose-app:
   schema_version: 2
@@ -461,7 +554,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "1.0.85"
+  version: "1.4.38"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -485,9 +578,9 @@ x-compose-app:
       and a description is hidden, so the wall stays clean.
 
       This is a **self-contained** stack: it ships its own discovery
-      (meta-search), content transport (meta-share) and a dedicated meta-core
-      for identity and user state. Install it on its own — it needs no
-      companion app.
+      (meta-search), content transport (meta-share, IPFS + BitTorrent) and a
+      dedicated meta-core for identity and user state. Install it on its own —
+      it needs no companion app and no public IP.
 
       **Key features:**
       - **Curated rows + search** — popular / trending / top-rated / anime rows, plus federated search
@@ -503,8 +596,7 @@ x-compose-app:
       hold several people's lists without them seeing each other's.
 
       **Note on content:** MetaWatch is a *client*. It discovers and plays what
-      other peers on the MetaMesh network publish, and seeds back what it
-      fetches. It ships no indexer and no content of its own. What is lawful to
+      other peers on the MetaMesh network publish. It ships no indexer and no content of its own. What is lawful to
       download or share differs by jurisdiction — use it accordingly.
     fr_fr: |
       **Un lecteur vidéo façon Stremio pour le réseau décentralisé MetaMesh.**
@@ -515,9 +607,9 @@ x-compose-app:
       transcodage). Tout ce qui n'a ni affiche ni description est masqué.
 
       C'est une stack **autonome** : elle embarque sa propre découverte
-      (meta-search), son transport de contenu (meta-share) et un meta-core dédié
-      pour l'identité et les données utilisateur. Installez-la seule — elle ne
-      dépend d'aucune autre app.
+      (meta-search), son transport de contenu (meta-share, IPFS + BitTorrent) et
+      un meta-core dédié pour l'identité et les données utilisateur. Installez-la
+      seule — elle ne dépend d'aucune autre app ni d'une IP publique.
 
       **Fonctionnalités clés :**
       - **Rangées + recherche** — populaire / tendances / mieux notés / anime, plus recherche fédérée
@@ -534,8 +626,7 @@ x-compose-app:
       celle des autres.
 
       **À propos du contenu :** MetaWatch est un *client*. Il découvre et lit ce
-      que d'autres pairs du réseau MetaMesh publient, et repartage ce qu'il
-      télécharge. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
+      que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
       de télécharger ou partager varie selon les juridictions — utilisez-le en
       conséquence.
   developer: Worph
@@ -546,11 +637,9 @@ x-compose-app:
     - screenshot-1.png
     - screenshot-2.png
     - screenshot-3.png
-  # Raw TCP/UDP must be dialled from the internet: hidden on a box behind NAT or the tunnel.
-  requires: [public-ip]
   architectures:
     - amd64
-  # Sum of the service limits (~5.4G).
+  # Sum of the service limits (~6.4G); idle use is well under half of it.
   resources:
     recommended: { cpu: 4, memory: 6G }
   tips:
@@ -564,20 +653,26 @@ x-compose-app:
         context: use the https URL, not a plain-http LAN address.
 
       **Network connectivity**
-      - Peer traffic uses TCP **4003** and **4004**, published to the host.
-        Forward/open them on your router so other peers can dial in.
-      - Needs a publicly reachable IPv4. Behind CGNAT, or on a PCS routed
-        through the mesh tunnel, the app still runs but only makes outbound
-        connections — discovery works, but nobody fetches from you.
+      - No ports to open: every peer dials out only, so the app works behind
+        CGNAT or on a PCS routed through the mesh tunnel. The flip side: this
+        box seeds nothing back to the network.
 
       **Disk use**
-      - Everything the app fetches is cached and seeded from
+      - Everything the app fetches is cached in
         `/DATA/AppData/metawatch/share-data`. It grows with what you watch;
         budget accordingly and clear it if space gets tight.
 
       **An empty wall on a fresh install is normal.** MetaWatch is a client:
       until it discovers gateways on the network that publish records, there
       is nothing to show. Give it a few minutes after first start.
+
+      **Updating from MetaWatch 1.0.x.** The new core cannot read the old
+      one's database, so it starts empty: everyone signs in again by choosing
+      *Create a profile → I already have a secret key* and pasting their saved
+      key. The first profile needs no invite; it can then invite the others.
+      My List and progress start over. The old database is kept, untouched, in
+      `/DATA/AppData/metawatch/metacore`; delete that folder once you are
+      happy with the new version.
   # Directories Maison creates (and chowns where a service drops privileges)
   # before any image is pulled or container starts.
   folders:
@@ -588,10 +683,23 @@ x-compose-app:
     - path: /DATA/AppData/$AppID/data
       user: $PUID
       group: $PGID
-    # The remaining three are written by root-running services (see
-    # rationale.md); declared so they exist up front rather than being created
-    # as root-owned by Compose at bind time.
-    - /DATA/AppData/$AppID/metacore
+    # Claim-signing keys, one file per service; meta-watch (PUID) writes its own.
+    - path: /DATA/AppData/$AppID/keys
+      user: $PUID
+      group: $PGID
+    # The rest are written by root-running services (see rationale.md);
+    # declared so they exist up front rather than being created as root-owned
+    # by Compose at bind time.
+    - /DATA/AppData/$AppID/core
+    - /DATA/AppData/$AppID/core/db-cache
+    - /DATA/AppData/$AppID/files/plugin
     - /DATA/AppData/$AppID/search-data
     - /DATA/AppData/$AppID/metashare-config
     - /DATA/AppData/$AppID/share-data
+    - /DATA/AppData/$AppID/share-ipfs-state
+    - /DATA/AppData/$AppID/share-torrent-state
+  # Derived data only: meta-core rebuilds its index cache from the truth file
+  # (core/db/meta-core.db, which IS backed up). keys/ stays backed up.
+  backup:
+    exclude:
+      - core/db-cache/
