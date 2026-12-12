@@ -89,7 +89,7 @@ services:
   # carries on without it, so the router answers those two paths with an empty
   # 204 and passes everything else (pages, websockets) to the editor unchanged.
   openvscodeserver-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: openvscodeserver-router
     restart: unless-stopped
     expose:
