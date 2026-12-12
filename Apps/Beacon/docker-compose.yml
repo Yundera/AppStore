@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   beacon-backend:
-    image: ghcr.io/worph/beacon:1.0.21
+    image: ghcr.io/worph/beacon:1.0.22
     container_name: beacon-backend
     hostname: beacon-backend
     restart: unless-stopped
@@ -348,7 +348,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "1.0.21"
+  version: "1.0.22"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
