@@ -1,0 +1,18 @@
+{
+    "listening_port" : 55555,
+    "storage_path" : "/config",
+    "vendor" : "docker",
+    "display_new_version" : false,
+
+    "directory_root_policy" : "belowroot",
+    "directory_root" : "/sync/",
+    "files_default_path" : "/sync",
+    "webui" :
+    {
+        "listen" : "0.0.0.0:8888",
+        "login" : "admin",
+        "password" : "${RESILIO_WEBUI_PASSWORD}",
+        "allow_empty_password" : false,
+        "dir_whitelist" : [ "/sync" ]
+    }
+}
