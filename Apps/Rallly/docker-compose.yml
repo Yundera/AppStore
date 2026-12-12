@@ -38,18 +38,22 @@ services:
       OIDC_DISCOVERY_URL: "${OIDC_DISCOVERY_URL:-}"
       OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
-      # Optional outgoing mail for notifications and invitations (see inputs).
-      SMTP_HOST: "${SMTP_HOST:-}"
-      SMTP_PORT: "${SMTP_PORT:-}"
-      SMTP_USER: "${SMTP_USER:-}"
-      SMTP_PWD: "${SMTP_PWD:-}"
+      # Outgoing mail (notifications, invitations) through the PCS-bundled SMTP relay:
+      # no auth, port 587, STARTTLS with the relay's self-signed certificate. Without a
+      # user and password Rallly sends unauthenticated, which is what the relay expects.
+      SMTP_HOST: smtp
+      SMTP_PORT: "587"
+      SMTP_SECURE: "false"
+      SMTP_REJECT_UNAUTHORIZED: "false"
     expose:
       - 3000
     depends_on:
       rallly-db:
         condition: service_healthy
-    # Reached only through rallly-router; not on the shared network.
+    # Web traffic reaches it only through rallly-router; it is on the shared network
+    # only to reach the SMTP relay (`smtp`) for outgoing mail.
     networks:
+      - pcs
       - rallly-internal
 
   # The app's own router and the only routed service: it refuses Rallly's email-code
@@ -178,8 +182,8 @@ x-compose-app:
       • Finalise the date and add it to calendars
 
       You sign in with your server account (single sign-on). People you send a poll link to
-      answer it without an account. Outgoing mail (notifications, invitations) is optional
-      and needs an SMTP server.
+      answer it without an account. Notifications and invitations are sent by email through
+      your server's built-in mail relay, with nothing to set up.
   developer: Luke Vella
   category: Productivity
   icon: icon.png
@@ -195,8 +199,8 @@ x-compose-app:
       **Sharing a poll:** use **Share** on a poll and send the link. People who open it can
       answer without signing in, and see only that poll.
 
-      **Email (optional):** Rallly sends notifications and invitations only once an SMTP
-      server is set in the app's setup values. Everything else works without it.
+      **Email:** notifications and invitations go out through your server's built-in mail
+      relay, so they work from the first poll with nothing to configure.
   routes:
     - { service: rallly-router, name: rallly, upstream-port: 80 }
   # Rallly's own OIDC client at the box's provider: Maison writes OIDC_DISCOVERY_URL,
@@ -207,20 +211,6 @@ x-compose-app:
   secrets:
     RALLLY_DB_PASSWORD: alnum:32
     RALLLY_SECRET_PASSWORD: hex:32
-  inputs:
-    - env: SMTP_HOST
-      label: { en_us: "SMTP server host (optional, for email notifications)" }
-      required: false
-    - env: SMTP_PORT
-      label: { en_us: "SMTP server port (587, STARTTLS)" }
-      required: false
-    - env: SMTP_USER
-      label: { en_us: "SMTP username" }
-      required: false
-    - env: SMTP_PWD
-      label: { en_us: "SMTP password" }
-      secret: true
-      required: false
   folders:
     - path: /DATA/AppData/rallly/db
       mode: "0700"
@@ -256,8 +246,8 @@ x-casaos:
       • Finalise the date and add it to calendars
 
       You sign in with your server account (single sign-on). People you send a poll link to
-      answer it without an account. Outgoing mail (notifications, invitations) is optional
-      and needs an SMTP server.
+      answer it without an account. Notifications and invitations are sent by email through
+      your server's built-in mail relay, with nothing to set up.
   tips:
     before_install:
       en_us: |
@@ -268,6 +258,6 @@ x-casaos:
         **Sharing a poll:** use **Share** on a poll and send the link. People who open it can
         answer without signing in, and see only that poll.
 
-        **Email (optional):** Rallly sends notifications and invitations only once an SMTP
-        server is set in the app's setup values. Everything else works without it.
+        **Email:** notifications and invitations go out through your server's built-in mail
+        relay, so they work from the first poll with nothing to configure.
 
