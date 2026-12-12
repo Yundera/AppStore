@@ -64,7 +64,7 @@ services:
     # The SickChill project's own image (amd64 + arm64). LinuxServer's image is
     # deprecated and frozen at 2024.3.1, whose TheTVDB v3 client can no longer
     # find shows; TVDB v4 support arrived upstream in 2026.9.18.
-    image: sickchill/sickchill:2026.11.23
+    image: sickchill/sickchill:2026.12.12
     container_name: sickchill-backend
     restart: unless-stopped
     # The image documents running as any uid (`--user 1000:1000`): everything it
@@ -160,7 +160,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "2026.11.23"
+  version: "2026.12.12"
   # The first route is the web UI.
   routes:
     - { service: sickchill-gate, name: sickchill, upstream-port: 80 }
