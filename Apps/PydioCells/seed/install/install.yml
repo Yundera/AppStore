@@ -1,0 +1,16 @@
+# Pydio Cells unattended installation (`cells configure`, read through
+# CELLS_INSTALL_YAML): https://pydio.com/en/docs/cells/v4/automated-installation
+# Cells replaces each {$NAME} with the container's environment variable NAME,
+# so no secret is written in this file. The site (bind 0.0.0.0:8080, external
+# URL) comes from the flags the LinuxServer image passes and CELLS_SITE_NO_TLS.
+frontendapplicationtitle: Pydio Cells
+frontenddefaultlanguage: en-us
+frontendlogin: admin
+frontendpassword: "{$PYDIOCELLS_ADMIN_PASSWORD}"
+frontendrepeatpassword: "{$PYDIOCELLS_ADMIN_PASSWORD}"
+dbconnectiontype: tcp
+dbtcphostname: pydiocells-db
+dbtcpport: "3306"
+dbtcpname: cells
+dbtcpuser: cells
+dbtcppassword: "{$PYDIOCELLS_DB_PASSWORD}"
