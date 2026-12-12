@@ -1,0 +1,225 @@
+name: sealskin
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── The app's own router: the route's service ──────────────────────
+  # The only service on the shared network. It exists so that the SealSkin
+  # server, and every desktop session the server starts next to it, live on
+  # the app's own network (sealskin-net) instead of the shared one: SealSkin
+  # puts its sessions on the network its own container is on, and a session
+  # runs web content from anywhere. The router re-encrypts to SealSkin's
+  # session port, which only speaks HTTPS (self-signed).
+  sealskin-router:
+    image: nginx:1.31.11-alpine
+    container_name: sealskin-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: sealskin-router
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      - pcs
+      - sealskin-net
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+  sealskin:
+    image: lscr.io/linuxserver/sealskin:0.5.3-ls77
+    # Must stay `sealskin`: the server finds its own container by this name to
+    # learn the host paths behind /config and /storage and its network, and it
+    # is the node's identity in its records.
+    container_name: sealskin
+    hostname: sealskin
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init needs root to map PUID/PGID onto its
+    # `abc` user and to join the Docker socket's group, then runs the server
+    # (and every session) as PUID:PGID. See rationale.md.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Written into the key file of the browser extension and mobile apps.
+      HOST_URL: "${APP_HOST:-sealskin-${APP_DOMAIN}}:443"
+      # The address browsers reach the web app on (behind the platform's proxy).
+      SEALSKIN_PUBLIC_URL: "${APP_URL:-https://sealskin-${APP_DOMAIN}}"
+      # Sessions open at /<session id>/ on the app's own address. Isolation
+      # would put each on <session id>.<domain>, which needs wildcard DNS and a
+      # wildcard certificate the platform does not route. See rationale.md.
+      SEALSKIN_SESSION_ISOLATION: "false"
+      # The web sign-in of the built-in administrator `admin`, generated per
+      # install and shown under Credentials. Documented SealSkin setting; with
+      # it set no /config/root_key file is written.
+      SEALSKIN_ROOT_KEY: "${SEALSKIN_ROOT_KEY:-}"
+    volumes:
+      # Configuration, keys, users, groups, installed apps and templates.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+      # Users' home directories, uploads and shared files, mounted into sessions.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/storage:/storage
+      # Every session is a container the server starts through it. See rationale.md.
+      - /var/run/docker.sock:/var/run/docker.sock
+    # 8443: web app, API and streamed sessions (HTTPS, self-signed). 8000 (the
+    # Chrome extension's plain-HTTP fallback) and 8444 (cluster peers) are not used.
+    expose:
+      - 8443
+    networks:
+      - sealskin-net
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # The server and its sessions. Not `internal`: sessions browse the internet
+  # and the server pulls application images.
+  sealskin-net: {}
+
+configs:
+  sealskin-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Uploads go up in chunks and files are sent to sessions: no size
+        # limit and no buffering either way.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # A session is one long-lived WebSocket; a first launch waits for the
+        # image pull.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        location / {
+          # A variable, so nginx starts before the server exists.
+          set $$sealskin_upstream https://sealskin:8443;
+          proxy_pass $$sealskin_upstream;
+          # SealSkin's own Caddy has a self-signed certificate.
+          proxy_ssl_verify off;
+          proxy_ssl_server_name on;
+          proxy_ssl_name $$host;
+
+          proxy_http_version 1.1;
+          # Passed on as the browser and the platform's proxy sent them.
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Real-IP $$http_x_real_ip;
+          proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+          proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+          proxy_set_header Upgrade $$http_upgrade;
+          proxy_set_header Connection $$connection_upgrade;
+        }
+      }
+
+x-compose-app:
+  schema_version: 2
+  version: "0.5.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: sealskin-router, name: sealskin, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: sealskin
+  title:
+    en_us: SealSkin
+  tagline:
+    en_us: &tagline Browser isolation and remote apps, streamed from your server
+  description:
+    en_us: &description |
+      SealSkin is a self-hosted browser isolation and remote application streaming platform. It runs desktop applications (web browsers, office suites, editors and more) in isolated containers on your server and streams them to any browser or phone. Links, files, downloads and text selections can be opened remotely instead of locally, so nothing from the web runs on the device in front of you.
+
+      The web app served here is the launcher: install applications from SealSkin's App Store, launch and resume sessions, manage files, users, groups and application keys. The SealSkin browser extensions and mobile apps connect to it with an application key made in the web app.
+
+      **How it runs here:** SealSkin is given the Docker socket, because every session is a container it starts on this PCS (and the application images it pulls). That amounts to full control of the box's Docker. Its configuration and users' files live in `/DATA/AppData/sealskin`. For technical users.
+  developer: selkies-project
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  # The server itself is light; every session is a desktop container of its
+  # own (a browser wants 2 GB or more), encoded on the CPU.
+  resources:
+    recommended: { cpu: 4, memory: 8G }
+  tips:
+    en_us: &tips |
+      **Signing in.** Open the app and paste the **root key** shown under **Credentials** in the tile menu: it signs you in as the built-in administrator `admin`.
+
+      **First steps.** Install applications from SealSkin's **App Store**, then launch them from the home page. The first launch of an application downloads its image, which can take a few minutes.
+
+      **Browser extension and mobile apps.** In the web app open **Settings → Application Keys**, make a key for the device and paste it (or scan its QR code) in the app.
+
+      Sessions are containers SealSkin starts beside itself; they are not apps of this dashboard. Stop your sessions in SealSkin before you stop or uninstall it.
+  secrets:
+    # The built-in administrator's web sign-in (SEALSKIN_ROOT_KEY).
+    SEALSKIN_ROOT_KEY: alnum:40
+  credentials:
+    - label:
+        en_us: Root key
+      username: admin
+      password: ${SEALSKIN_ROOT_KEY}
+      note:
+        en_us: Paste it into the Root key field of the sign-in page.
+      # The server replaces the key named `environment` when the variable changes.
+      change:
+        apply: env
+  folders:
+    # The server and every session run as $PUID:$PGID and must own these.
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+    - path: /DATA/AppData/$AppID/storage
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: sealskin-router
+  webui_port: 80
+  index: /
+  store_app_id: sealskin
+  category: Utilities
+  tags: ["utilities", "browser", "security"]
+  developer: selkies-project
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: SealSkin
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  tips:
+    before_install:
+      en_us: *tips
