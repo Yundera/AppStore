@@ -1,0 +1,152 @@
+name: nzbget
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  nzbget:
+    # v26.3-ls275 is LinuxServer's current stable build (amd64 + arm64), the
+    # digest `latest` points at.
+    image: lscr.io/linuxserver/nzbget:v26.3-ls275
+    container_name: nzbget
+    restart: unless-stopped
+    # LinuxServer supports this image as non-root: run straight as the owner of
+    # the user's files, so everything written to /DATA/Downloads is theirs.
+    user: $PUID:$PGID
+    environment:
+      TZ: $TZ
+      # NZBGet's own login (HTTP basic auth on the web UI and its JSON-RPC API).
+      # The image passes these as `-o ControlUsername/ControlPassword` on every
+      # start, overriding nzbget.conf, so a change in Maison applies on restart.
+      NZBGET_USER: nzbget
+      NZBGET_PASS: ${NZBGET_PASSWORD}
+    expose:
+      - 6789
+    # On `pcs` as the route's service, and so Sonarr/Radarr/Lidarr can add it as a
+    # download client at nzbget:6789.
+    networks:
+      - pcs
+    volumes:
+      # nzbget.conf (first seeded from seed/config/nzbget.conf), queue, history, logs, scripts
+      - ${DATA_ROOT:-/DATA}/AppData/nzbget/config:/config
+      - ${DATA_ROOT:-/DATA}/Downloads:/downloads            # completed/ and intermediate/ (work in progress)
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          # NZBGet itself is small; the headroom is for par2 repair and unrar.
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: nzbget
+  webui_port: 6789
+  index: /
+  architectures:
+    - amd64
+    - arm64
+  category: Downloader
+  tags: ["files", "personal"]
+  developer: nzbget.com
+  author: LinuxServer.io
+  title:
+    en_us: NZBGet
+  tagline:
+    en_us: Efficient Usenet downloader.
+  description:
+    en_us: NZBGet is a Usenet downloader written in C++ for speed with very little CPU and memory. Give it an NZB file and it fetches every article from your news server, repairs the download with par2, unpacks it and files the result, with a queue, categories, RSS feeds, scheduling and speed limits. It plugs into Sonarr, Radarr and Lidarr as a download client. Finished downloads go to your shared /DATA/Downloads folder (in completed/, with work in progress in intermediate/), which NZBGet can read and write. The web interface is behind a password login from the first start. You supply your own Usenet provider account.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  store_app_id: nzbget
+  is_uncontrolled: false
+  tips:
+    before_install:
+      en_us: |
+        📰 **NZBGet** downloads from Usenet: it needs a news server account of your own.
+
+        🔐 **Sign in as `nzbget`**. The password is shown when you first open the app, and again from the tile menu (Credentials). To change it, use the app's **Security** tab in Maison: a password set in NZBGet's own settings is overridden at the next start.
+
+        ⚙️ To start, open **Settings → News-Servers**, enter your provider's host, port, username and password, tick *Encryption* if it supports TLS, and **Save all changes**. Then add an NZB with the **Add** button.
+
+        📂 Finished downloads land in `/DATA/Downloads/completed` and work in progress in `/DATA/Downloads/intermediate`; NZBGet can read and write the whole shared `/DATA/Downloads` folder. Its own settings, queue and history stay in `/DATA/AppData/nzbget/`.
+
+        🔗 In **Sonarr**, **Radarr** or **Lidarr**, add NZBGet as a download client with host `nzbget`, port `6789`, username `nzbget` and the password above.
+
+        ❓ Questions? Contact us at help@yundera.com
+
+x-compose-app:
+  schema_version: 2
+  id: nzbget
+  version: "26.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: nzbget, name: nzbget, upstream-port: 6789 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: NZBGet
+  tagline:
+    en_us: Efficient Usenet downloader.
+  description:
+    en_us: NZBGet is a Usenet downloader written in C++ for speed with very little CPU and memory. Give it an NZB file and it fetches every article from your news server, repairs the download with par2, unpacks it and files the result, with a queue, categories, RSS feeds, scheduling and speed limits. It plugs into Sonarr, Radarr and Lidarr as a download client. Finished downloads go to your shared /DATA/Downloads folder (in completed/, with work in progress in intermediate/), which NZBGet can read and write. The web interface is behind a password login from the first start. You supply your own Usenet provider account.
+  developer: nzbget.com
+  category: Downloader
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # What the user must bring (GUIDELINES › What the user brings).
+  cost: paid
+  accounts:
+    - provider: Usenet provider
+  tips:
+    en_us: |
+      📰 **NZBGet** downloads from Usenet: it needs a news server account of your own.
+
+      🔐 **Sign in as `nzbget`**. The password is shown when you first open the app, and again from the tile menu (Credentials). To change it, use the app's **Security** tab in Maison: a password set in NZBGet's own settings is overridden at the next start.
+
+      ⚙️ To start, open **Settings → News-Servers**, enter your provider's host, port, username and password, tick *Encryption* if it supports TLS, and **Save all changes**. Then add an NZB with the **Add** button.
+
+      📂 Finished downloads land in `/DATA/Downloads/completed` and work in progress in `/DATA/Downloads/intermediate`; NZBGet can read and write the whole shared `/DATA/Downloads` folder. Its own settings, queue and history stay in `/DATA/AppData/nzbget/`.
+
+      🔗 In **Sonarr**, **Radarr** or **Lidarr**, add NZBGet as a download client with host `nzbget`, port `6789`, username `nzbget` and the password above.
+
+      ❓ Questions? Contact us at help@yundera.com
+  # The web UI login. `alnum` because the image splices the value unquoted into
+  # NZBGet's command line.
+  secrets:
+    NZBGET_PASSWORD: alnum:24
+  credentials:
+    - label:
+        en_us: NZBGet login
+      username: nzbget
+      password: ${NZBGET_PASSWORD}
+      # NZBGET_PASS is read on every start (see the service), so Maison only
+      # rewrites .env and recreates the container.
+      change:
+        apply: env
+        policy:
+          charset: alnum
+  # Created and chowned to $PUID:$PGID before every up: the container runs as
+  # $PUID:$PGID and must be able to write both.
+  folders:
+    - path: /DATA/AppData/nzbget/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID
