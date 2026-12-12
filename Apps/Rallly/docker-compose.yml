@@ -59,7 +59,7 @@ services:
   # The app's own router and the only routed service: it refuses Rallly's email-code
   # sign-in/sign-up endpoints and passes everything else to the backend.
   rallly-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: rallly-router
     restart: unless-stopped
     cpu_shares: 50
