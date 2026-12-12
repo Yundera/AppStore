@@ -1,0 +1,205 @@
+name: ombi
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  ombi:
+    image: lscr.io/linuxserver/ombi:v4.53.10-ls280
+    container_name: ombi
+    restart: unless-stopped
+    # LinuxServer image: it starts as root, then drops Ombi to PUID:PGID (the
+    # box user) and owns /config to that user. It touches only its app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - 3579
+    volumes:
+      # database.json (seeded: points Ombi at ombi-db) and Ombi's logs. Every
+      # setting, user and request is in the MariaDB database below.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    depends_on:
+      ombi-db:
+        condition: service_healthy
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+    networks:
+      # The route's service. It is on `pcs` too because Ombi calls the media
+      # server and Sonarr/Radarr installed on the same box by container name
+      # (jellyfin:8096, sonarr:8989), as the tips say.
+      - pcs
+      - ombi-internal
+
+  # Ombi's database. Ombi's default SQLite files lock under its own concurrent
+  # jobs ("SQLite Error 5: database is locked" brought the process down on the
+  # first Discover page in testing); upstream recommends MySQL/MariaDB instead:
+  # https://docs.ombi.app/info/alternate-databases/
+  ombi-db:
+    image: lscr.io/linuxserver/mariadb:11.8.10
+    container_name: ombi-db
+    restart: unless-stopped
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      MYSQL_ROOT_PASSWORD: "${OMBI_DB_ROOT_PASSWORD}"
+      MYSQL_DATABASE: ombi
+      MYSQL_USER: ombi
+      MYSQL_PASSWORD: "${OMBI_DB_PASSWORD}"
+    volumes:
+      # The MariaDB data directory: Ombi's settings, users, requests and caches.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/config
+    healthcheck:
+      # Over TCP, so it only succeeds once the real server (not the first-run
+      # bootstrap) is listening.
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: only Ombi talks to its database.
+      - ombi-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  ombi-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "requests", "plex", "jellyfin", "emby"]
+  developer: Ombi
+  description:
+    en_us: Ombi is a self-hosted request and user management system for your media server. The people you share Plex, Jellyfin or Emby with search for movies and TV shows and request what they want to watch; you approve the requests and Ombi sends them to Sonarr and Radarr (or CouchPotato, SickRage and others) and tells the user when the content is available. Users can report issues on their requests (bad audio, missing subtitles), you can leave notes on requests and get notified of new ones, and Ombi can send a weekly newsletter of newly added content.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /login
+  tagline:
+    en_us: Media requests and user management for Plex, Jellyfin and Emby
+  title:
+    en_us: Ombi
+  store_app_id: ombi
+  main: ombi
+  webui_port: 3579
+  tips:
+    before_install:
+      en_us: &tips_en |
+        **Sign-in:** Ombi has its own login. Sign in as `admin` with the password Maison shows on first open (also in the tile menu under **Credentials**). Ombi's setup wizard is completed for you at install, so nobody else can claim the server first; change the password under your profile in Ombi if you like (the Credentials dialog keeps showing the initial one).
+
+        **Setup:**
+        1. Under **Settings → Media Server**, connect your media server (Plex, Emby or Jellyfin). Jellyfin from this store: hostname `jellyfin`, port `8096`, with a Jellyfin API key.
+        2. Under **Settings → TV / Movies**, connect Sonarr and Radarr (from this store: hostname `sonarr` port `8989`, hostname `radarr` port `7878`, with their API keys) so approved requests are downloaded.
+
+        **Who can sign in:** the administrator, users you create under **User Management**, and the users of your media server once you import them there.
+
+        📂 Ombi keeps its data in `/DATA/AppData/ombi/` (the MariaDB database in `db/`, `database.json` and logs in `config/`).
+
+x-compose-app:
+  schema_version: 2
+  version: "4.53.10"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI. It opens on /login: Ombi's
+  # root first renders Discover for a signed-out visitor, whose API calls all
+  # answer 401 before the client redirects to the login page.
+  routes:
+    - { service: ombi, name: ombi, upstream-port: 3579, path: /login }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: ombi
+  title:
+    en_us: Ombi
+  tagline:
+    en_us: Media requests and user management for Plex, Jellyfin and Emby
+  description:
+    en_us: Ombi is a self-hosted request and user management system for your media server. The people you share Plex, Jellyfin or Emby with search for movies and TV shows and request what they want to watch; you approve the requests and Ombi sends them to Sonarr and Radarr (or CouchPotato, SickRage and others) and tells the user when the content is available. Users can report issues on their requests (bad audio, missing subtitles), you can leave notes on requests and get notified of new ones, and Ombi can send a weekly newsletter of newly added content.
+  developer: Ombi
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips_en
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${OMBI_ADMIN_PASSWORD}
+      note:
+        en_us: The Ombi administrator created at install. Change the password under your profile in Ombi.
+  secrets:
+    # The administrator's initial password (see the steps below).
+    OMBI_ADMIN_PASSWORD: alnum:24
+    # MariaDB: Ombi's own user (also in the seeded database.json), and root
+    # (used only inside the database container).
+    OMBI_DB_PASSWORD: alnum:32
+    OMBI_DB_ROOT_PASSWORD: alnum:32
+  # Directories Maison creates and chowns to $PUID:$PGID before every `up`: both
+  # bind mounts, so neither starts as a root-owned directory Compose made.
+  # Recursive, so a restored archive is reclaimed too.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      recursive: true
+    - path: /DATA/AppData/$AppID/db
+      user: $PUID
+      group: $PGID
+      recursive: true
+  steps:
+    # Ombi opens on a setup wizard whose first visitor creates the administrator.
+    # This step makes that call itself, through the same HTTP endpoint the wizard
+    # uses (POST /api/v1/Identity/Wizard, anonymous only until a local user
+    # exists), so the first visit lands on Ombi's login with the account shown in
+    # Credentials, and nobody can claim a fresh install before its owner does.
+    # Guarded on the data: Ombi reports whether its wizard is done
+    # (GET /api/v1/Status/Wizard), and once it is, the step does nothing; the
+    # endpoint itself also refuses once a user exists.
+    - name: create-admin
+      at: started
+      run: always
+      script: |
+        api=http://127.0.0.1:3579/api/v1
+        up=
+        for i in $(seq 60); do
+          if compose exec ombi curl -fsS -o /dev/null "$api/Status/Wizard"; then up=1; break; fi
+          sleep 5
+        done
+        [ -n "$up" ] || { echo "Ombi did not answer on $api/Status/Wizard" >&2; exit 1; }
+        if compose exec ombi curl -fsS "$api/Status/Wizard" | grep -q '"result":true'; then
+          exit 0
+        fi
+        res=$(compose exec -e OMBI_ADMIN_PASSWORD ombi sh -c '
+          printf "{\"username\":\"admin\",\"password\":\"%s\",\"usePlexAdminAccount\":false}" "$OMBI_ADMIN_PASSWORD" |
+            curl -fsS -H "content-type: application/json" --data-binary @- http://127.0.0.1:3579/api/v1/Identity/Wizard
+        ')
+        printf '%s' "$res" | grep -q '"result":true' || { echo "Ombi refused the administrator: $res" >&2; exit 1; }
+  backup:
+    # Rotated log files: nothing to restore.
+    exclude:
+      - config/Logs/
