@@ -1,0 +1,21 @@
+<?php
+/**
+ * ProjectSend configuration, seeded by the store listing at install.
+ * The database is the projectsend-db service of this app. Maison writes this
+ * file only when it is absent, so later edits are kept.
+ */
+define('DB_DRIVER', 'mysql');
+define('DB_NAME', 'projectsend');
+define('DB_HOST', 'projectsend-db');
+define('DB_PORT', '3306');
+define('DB_USER', 'projectsend');
+define('DB_PASSWORD', '${PROJECTSEND_DB_PASSWORD}');
+define('TABLES_PREFIX', 'tbl_');
+define('SITE_LANG', 'en');
+/** Maximum size (MB) of each uploaded file; PHP's own limit is 5000 MB. */
+define('MAX_FILESIZE', 2048);
+define('EMAIL_ENCODING', 'utf-8');
+define('DEBUG', false);
+define('UPDATE_CHANNEL', 'stable');
+/** Encrypts TOTP secrets and encrypted files. Never change it once in use. */
+define('ENCRYPTION_MASTER_KEY', '${PROJECTSEND_ENCRYPTION_KEY}');
