@@ -1,0 +1,123 @@
+name: tautulli
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  tautulli:
+    image: lscr.io/linuxserver/tautulli:v2.19.2-ls256
+    container_name: tautulli
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root and runs Tautulli as
+    # PUID:PGID. It touches its own app folder only (rule D1).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    # Tautulli's web UI and API. Plain HTTP, reached through the platform's
+    # router only; nothing is published.
+    expose:
+      - 8181
+    volumes:
+      # LinuxServer's /config holds all of Tautulli's state: config.ini,
+      # tautulli.db (watch history), logs, backups and cached images.
+      - ${DATA_ROOT:-/DATA}/AppData/tautulli/config:/config
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8181/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    cpu_shares: 90
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: tautulli
+  webui_port: 8181
+  index: /
+  category: Media
+  tags: ["plex", "monitoring", "statistics", "notifications", "media"]
+  developer: LinuxServer.io
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Tautulli
+  tagline:
+    en_us: &tagline Monitoring, statistics and notifications for your Plex Media Server
+  description:
+    en_us: &description |
+      Tautulli watches your Plex Media Server: who is streaming what right now, and how (direct play or transcode, quality, bandwidth). It keeps the full watch history, draws graphs and statistics per library, user and device, and can send notifications (Discord, Telegram, email and many more) when playback starts, a new item is added, or the server goes down.
+
+      You need a Plex account (plex.tv) and a Plex Media Server that Tautulli can reach over the network; the setup wizard signs in to plex.tv and asks for that server's address.
+
+      Tautulli asks for its own login. The username and generated password are shown on first open (also in the tile menu under **Credentials**). Until setup is finished, Tautulli's login page says the password is in its logs: on this server, it is under **Credentials** instead.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** Tautulli has its own login. Use the username and password Maison shows on first open (also in the tile menu under **Credentials**). Ignore the login page's note about the Tautulli logs: this server sets the password, and it is under **Credentials**.
+
+        **Getting started:** after signing in, the setup wizard opens. Its **Authentication** step asks you to choose the admin username and password: enter the ones from **Credentials** to keep them, or new ones (Credentials then still shows the old ones; you can change the login later under Settings > Web Interface). Next, sign in with your Plex account (plex.tv) and pick your Plex Media Server or type its address (for the Plex app on this server, use the server's local IP and port 32400). Finish the wizard and Tautulli starts recording activity.
+
+        Access via: `${APP_URL:-https://tautulli-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: tautulli
+  version: "2.19.2"
+  credentials:
+    - label:
+        en_us: Tautulli login
+      username: admin
+      password: ${TAUTULLI_ADMIN_PASSWORD}
+      note:
+        en_us: Generated at install. Tautulli's setup wizard then asks you to choose the admin login; you can keep these values.
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: tautulli, name: tautulli, upstream-port: 8181 }
+  # /config is created for PUID:PGID, the user LinuxServer's init runs Tautulli as.
+  folders:
+    - /DATA/AppData/tautulli/config
+  # Tautulli's setup wizard signs in to plex.tv to find and query the Plex server.
+  accounts:
+    - provider: plex.tv
+      url: https://www.plex.tv/
+  title:
+    en_us: Tautulli
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: LinuxServer.io
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # Tautulli's admin login, written into seed/config/config.ini.tmpl.
+    # Alphanumeric: config.ini is parsed by ConfigObj, where `#` and quotes are syntax.
+    TAUTULLI_ADMIN_PASSWORD: alnum:24

@@ -1,0 +1,14 @@
+# Tautulli's own login, set before its first start (create-if-absent: Tautulli
+# owns this file afterwards). Without a password Tautulli 2.19+ generates a
+# temporary one that it prints only to its log. A plaintext http_password with
+# http_hashed_password = 0 is the legacy form Tautulli hashes on first load.
+[General]
+http_username = admin
+http_password = ${TAUTULLI_ADMIN_PASSWORD}
+http_hashed_password = 0
+
+[Advanced]
+
+[PMS]
+
+[Monitoring]
