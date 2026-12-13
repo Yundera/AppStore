@@ -87,7 +87,7 @@ services:
       - snapdrop-internal
 
   snapdrop-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: snapdrop-router
     restart: unless-stopped
     expose:
