@@ -105,7 +105,10 @@ services:
   yourspotify-db:
     # your_spotify needs MongoDB 5 or later. Every MongoDB 5+ build needs AVX on
     # amd64 and ARMv8.2-A on arm64 (said in the description).
-    image: mongo:8.0.40
+    # 8.3 starts directly on data written by 8.0 (featureCompatibilityVersion "8.0").
+    # The backend raises the FCV to the server's version on every start, so data
+    # upgraded to 8.3 no longer opens under 8.0.
+    image: mongo:8.3.18
     container_name: yourspotify-db
     restart: unless-stopped
     # The image's entrypoint starts as root, re-owns /data/db and runs mongod as
