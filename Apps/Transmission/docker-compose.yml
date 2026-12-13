@@ -1,0 +1,167 @@
+name: transmission
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # Transmission daemon and its built-in web UI, in one LinuxServer image.
+  # The web UI and the RPC API share one listener on 9091, behind Transmission's
+  # own HTTP basic authentication: LinuxServer's init writes USER and PASS into
+  # settings.json (rpc-authentication-required, rpc-username, rpc-password) on
+  # every start. The password is generated per install (x-compose-app.secrets).
+  transmission:
+    image: lscr.io/linuxserver/transmission:4.1.5-r0-ls374
+    container_name: transmission
+    # LinuxServer's non-root mode: the daemon runs as the box user, so files in
+    # /DATA/Downloads belong to them.
+    user: $PUID:$PGID
+    restart: unless-stopped
+    environment:
+      TZ: $TZ
+      USER: admin
+      PASS: ${TRANSMISSION_PASSWORD:-}
+    expose:
+      - 9091
+    # BitTorrent peer traffic. Not HTTP, so the platform's proxy cannot carry it.
+    # Shipped commented out because Transmission works without it: it dials out
+    # to peers on its own. Uncomment to also accept incoming peers (faster, and
+    # what seeding needs); Transmission already listens on 51413. See tips.
+    #ports:
+    #  - 51413:51413
+    #  - 51413:51413/udp
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/transmission/config:/config
+      - ${DATA_ROOT:-/DATA}/AppData/transmission/watch:/watch
+      - ${DATA_ROOT:-/DATA}/Downloads:/downloads
+    networks:
+      - pcs
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: transmission
+  webui_port: 9091
+  architectures:
+    - amd64
+    - arm64
+  category: Downloader
+  tags: ["files", "personal"]
+  developer: Transmission Project
+  author: LinuxServer.io
+  title:
+    en_us: Transmission
+  tagline:
+    en_us: Fast, easy and free BitTorrent client with a web interface.
+  description:
+    en_us: Transmission is designed for easy, powerful use. It has the features you want from a BitTorrent client - encryption, a web interface, peer exchange, magnet links, DHT, µTP, webseed support, watch directories, tracker editing, global and per-torrent speed limits, and more. Add a torrent or a magnet link from the web UI right after install. Downloads are saved to your shared /DATA/Downloads folder (read and write). The web UI asks for the username and password Maison shows on first open (also in the tile menu under Credentials).
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /transmission/web/
+  store_app_id: transmission
+  tips:
+    before_install:
+      en_us: |
+        🔐 The web UI asks for a username (`admin`) and a password in your browser's
+        own sign-in prompt. Maison generates the password for this install and shows it
+        the first time you open the app (also in the tile menu under **Credentials**).
+        Change it from the app's **Security** tab in Maison.
+
+        📂 Downloads are saved to `/DATA/Downloads` (finished ones in `complete/`, ongoing
+        ones in `incomplete/`); this app can read and write that whole folder. Settings
+        live in `/DATA/AppData/transmission/config`. Drop `.torrent` files into
+        `/DATA/AppData/transmission/watch` to add them automatically.
+
+        🔗 To use it from **Sonarr**, **Radarr** or **Lidarr**, add a *Transmission*
+        download client with host `transmission`, port `9091`, URL base `/transmission/`,
+        username `admin` and the same password.
+
+        📡 Incoming peer connections are off by default. Transmission dials out to peers
+        on its own, so downloads work as installed. To also accept incoming peers (usually
+        faster, and what seeding needs), uncomment the `ports:` block in the compose file.
+        That makes port 51413 reachable from the internet.
+
+x-compose-app:
+  schema_version: 2
+  id: transmission
+  version: "4.1.5"
+  # The first route is the web UI. Its upstream-port is in the service's expose:.
+  routes:
+    - { service: transmission, name: transmission, upstream-port: 9091, path: /transmission/web/ }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and older Maison builds, and must match.
+  title:
+    en_us: Transmission
+  tagline:
+    en_us: Fast, easy and free BitTorrent client with a web interface.
+  description:
+    en_us: Transmission is designed for easy, powerful use. It has the features you want from a BitTorrent client - encryption, a web interface, peer exchange, magnet links, DHT, µTP, webseed support, watch directories, tracker editing, global and per-torrent speed limits, and more. Add a torrent or a magnet link from the web UI right after install. Downloads are saved to your shared /DATA/Downloads folder (read and write). The web UI asks for the username and password Maison shows on first open (also in the tile menu under Credentials).
+  developer: Transmission Project
+  category: Downloader
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🔐 The web UI asks for a username (`admin`) and a password in your browser's
+      own sign-in prompt. Maison generates the password for this install and shows it
+      the first time you open the app (also in the tile menu under **Credentials**).
+      Change it from the app's **Security** tab in Maison.
+
+      📂 Downloads are saved to `/DATA/Downloads` (finished ones in `complete/`, ongoing
+      ones in `incomplete/`); this app can read and write that whole folder. Settings
+      live in `/DATA/AppData/transmission/config`. Drop `.torrent` files into
+      `/DATA/AppData/transmission/watch` to add them automatically.
+
+      🔗 To use it from **Sonarr**, **Radarr** or **Lidarr**, add a *Transmission*
+      download client with host `transmission`, port `9091`, URL base `/transmission/`,
+      username `admin` and the same password.
+
+      📡 Incoming peer connections are off by default. Transmission dials out to peers
+      on its own, so downloads work as installed. To also accept incoming peers (usually
+      faster, and what seeding needs), uncomment the `ports:` block in the compose file.
+      That makes port 51413 reachable from the internet.
+  # The login. LinuxServer's init writes PASS into settings.json on every start,
+  # and Transmission hashes it; with PASS empty it would turn authentication off,
+  # so it always comes from this generated secret.
+  secrets:
+    TRANSMISSION_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Web UI login
+      username: admin
+      password: ${TRANSMISSION_PASSWORD}
+      # PASS is re-applied on every start: Maison rewrites .env and recreates
+      # the container.
+      change:
+        apply: env
+  # Created and owned by the box user before every start: the daemon runs as
+  # $PUID:$PGID and writes to all three.
+  folders:
+    - path: /DATA/AppData/transmission/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/AppData/transmission/watch
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID
