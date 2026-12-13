@@ -1,0 +1,263 @@
+name: yourspotify
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  yourspotify:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: yourspotify
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: yourspotify
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "yourspotify-backend"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/yourspotify/gate:/data
+    depends_on:
+      yourspotify-backend:
+        condition: service_healthy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the
+      # app's own network to reach the backend.
+      - pcs
+      - yourspotify-internal
+
+  yourspotify-backend:
+    image: lscr.io/linuxserver/your_spotify:1.20.0-ls176
+    container_name: yourspotify-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root and runs nginx and the
+    # your_spotify server as PUID:PGID. It touches its own app folder only (rule D1).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Where the web app is opened; the API is served at <APP_URL>/api, and the
+      # Spotify redirect URI is <APP_URL>/api/oauth/spotify/callback.
+      APP_URL: "${APP_URL:-https://yourspotify-${APP_DOMAIN}}"
+      CORS: "${APP_URLS:-https://yourspotify-${APP_DOMAIN}}"
+      # The user's own Spotify developer app (x-compose-app.inputs).
+      SPOTIFY_PUBLIC: "${SPOTIFY_PUBLIC:-}"
+      SPOTIFY_SECRET: "${SPOTIFY_SECRET:-}"
+      MONGO_ENDPOINT: "mongodb://yourspotify:${MONGO_PASSWORD}@yourspotify-db:27017/your_spotify?authSource=admin"
+    # LinuxServer's nginx serves the web app and proxies /api to the server.
+    # Plain HTTP, reached only through the gate; nothing is published. The
+    # image's 443 listener (self-signed) is not used.
+    expose:
+      - 80
+    volumes:
+      # LinuxServer's /config: nginx site config and keys. Everything
+      # your_spotify records (users, listening history, settings) is in MongoDB.
+      - ${DATA_ROOT:-/DATA}/AppData/yourspotify/config:/config
+    healthcheck:
+      # The your_spotify API answering through nginx.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/api/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+      start_interval: 5s
+    depends_on:
+      yourspotify-db:
+        condition: service_healthy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - yourspotify-internal
+
+  yourspotify-db:
+    # your_spotify needs MongoDB 5 or later. Every MongoDB 5+ build needs AVX on
+    # amd64 and ARMv8.2-A on arm64 (said in the description).
+    image: mongo:8.0.40
+    container_name: yourspotify-db
+    restart: unless-stopped
+    # The image's entrypoint starts as root, re-owns /data/db and runs mongod as
+    # its own `mongodb` user. Its own app folder only (rule D1).
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: yourspotify
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_PASSWORD}"
+    expose:
+      - 27017
+    volumes:
+      # Listening history, users and settings.
+      - ${DATA_ROOT:-/DATA}/AppData/yourspotify/db:/data/db
+      # The image declares this volume too; mapped so nothing lands in an anonymous one.
+      - ${DATA_ROOT:-/DATA}/AppData/yourspotify/configdb:/data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+      start_interval: 5s
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      # Reached only by the backend.
+      - yourspotify-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  yourspotify-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: yourspotify
+  webui_port: 80
+  index: /
+  category: Media
+  tags: ["spotify", "music", "statistics", "dashboard"]
+  developer: Yooooomi
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: YourSpotify
+  tagline:
+    en_us: &tagline Statistics and history of what you listen to on Spotify
+  description:
+    en_us: &description |
+      YourSpotify records what you listen to on Spotify and turns it into a dashboard: your top songs, artists and albums over any period, listening time by day and hour, and the full history of every track you played. It polls the Spotify API in the background, so the history keeps growing while the app runs, and it can import your past history from Spotify's privacy data export.
+
+      You need a Spotify account and a Spotify developer app of your own (free, at developer.spotify.com). Maison asks for that app's Client ID and Client Secret at install; until both are set, the tile shows **Setup needed**. In the Spotify app's settings, add this Redirect URI: your YourSpotify address followed by `/api/oauth/spotify/callback` (shown in the Tips).
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows in the tile menu under **Credentials**. Inside, you sign in with Spotify; the first Spotify account to sign in becomes YourSpotify's admin.
+
+      The bundled MongoDB database needs a processor with AVX (amd64) or ARMv8.2-A (arm64); it does not run on a Raspberry Pi 4 or older.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Before you start:** create an app on the Spotify developer dashboard (https://developer.spotify.com/dashboard). Add this Redirect URI to it:
+
+        `${APP_URL:-https://yourspotify-${APP_DOMAIN}}/api/oauth/spotify/callback`
+
+        Give Maison the app's **Client ID** and **Client Secret** when it asks for them (install dialog, or the **Setup needed** form on the tile). While the Spotify app is in development mode, add every Spotify account that will use YourSpotify under its **User Management**.
+
+        **Sign-in:** YourSpotify is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the app password in the tile menu under **Credentials**. Then click **Login with Spotify**. The first Spotify account to sign in is the admin; under Settings it can stop new registrations.
+
+        Access via: `${APP_URL:-https://yourspotify-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: yourspotify
+  version: "1.20.0"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: yourspotify, name: yourspotify, upstream-port: 80 }
+  # The gate runs as nobody, so its folder must exist with that owner. The
+  # backend's /config is created for PUID:PGID, the user its init hands it to.
+  # MongoDB's entrypoint re-owns its own folders as root, so they are left to it.
+  folders:
+    - path: /DATA/AppData/yourspotify/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/yourspotify/config
+  # Every user signs in to YourSpotify with a Spotify account, through the
+  # owner's own Spotify developer app.
+  accounts:
+    - provider: Spotify
+      url: https://developer.spotify.com/dashboard
+  inputs:
+    - env: SPOTIFY_PUBLIC
+      label:
+        en_us: Spotify app Client ID
+      description:
+        en_us: From your app on developer.spotify.com/dashboard. Its Redirect URI must be this app's address followed by /api/oauth/spotify/callback.
+      required: true
+    - env: SPOTIFY_SECRET
+      label:
+        en_us: Spotify app Client Secret
+      description:
+        en_us: From the same Spotify app's settings.
+      secret: true
+      required: true
+  title:
+    en_us: YourSpotify
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Yooooomi
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # MongoDB's root user, used only by the backend. Alphanumeric: it sits in a URI.
+    MONGO_PASSWORD: alnum:32
