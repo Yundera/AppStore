@@ -1,0 +1,5 @@
+# XDG user folders of the desktop user. Placed at ~/.config/user-dirs.dirs by
+# x-compose-app.files (create-if-absent): makes ~/Music, where the box's shared
+# Music folder is mounted read-only, the XDG music folder, which Lollypop uses
+# as its collection by default.
+XDG_MUSIC_DIR="$HOME/Music"
