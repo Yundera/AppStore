@@ -1,0 +1,217 @@
+name: keepassxc
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  keepassxc:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: keepassxc
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: keepassxc
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "keepassxc-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/keepassxc/gate:/data
+    depends_on:
+      - keepassxc-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - keepassxc-internal
+
+  keepassxc-backend:
+    image: lscr.io/linuxserver/keepassxc:2.8.0-r1-ls142
+    container_name: keepassxc-backend
+    # Fixed hostname: the desktop session names the host it was started on.
+    hostname: keepassxc-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and KeePassXC as that user. It touches only
+    # the app folder below.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: KeePassXC
+      # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
+      # image's own basic auth, a second login behind AppShield.
+    volumes:
+      # The whole home of the desktop user: the user's password databases
+      # (.kdbx) and key files, KeePassXC's settings (~/.config/keepassxc) and
+      # the desktop settings.
+      - ${DATA_ROOT:-/DATA}/AppData/keepassxc/config:/config
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used). /dev/dri is not mapped: a GPU only speeds up
+    # encoding, and a box without one must still start the app.
+    expose:
+      - 3000
+    # The desktop and its stream need far more than Docker's 64M /dev/shm
+    # (the image documents 1gb).
+    shm_size: "1gb"
+    ulimits:
+      # No core dumps: a crash would otherwise leave GBs in /config.
+      core:
+        soft: 0
+        hard: 0
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      # App-private: reached only through the gate.
+      - keepassxc-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  keepassxc-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: keepassxc
+  title:
+    en_us: KeePassXC
+  tagline:
+    en_us: Keep all your passwords in an encrypted KeePass database with the full KeePassXC desktop, from any browser.
+  description:
+    en_us: |
+      KeePassXC is a free and open source, cross-platform password manager, a community fork of KeePassX. It keeps your passwords, usernames, URLs, notes, attachments and TOTP two-factor codes in an encrypted KeePass database (.kdbx, AES-256 or ChaCha20 with Argon2 key derivation), protected by a master password and optionally a key file. It generates strong passwords and passphrases, organises entries in groups with tags and search, checks your database health and against known breaches, and imports from CSV, 1Password, Bitwarden and other KeePass files. This app runs the KeePassXC desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can open your database from any web browser, on any device.
+
+      Your databases, key files and KeePassXC's settings are kept in the app folder and survive restarts, updates and reinstalls. A .kdbx file is a standard KeePass database: the Selkies side panel downloads it, so you can also open it with KeePassXC, KeePassDX or Strongbox on your devices.
+
+      Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on, and each database by its own master password. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: KeePassXC Team
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # A full desktop streamed to the browser, every frame encoded on the server.
+  resources:
+    min: { cpu: 2, memory: 4G }
+    recommended: { cpu: 4, memory: 8G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      KeePassXC opens on its welcome screen. Choose **Create Database**, set a master password, and save the .kdbx file in the proposed home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Anything saved elsewhere in the container is lost on the next update. Keep your master password safe: nobody, not even the server's administrator, can recover a database without it.
+
+      The Selkies side panel (the handle on the left edge of the screen) shares the clipboard with your device, uploads an existing .kdbx or key file to the server, and downloads your database as a backup. Some shortcuts are taken by your browser; full-screen mode (from the side panel) passes more of them through.
+
+      If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If KeePassXC itself has closed and the desktop is empty, restart the app from its tile menu; your saved databases are kept.
+  routes:
+    - { service: keepassxc, name: keepassxc, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/keepassxc/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/keepassxc/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+
+x-casaos:
+  store_app_id: keepassxc
+  main: keepassxc
+  webui_port: 80
+  index: /
+  title:
+    en_us: KeePassXC
+  tagline:
+    en_us: Keep all your passwords in an encrypted KeePass database with the full KeePassXC desktop, from any browser.
+  description:
+    en_us: |
+      KeePassXC is a free and open source, cross-platform password manager, a community fork of KeePassX. It keeps your passwords, usernames, URLs, notes, attachments and TOTP two-factor codes in an encrypted KeePass database (.kdbx, AES-256 or ChaCha20 with Argon2 key derivation), protected by a master password and optionally a key file. It generates strong passwords and passphrases, organises entries in groups with tags and search, checks your database health and against known breaches, and imports from CSV, 1Password, Bitwarden and other KeePass files. This app runs the KeePassXC desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can open your database from any web browser, on any device.
+
+      Your databases, key files and KeePassXC's settings are kept in the app folder and survive restarts, updates and reinstalls. A .kdbx file is a standard KeePass database: the Selkies side panel downloads it, so you can also open it with KeePassXC, KeePassDX or Strongbox on your devices.
+
+      Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on, and each database by its own master password. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: KeePassXC Team
+  author: Yundera
+  category: Utilities
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        KeePassXC opens on its welcome screen. Choose **Create Database**, set a master password, and save the .kdbx file in the proposed home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Anything saved elsewhere in the container is lost on the next update. Keep your master password safe: nobody, not even the server's administrator, can recover a database without it.
+
+        The Selkies side panel (the handle on the left edge of the screen) shares the clipboard with your device, uploads an existing .kdbx or key file to the server, and downloads your database as a backup. Some shortcuts are taken by your browser; full-screen mode (from the side panel) passes more of them through.
+
+        If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If KeePassXC itself has closed and the desktop is empty, restart the app from its tile menu; your saved databases are kept.
