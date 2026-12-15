@@ -1,0 +1,217 @@
+name: vivaldi
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  vivaldi:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: vivaldi
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: vivaldi
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "vivaldi-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/vivaldi/gate:/data
+    depends_on:
+      - vivaldi-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - vivaldi-internal
+
+  vivaldi-backend:
+    image: lscr.io/linuxserver/vivaldi:8.3.4191.55-1-ls87
+    container_name: vivaldi-backend
+    # Fixed hostname: Vivaldi's (Chromium's) profile SingletonLock names the host it was taken
+    # on, so a random hostname on every recreate would make it refuse its own profile.
+    hostname: vivaldi-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and the browser as that user. It touches
+    # only the app folder below.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: Vivaldi
+      # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
+      # image's own basic auth, a second login behind AppShield.
+    volumes:
+      # The whole home of the desktop user: the Vivaldi profile (bookmarks,
+      # history, saved logins, mail and calendar, notes, extensions, cookies),
+      # Downloads and desktop settings.
+      - ${DATA_ROOT:-/DATA}/AppData/vivaldi/config:/config
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used). /dev/dri is not mapped: a GPU only speeds up
+    # encoding, and a box without one must still start the app.
+    expose:
+      - 3000
+    # Vivaldi, like Chromium, crashes tabs with Docker's 64M default /dev/shm (the image
+    # documents 1gb).
+    shm_size: "1gb"
+    ulimits:
+      # No core dumps: a crash would otherwise leave GBs in /config.
+      core:
+        soft: 0
+        hard: 0
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      # App-private: reached only through the gate.
+      - vivaldi-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  vivaldi-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: vivaldi
+  title:
+    en_us: Vivaldi
+  tagline:
+    en_us: The Vivaldi browser, with its built-in mail, calendar and feed reader, running on your server and used from any browser.
+  description:
+    en_us: |
+      Vivaldi is a freeware, cross-platform web browser from the Norwegian company Vivaldi Technologies. Built on Chromium, it adds a highly customisable interface (tab stacks and tiling, side panels, keyboard shortcuts and mouse gestures), a built-in ad and tracker blocker, notes, and a built-in email client with calendar and feed reader. This app runs it as a full desktop browser on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device, and your browsing leaves from your server rather than from the device in front of you.
+
+      Your browser profile (bookmarks, history, saved logins, mail and calendar, notes, extensions, cookies) and the files it downloads are kept in the app folder and survive restarts, updates and reinstalls.
+
+      No outside account is needed: a Vivaldi account for sync, and the mail accounts you add to its mail client, are optional. Everything runs on the server's CPU; a GPU is not required and would only make the stream smoother. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: Vivaldi Technologies
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # A full desktop streamed to the browser, every frame encoded on the server,
+  # plus a Chromium-based browser on the same box.
+  resources:
+    min: { cpu: 2, memory: 4G }
+    recommended: { cpu: 4, memory: 8G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      Vivaldi opens in its own window on the streamed desktop. Its mail, calendar and feed reader are turned on from Settings > General (Productivity Features) and are kept in your profile. Signing in to a Vivaldi account for sync is optional. Files it downloads are kept in the app folder, `AppData/vivaldi/config/Downloads`. The Selkies side panel (the handle on the left edge of the screen) also lets you upload files to the remote browser, download them to your device, and share the clipboard.
+
+      If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If the browser itself has closed, restart the app from its tile menu; your profile is kept.
+  routes:
+    - { service: vivaldi, name: vivaldi, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/vivaldi/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/vivaldi/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+
+x-casaos:
+  store_app_id: vivaldi
+  main: vivaldi
+  webui_port: 80
+  index: /
+  title:
+    en_us: Vivaldi
+  tagline:
+    en_us: The Vivaldi browser, with its built-in mail, calendar and feed reader, running on your server and used from any browser.
+  description:
+    en_us: |
+      Vivaldi is a freeware, cross-platform web browser from the Norwegian company Vivaldi Technologies. Built on Chromium, it adds a highly customisable interface (tab stacks and tiling, side panels, keyboard shortcuts and mouse gestures), a built-in ad and tracker blocker, notes, and a built-in email client with calendar and feed reader. This app runs it as a full desktop browser on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device, and your browsing leaves from your server rather than from the device in front of you.
+
+      Your browser profile (bookmarks, history, saved logins, mail and calendar, notes, extensions, cookies) and the files it downloads are kept in the app folder and survive restarts, updates and reinstalls.
+
+      No outside account is needed: a Vivaldi account for sync, and the mail accounts you add to its mail client, are optional. Everything runs on the server's CPU; a GPU is not required and would only make the stream smoother. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: Vivaldi Technologies
+  author: Yundera
+  category: Utilities
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        Vivaldi opens in its own window on the streamed desktop. Its mail, calendar and feed reader are turned on from Settings > General (Productivity Features) and are kept in your profile. Signing in to a Vivaldi account for sync is optional. Files it downloads are kept in the app folder, `AppData/vivaldi/config/Downloads`. The Selkies side panel (the handle on the left edge of the screen) also lets you upload files to the remote browser, download them to your device, and share the clipboard.
+
+        If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If the browser itself has closed, restart the app from its tile menu; your profile is kept.
+
+
