@@ -112,7 +112,7 @@ services:
   # with an empty script and passes everything else through unchanged,
   # websockets included. On the app's own network only: the gate is the one way in.
   seriestroxide-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: seriestroxide-router
     restart: unless-stopped
     depends_on:
