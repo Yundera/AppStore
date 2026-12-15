@@ -1,0 +1,222 @@
+name: qdirstat
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  qdirstat:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: qdirstat
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: qdirstat
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "qdirstat-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/qdirstat/gate:/data
+    depends_on:
+      - qdirstat-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - qdirstat-internal
+
+  qdirstat-backend:
+    image: lscr.io/linuxserver/qdirstat:2.0.1-ls254
+    container_name: qdirstat-backend
+    # Fixed hostname: the desktop session names the host it was started on.
+    hostname: qdirstat-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and QDirStat as that user, which reads
+    # /data below only as far as PUID:PGID may (rationale.md).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: QDirStat
+      # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
+      # image's own basic auth, a second login behind AppShield.
+    volumes:
+      # The whole home of the desktop user: QDirStat's settings (cleanup
+      # actions, exclude rules, MIME categories, window layout) and the
+      # desktop settings.
+      - ${DATA_ROOT:-/DATA}/AppData/qdirstat/config:/config
+      # What it analyses: the whole of /DATA, read-only, so nothing in the app
+      # can change or delete a file (disclosed in the description, tips and
+      # rationale.md). One mount, not one per user folder: QDirStat never reads
+      # into a bind mount of a device it has already seen (its duplicate-mount
+      # rule), so separate mounts would show up empty.
+      - ${DATA_ROOT:-/DATA}:/data:ro
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used). /dev/dri is not mapped: a GPU only speeds up the
+    # stream, and a box without one must still start the app.
+    expose:
+      - 3000
+    # The desktop and its stream need far more than Docker's 64M /dev/shm.
+    shm_size: "1gb"
+    ulimits:
+      # No core dumps: a crash would otherwise leave GBs in /config.
+      core:
+        soft: 0
+        hard: 0
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      # App-private: reached only through the gate.
+      - qdirstat-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  qdirstat-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: qdirstat
+  title:
+    en_us: QDirStat
+  tagline:
+    en_us: See at a glance what fills your server's folders, with the QDirStat disk usage analyzer in your browser.
+  description:
+    en_us: |
+      QDirStat is a graphical disk usage analyzer, from the author of the original KDirStat. It scans a folder and shows every subfolder and file in a tree sorted by size, next to a treemap where each file is a rectangle sized by how much space it takes, coloured by file type. Find the biggest files and folders, see which file types use the most space, list files by age or size, and spot what to clean up. This app runs the QDirStat desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      It analyses your whole server: **all of /DATA is mounted read-only** at /data - Documents, Downloads, Gallery, Media and every app's data (AppData) - so you can see what really fills your disk. Anyone who can open this app can see the names and sizes of all those files and open the ones readable by your user, but nothing in the app can change or delete them (QDirStat's cleanup actions fail on a read-only folder). QDirStat's own settings are kept in the app folder and survive restarts, updates and reinstalls.
+
+      The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: Stefan Hundhammer
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # A full desktop streamed to the browser, every frame encoded on the server.
+  resources:
+    min: { cpu: 2, memory: 4G }
+    recommended: { cpu: 4, memory: 8G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      Your server's data folder (/DATA) is at **/data**, read-only: Documents, Downloads, Gallery, Media and AppData (every app's data). QDirStat asks which folder to read when it starts: pick **data** and press **OK** (later: **File > Open Directory**, Ctrl+O). Click a rectangle in the treemap to find the file in the tree, or the other way round. A few app folders belong to another user and cannot be read; QDirStat marks them and counts the rest.
+
+      Everything is read-only here, so QDirStat's cleanup actions (move to trash, delete) cannot change your files: delete what you found with a file manager, or uninstall the app that holds it.
+
+      If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If QDirStat has closed and the desktop is empty, restart the app from its tile menu.
+  routes:
+    - { service: qdirstat, name: qdirstat, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/qdirstat/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/qdirstat/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+
+x-casaos:
+  store_app_id: qdirstat
+  main: qdirstat
+  webui_port: 80
+  index: /
+  title:
+    en_us: QDirStat
+  tagline:
+    en_us: See at a glance what fills your server's folders, with the QDirStat disk usage analyzer in your browser.
+  description:
+    en_us: |
+      QDirStat is a graphical disk usage analyzer, from the author of the original KDirStat. It scans a folder and shows every subfolder and file in a tree sorted by size, next to a treemap where each file is a rectangle sized by how much space it takes, coloured by file type. Find the biggest files and folders, see which file types use the most space, list files by age or size, and spot what to clean up. This app runs the QDirStat desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      It analyses your whole server: **all of /DATA is mounted read-only** at /data - Documents, Downloads, Gallery, Media and every app's data (AppData) - so you can see what really fills your disk. Anyone who can open this app can see the names and sizes of all those files and open the ones readable by your user, but nothing in the app can change or delete them (QDirStat's cleanup actions fail on a read-only folder). QDirStat's own settings are kept in the app folder and survive restarts, updates and reinstalls.
+
+      The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: Stefan Hundhammer
+  author: Yundera
+  category: Utilities
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        Your server's data folder (/DATA) is at **/data**, read-only: Documents, Downloads, Gallery, Media and AppData (every app's data). QDirStat asks which folder to read when it starts: pick **data** and press **OK** (later: **File > Open Directory**, Ctrl+O). Click a rectangle in the treemap to find the file in the tree, or the other way round. A few app folders belong to another user and cannot be read; QDirStat marks them and counts the rest.
+
+        Everything is read-only here, so QDirStat's cleanup actions (move to trash, delete) cannot change your files: delete what you found with a file manager, or uninstall the app that holds it.
+
+        If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If QDirStat has closed and the desktop is empty, restart the app from its tile menu.
