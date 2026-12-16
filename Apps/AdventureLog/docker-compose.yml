@@ -1,0 +1,288 @@
+name: adventurelog
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The app's own router and the only routed service. One address serves the
+  # whole app, as upstream's single-container image does: Django's paths
+  # (uploaded media, the Django admin, sign-in callbacks, its static files) go
+  # to the backend, everything else to the web frontend.
+  adventurelog-router:
+    image: nginx:1.31.10-alpine
+    container_name: adventurelog-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: adventurelog-router
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      - pcs
+      - adventurelog-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 80
+    logging: *logging
+
+  # SvelteKit web frontend. It calls the backend directly for server-side
+  # rendering and proxies the browser's /api/ calls to it.
+  adventurelog-web:
+    image: ghcr.io/seanmorley15/adventurelog-frontend:v0.14.0
+    container_name: adventurelog-web
+    restart: unless-stopped
+    networks:
+      # Reached only through adventurelog-router.
+      - adventurelog-internal
+    expose:
+      - 3000
+    environment:
+      PUBLIC_SERVER_URL: http://adventurelog-server:8000
+      # No fixed ORIGIN: the origin is taken from the headers adventurelog-router
+      # always sets, so every address the box serves the app at works.
+      PROTOCOL_HEADER: x-forwarded-proto
+      HOST_HEADER: x-forwarded-host
+      BODY_SIZE_LIMIT: Infinity
+    depends_on:
+      adventurelog-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 80
+    logging: *logging
+
+  # Django API, background worker and media server (nginx on 80, gunicorn on 8000).
+  # Runs as the image's root user and writes only to its own app folder.
+  adventurelog-server:
+    image: ghcr.io/seanmorley15/adventurelog-backend:v0.14.0
+    container_name: adventurelog-server
+    restart: unless-stopped
+    # Lets running background jobs finish (upstream value).
+    stop_grace_period: 70s
+    networks:
+      - adventurelog-internal
+    expose:
+      - 80
+      - 8000
+    volumes:
+      # Uploaded photos and attachments, and the downloaded world map data.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/media:/code/media
+    environment:
+      TZ: $TZ
+      PGHOST: adventurelog-db
+      POSTGRES_DB: adventurelog
+      POSTGRES_USER: adventurelog
+      POSTGRES_PASSWORD: ${ADVENTURELOG_DB_PASSWORD}
+      SECRET_KEY: ${ADVENTURELOG_SECRET_KEY}
+      # The app's own addresses: links in emails, media URLs, sign-in redirects,
+      # and the origins allowed to post forms.
+      FRONTEND_URL: ${APP_URL:-https://adventurelog-${APP_DOMAIN}}
+      PUBLIC_URL: ${APP_URL:-https://adventurelog-${APP_DOMAIN}}
+      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://adventurelog-${APP_DOMAIN}}
+      # The first administrator, created on the first start only.
+      DJANGO_ADMIN_USERNAME: admin
+      DJANGO_ADMIN_PASSWORD: ${ADVENTURELOG_ADMIN_PASSWORD}
+      DJANGO_ADMIN_EMAIL: admin@example.com
+      # Nobody can create an account from the sign-in page; the administrator
+      # adds users.
+      DISABLE_REGISTRATION: "True"
+      DEBUG: "False"
+    depends_on:
+      adventurelog-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:80/health/')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # The first start migrates the database and imports the world's countries,
+      # regions and cities, which takes a few minutes.
+      start_period: 600s
+    deploy:
+      resources:
+        limits:
+          # The first-start world data import needs about 2 GB (upstream).
+          memory: 2G
+    cpu_shares: 80
+    logging: *logging
+
+  adventurelog-db:
+    # PostgreSQL 15 with PostGIS 3.5, multi-architecture (the tag is pinned by digest).
+    image: ghcr.io/baosystems/postgis:15-3.5@sha256:45b53fc243d815e2d6279ff1b2d3e07ffd03da4a6bed5ca101abe51d9c8e7f3a
+    container_name: adventurelog-db
+    restart: unless-stopped
+    networks:
+      # App-private only: nothing outside this app talks to the database.
+      - adventurelog-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: adventurelog
+      POSTGRES_USER: adventurelog
+      POSTGRES_PASSWORD: ${ADVENTURELOG_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U adventurelog -d adventurelog"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the router, the frontend, the backend and the database.
+  adventurelog-internal:
+    driver: bridge
+
+configs:
+  adventurelog-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Photo, GPX and attachment uploads and exports: no size cap, no buffering.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$web adventurelog-web:3000;
+        set $$server adventurelog-server:80;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Django's own paths, as upstream's single-container image routes them.
+        location ~ ^/(media|admin|accounts|static)(/|$$) { proxy_pass http://$$server; }
+
+        location / { proxy_pass http://$$web; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: adventurelog-router
+  webui_port: 80
+  category: Productivity
+  tags: ["travel", "maps", "personal", "productivity"]
+  developer: Sean Morley
+  store_app_id: adventurelog
+  title:
+    en_us: AdventureLog
+  tagline:
+    en_us: Self-hostable travel tracker and trip planner
+  description:
+    en_us: &description |
+      **Track where you've been and plan where you're going.**
+
+      AdventureLog is an open-source travel companion. Log the places you have visited, see them on a world map, plan trips day by day, and share them with the people you travel with.
+
+      **What you can do:**
+      - **Log places and visits** with dates, ratings, notes, photos and attachments
+      - **See your travels on a map** and track the countries, regions and cities you have visited
+      - **Plan trips** as collections: a day-by-day itinerary with stops, lodging, transportation, notes and checklists
+      - **Share** a trip with other users as editors or viewers, or publish it as a travel story
+      - **Import activities** from GPX, FIT, TCX, KML or KMZ files, and export printable trip books
+      - **Calendar** of all your trips and visits
+
+      **Sign-in:** AdventureLog has its own login. Sign in as `admin` with the password Maison shows on first open (also in the tile menu under **Credentials**). Sign-up is closed; the administrator adds other users.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** sign in as `admin` with the password Maison shows on first open (also in the tile menu under **Credentials**). Change it under **Settings** in AdventureLog; the Credentials dialog keeps showing the initial password.
+
+        **First start:** AdventureLog imports the world's countries, regions and cities on its first start. That takes a few minutes, and the app opens once it is done.
+
+        **More users:** sign-up from the login page is off. Add users from the Django admin at `${APP_URL:-https://adventurelog-${APP_DOMAIN}}/admin/` (same `admin` login).
+
+        **Sharing:** a place or trip you mark public, or a guest link you create, can be opened without signing in. Everything else needs a login.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  version: "0.14.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: adventurelog-router, name: adventurelog, upstream-port: 80 }
+  id: adventurelog
+  title:
+    en_us: AdventureLog
+  tagline:
+    en_us: Self-hostable travel tracker and trip planner
+  description:
+    en_us: *description
+  developer: Sean Morley
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Service limits add up to ~3.6G; the backend needs ~2G for its first-start import.
+  resources:
+    recommended: { memory: 4G }
+  tips:
+    en_us: *tips
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${ADVENTURELOG_ADMIN_PASSWORD}
+      note:
+        en_us: The initial AdventureLog administrator (email admin@example.com), created on the first start. Change the password under Settings in AdventureLog.
+  secrets:
+    # The first administrator's password (DJANGO_ADMIN_PASSWORD).
+    ADVENTURELOG_ADMIN_PASSWORD: alnum:24
+    # Django SECRET_KEY: signs sessions and tokens.
+    ADVENTURELOG_SECRET_KEY: alnum:64
+    ADVENTURELOG_DB_PASSWORD: alnum:32
