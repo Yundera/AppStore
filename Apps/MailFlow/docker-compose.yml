@@ -7,9 +7,13 @@ name: mailflow
 # built React app, proxying the API and the WebSocket to the backend), the Node
 # backend, and PostgreSQL. Only the frontend is on the shared network.
 #
-# Login: MailFlow's own. The first account created on first visit becomes the
-# admin and registration closes by itself; later users only by the admin's
-# invitation (requirement `auth-default`, onboarding case).
+# Login: MailFlow's own, plus the box's single sign-on (MailFlow's native OIDC,
+# no gate in front: see rationale.md). On a box with SSO, "Sign in with your
+# server account" is the way in: every box user gets a MailFlow account on first
+# sign-in, box admins (group `admins`) as MailFlow admins, and password sign-up
+# is closed from the start. On a box without SSO, the first account created on
+# first visit becomes the admin and sign-up then closes; later users only by
+# the admin's invitation (requirement `auth-default`, onboarding case).
 
 # Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
 x-logging: &logging
@@ -82,6 +86,11 @@ services:
       # backend takes the client from the entry the platform's proxy appended,
       # so its sign-in rate limit counts per client, not for everyone at once.
       TRUST_PROXY_HOPS: "2"
+      # With box SSO (Maison wrote an OIDC client), admins come from SSO, so the
+      # first visitor must not be able to register and take the install as
+      # admin: "false" closes password sign-up from the start. Without SSO it
+      # is empty, MailFlow's default: the first account becomes the admin.
+      FIRST_USER_REGISTRATION: "${OIDC_CLIENT_ID:+false}"
     expose:
       - 3000
     # State is all in PostgreSQL (accounts, sessions, cached mail). The image
@@ -168,13 +177,86 @@ x-compose-app:
     - arm64
   tips:
     en_us: |
-      On first open, create your account: the first account becomes the administrator, and sign-up then closes. Invite other people from **Settings**.
+      Sign in with **Sign in with your server account**: everyone with an account on your server gets a MailFlow account on first sign-in, and the server's administrators are MailFlow administrators. On a server without single sign-on, create your account on first open instead: the first account becomes the administrator, and sign-up then closes; invite other people from **Settings**.
 
       Add your mailboxes under **Settings → Accounts**. For Gmail and iCloud, use an app password from your provider's security settings, not your usual password.
 
       You can turn on two-factor authentication for your account in **Settings**.
   routes:
     - { service: mailflow, name: mailflow, upstream-port: 80 }
+  # Box SSO. Maison registers a client for this app and writes OIDC_ISSUER_URL,
+  # OIDC_CLIENT_ID and OIDC_CLIENT_SECRET into its .env on every up. The callback
+  # is MailFlow's for the provider the sso-config step creates (slug `server`).
+  # `groups` carries `admins`, which the provider maps to MailFlow's admin role.
+  oidc:
+    callbacks:
+      - /auth/oidc/server/callback
+    scopes: [openid, email, profile, groups]
+  steps:
+    # Box SSO into MailFlow's own provider list. MailFlow has no OIDC environment
+    # variables: providers live in its database (what Admin → Single sign-on
+    # edits), with the client secret encrypted under ENCRYPTION_KEY. So this step
+    # runs MailFlow's own db and encryption modules inside the backend, never raw
+    # SQL with a hand-made cipher. See rationale.md.
+    #
+    # With a client: the provider `server` is created once with the box's
+    # defaults (every box user may sign in, `admins` are admins), and on every up
+    # its issuer, client id, secret and enabled flag follow the box, so a rotated
+    # secret lands; what an admin set otherwise (name, provisioning, admin group)
+    # is left alone. The client id is kept in .sso-client-id. Without a client
+    # (SSO off for the app, or none on the box), the provider is disabled only
+    # while it is still the box's (same client id as the marker).
+    # Values reach node with -e, never spliced into the script.
+    - name: sso-config
+      at: started
+      run: always
+      script: |
+        for i in $(seq 60); do
+          compose exec mailflow-backend wget -qO- http://localhost:3000/api/health >/dev/null 2>&1 && break
+          sleep 2
+        done
+        marker="$APP_DIR/.sso-client-id"
+        BOX_PREV_CLIENT_ID=""
+        [ -f "$marker" ] && BOX_PREV_CLIENT_ID=$(cat "$marker")
+        export BOX_PREV_CLIENT_ID
+        export OIDC_ISSUER_URL="${OIDC_ISSUER_URL:-}" OIDC_CLIENT_ID="${OIDC_CLIENT_ID:-}" OIDC_CLIENT_SECRET="${OIDC_CLIENT_SECRET:-}"
+        compose exec -e OIDC_ISSUER_URL -e OIDC_CLIENT_ID -e OIDC_CLIENT_SECRET -e BOX_PREV_CLIENT_ID \
+          mailflow-backend node --input-type=module - <<'JS'
+        import { query, pool } from '/app/src/services/db.js';
+        import { encrypt, decrypt } from '/app/src/services/encryption.js';
+        const { OIDC_ISSUER_URL: issuer, OIDC_CLIENT_ID: cid, OIDC_CLIENT_SECRET: secret, BOX_PREV_CLIENT_ID: prev } = process.env;
+        const SLUG = 'server';
+        try {
+          const { rows: [p] } = await query(
+            'SELECT id, issuer_url, client_id, client_secret, enabled FROM oidc_providers WHERE slug = $1', [SLUG]);
+          if (cid) {
+            if (!p) {
+              await query(
+                `INSERT INTO oidc_providers (name, slug, issuer_url, client_id, client_secret, scopes,
+                   provisioning_mode, enabled, admin_group_claim, admin_group_value)
+                 VALUES ($1, $2, $3, $4, $5, $6, 'open', true, 'groups', 'admins')`,
+                ['your server account', SLUG, issuer, cid, encrypt(secret), 'openid email profile groups']);
+              console.log('sso-config: provider created');
+            } else if (p.issuer_url !== issuer || p.client_id !== cid || decrypt(p.client_secret) !== secret || !p.enabled) {
+              await query(
+                `UPDATE oidc_providers SET issuer_url = $2, client_id = $3, client_secret = $4, enabled = true,
+                   updated_at = NOW() WHERE id = $1`,
+                [p.id, issuer, cid, encrypt(secret)]);
+              console.log('sso-config: provider updated');
+            }
+          } else if (p && p.enabled && prev && p.client_id === prev) {
+            await query('UPDATE oidc_providers SET enabled = false, updated_at = NOW() WHERE id = $1', [p.id]);
+            console.log('sso-config: provider disabled (no box SSO)');
+          }
+        } finally {
+          await pool.end();
+        }
+        JS
+        if [ -n "$OIDC_CLIENT_ID" ]; then
+          printf '%s\n' "$OIDC_CLIENT_ID" > "$marker"
+        else
+          rm -f "$marker"
+        fi
   secrets:
     # Signs session cookies.
     MAILFLOW_SESSION_SECRET: hex:32
@@ -215,7 +297,7 @@ x-casaos:
   tips:
     before_install:
       en_us: |
-        On first open, create your account: the first account becomes the administrator, and sign-up then closes. Invite other people from **Settings**.
+        Sign in with **Sign in with your server account**: everyone with an account on your server gets a MailFlow account on first sign-in, and the server's administrators are MailFlow administrators. On a server without single sign-on, create your account on first open instead: the first account becomes the administrator, and sign-up then closes; invite other people from **Settings**.
 
         Add your mailboxes under **Settings → Accounts**. For Gmail and iCloud, use an app password from your provider's security settings, not your usual password.
 
