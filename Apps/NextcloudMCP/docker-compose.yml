@@ -37,6 +37,10 @@ services:
       # announcement, so without this every Beacon call fails with 401. Anything
       # on `pcs` that probes discovery can read it: the same reach /mcp had
       # before 1.0.6, when it took no token at all.
+      # Bearer token 1.0.6+ requires on /api, /mcp and /talk-mcp (seeds
+      # server.apiToken when config.json has none). nextcloudmcp-router adds it
+      # to every request the gate lets through, so the Web UI never has to ask.
+      - API_TOKEN=${API_TOKEN:-}
       - BEACON_ANNOUNCE_AUTH=true
       # Pre-seed the sibling Nextcloud app's in-cluster hostname if it's
       # installed. Username + app-password stay empty — set in the Web UI
@@ -89,8 +93,9 @@ services:
       - 80
     user: "0:0"   # numeric: scratch image has no passwd; /data/oauth is chowned $PUID
     environment:
-      BACKEND_HOST: nextcloudmcp-backend
-      BACKEND_PORT: "9650"
+      # The gate proxies to the router, which adds the backend's API token.
+      BACKEND_HOST: nextcloudmcp-router
+      BACKEND_PORT: "80"
       LISTEN_PORT: "80"
       # SSO: a client of this app's own, which Maison registers at the box's
       # provider from x-compose-app.oidc below and writes into the app's .env
@@ -123,12 +128,36 @@ services:
       # Persist DCR/manual clients, signing keys and grants across redeploys.
       - ${DATA_ROOT:-/DATA}/AppData/nextcloudmcp/oauth:/data/oauth
     depends_on:
-      - nextcloudmcp-backend
+      - nextcloudmcp-router
     networks:
       # Shared with the backend and never rewritten by the launcher — this is the
       # link the sidecar proxies over. See the note on the backend's networks.
       - nextcloudmcp-internal
       - pcs
+
+  # Behind the gate (in-app-router): adds `Authorization: Bearer <API_TOKEN>`
+  # to every request the gate has already authenticated (SSO session or OAuth
+  # token on /mcp), so the Web UI and OAuth clients reach the backend without
+  # knowing its token. On the app's own network only.
+  nextcloudmcp-router:
+    image: nginx:1.31.10-alpine
+    container_name: nextcloudmcp-router
+    restart: unless-stopped
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    expose:
+      - 80
+    configs:
+      - source: nextcloudmcp-router
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      - nextcloudmcp-backend
+    networks:
+      - nextcloudmcp-internal
 
 networks:
   # App-private link between the sidecar and the backend.
@@ -137,6 +166,37 @@ networks:
   pcs:
     name: ${APP_NET:-pcs}
     external: true
+
+configs:
+  nextcloudmcp-router:
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+        proxy_set_header Authorization "Bearer ${API_TOKEN:-}";
+
+        set $$backend nextcloudmcp-backend:9650;
+
+        location / { proxy_pass http://$$backend; }
+      }
 
 x-casaos:
   # amd64 only: the backend image ghcr.io/worph/nextcloud-mcp:1.0.6 publishes a
@@ -247,18 +307,19 @@ x-casaos:
           }
         }
         ```
-        **Option 3: Local Docker connection (no auth required)**
+        **Option 3: Local Docker connection (API token required)**
         ```json
         {
           "mcpServers": {
             "nextcloud-mcp": {
               "type": "http",
-              "url": "http://nextcloudmcp-backend:9650/mcp"
+              "url": "http://nextcloudmcp-backend:9650/mcp",
+              "headers": { "Authorization": "Bearer <MCP API token>" }
             }
           }
         }
         ```
-        *Note: Requires the AI assistant to be on the `pcs` Docker network.*
+        *Note: Requires the AI assistant to be on the `pcs` Docker network. Replace `<MCP API token>` with the token shown in the tile menu under **Credentials** (MCP API token).*
 
         **Available MCP Tools:**
 
@@ -324,18 +385,19 @@ x-casaos:
           }
         }
         ```
-        **Option 3: Connexion Docker locale (pas d'auth requise)**
+        **Option 3: Connexion Docker locale (jeton API requis)**
         ```json
         {
           "mcpServers": {
             "nextcloud-mcp": {
               "type": "http",
-              "url": "http://nextcloudmcp-backend:9650/mcp"
+              "url": "http://nextcloudmcp-backend:9650/mcp",
+              "headers": { "Authorization": "Bearer <MCP API token>" }
             }
           }
         }
         ```
-        *Note: Requiert que l'assistant IA soit sur le reseau Docker `pcs`.*
+        *Note: Requiert que l'assistant IA soit sur le reseau Docker `pcs`. Remplacez `<MCP API token>` par le jeton affiche dans le menu de la tuile, sous **Identifiants** (MCP API token).*
 
         **Mode Reponse automatique:**
 
@@ -382,18 +444,19 @@ x-casaos:
         }
         ```
 
-        **选项 3：本地 Docker 连接（无需认证）**
+        **选项 3：本地 Docker 连接（需要 API 令牌）**
         ```json
         {
           "mcpServers": {
             "nextcloud-mcp": {
               "type": "http",
-              "url": "http://nextcloudmcp-backend:9650/mcp"
+              "url": "http://nextcloudmcp-backend:9650/mcp",
+              "headers": { "Authorization": "Bearer <MCP API token>" }
             }
           }
         }
         ```
-        *注意：需要 AI 助手在 `pcs` Docker 网络上。*
+        *注意：需要 AI 助手在 `pcs` Docker 网络上。请将 `<MCP API token>` 替换为磁贴菜单 **凭据** 中显示的令牌（MCP API token）。*
 
         **安全：**
         - Nextcloud 应用密码仅存储在 `/DATA/AppData/nextcloudmcp/config.json` 中，不会被记录或通过 API 返回。
@@ -413,6 +476,8 @@ x-compose-app:
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24
+    # The backend's API bearer token (server.apiToken); see nextcloudmcp-router.
+    API_TOKEN: alnum:32
   credentials:
     - label:
         en_us: App password
@@ -425,6 +490,14 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
+    # The backend's API token, for MCP clients that call it directly on `pcs`
+    # (Tips, Option 3). The Web UI and the public /mcp get it from the router.
+    - label:
+        en_us: MCP API token
+      password: ${API_TOKEN}
+      note:
+        en_us: "Bearer token for MCP clients that call http://nextcloudmcp-backend:9650/mcp directly on the pcs network (Tips, Option 3). The Web UI and the public /mcp URL do not need it."
+      prompt: false
   version: "1.0.6"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
@@ -495,8 +568,8 @@ x-compose-app:
   architectures:
     - amd64
   tips:
-    en_us: "**Getting Started**\n\nNextcloud MCP needs access to a Nextcloud account (the sibling `Nextcloud` app works great). After installation:\n\n1. In Nextcloud, go to **Settings → Personal → Security → Devices & sessions** and click **Create new app password** (name it `nextcloudmcp`).\n2. Open the Nextcloud MCP Web UI (you'll sign in with your server account — the same single sign-on you already use — or, on a server without single sign-on, with the app password Maison shows on first open) and paste the URL, username, and app-password.\n3. Click **Test connection**, then **Save**.\n4. (Optional) In the **LLM Target** panel, click **Rescan Beacon** — if an LLM MCP (e.g. ClaudeCode) is installed on the same server, it's auto-selected.\n5. (Optional) Enable **Auto-respond** to let Claude reply to your Talk DMs and `@<you>` mentions automatically.\n\n**MCP Integration (for AI/LLMs):**\n\nThe app exposes one MCP server, `nextcloud-mcp`, with 138 tools: 118 for Nextcloud and 20 for Talk chat.\n\n**Option 1: Via Beacon (recommended)**\nIf Beacon is installed, the server is auto-discovered and its tools namespaced:\n- `nextcloud-mcp__nc_notes_*`, `nextcloud-mcp__nc_calendar_*`, `nextcloud-mcp__deck_*`, etc.\n- `nextcloud-mcp__talk_send_to_user`, `nextcloud-mcp__talk_list_conversations`, etc.\n\n**Option 2: Public URL (OAuth)**\n\n`/mcp` is protected by OAuth 2.1. Clients that support OAuth discovery\n(claude.ai, Claude Desktop) register themselves and open a browser for\nyou to approve with your server login (single sign-on), or with the app password on a server without it. For clients needing a\npre-created client_id/client_secret (n8n, custom scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/mcp\"\n    }\n  }\n}\n```\n**Option 3: Local Docker connection (no auth required)**\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"http://nextcloudmcp-backend:9650/mcp\"\n    }\n  }\n}\n```\n*Note: Requires the AI assistant to be on the `pcs` Docker network.*\n\n**Available MCP Tools:**\n\n| Category | Prefix | Examples |\n|---|---|---|\n| Notes | `nc_notes_*` | `create_note`, `update_note`, `search_notes` |\n| Calendar & Todos | `nc_calendar_*` | `create_event`, `find_availability`, `create_todo` |\n| Contacts | `nc_contacts_*` | `list_contacts`, `create_contact`, `update_contact` |\n| Files (WebDAV) | `nc_webdav_*` | `list_directory`, `read_file`, `write_file`, `search_files` |\n| Deck (Kanban) | `deck_*` | `create_board`, `create_card`, `assign_user_to_card` |\n| Cookbook | `nc_cookbook_*` | `list_recipes`, `import_recipe`, `search_recipes` |\n| Tables | `nc_tables_*` | `list_tables`, `insert_row`, `update_row` |\n| Sharing | `nc_share_*` | `share_create`, `share_list`, `share_update` |\n| News | `nc_news_*` | `list_feeds`, `list_items`, `get_starred_items` |\n| Collectives | `collectives_*` | `create_page`, `search_pages`, `assign_tag` |\n| **Talk (chat)** | `talk_*` | `send_to_user`, `list_conversations`, `get_messages` |\n\n**Auto-respond Mode:**\n\nWhen enabled, the app long-polls every DM and group chat your account is in. A real user's DM or a direct `@<you>` mention in a group triggers a call to the configured LLM (Claude Code via Beacon by default). The reply is posted back to Talk — prefixed with `\U0001F916 ` so humans can tell AI-generated answers apart.\n\n- Presence-immune: works even while you have Talk open in a browser.\n- Own-message-aware: never responds to its own replies or to messages you typed from another client.\n- Gapless: resumes at the right cursor after restarts (state in `data/poll-state.json`).\n\n**Security:**\n- Your Nextcloud app-password is stored only in `/DATA/AppData/nextcloudmcp/config.json` and is never logged or returned via the API.\n- The Web UI is protected by the server's single sign-on — you sign in once with your server account. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).\n"
-    fr_fr: "**Demarrage**\n\nNextcloud MCP a besoin d'acces a un compte Nextcloud (l'app soeur `Nextcloud` fonctionne parfaitement). Apres installation:\n\n1. Dans Nextcloud, allez dans **Parametres → Personnel → Securite → Appareils et sessions** et cliquez sur **Creer un nouveau mot de passe d'application** (nommez-le `nextcloudmcp`).\n2. Ouvrez l'interface Web de Nextcloud MCP (vous vous connecterez avec votre compte serveur — la meme authentification unique que d'habitude — ou, sur un serveur sans authentification unique, avec le mot de passe de l'app que Maison affiche a la premiere ouverture) et collez l'URL, le nom d'utilisateur et le mot de passe d'application.\n3. Cliquez sur **Tester la connexion**, puis **Enregistrer**.\n4. (Optionnel) Dans le panneau **LLM Target**, cliquez sur **Rescan Beacon** — si un LLM MCP (ex. ClaudeCode) est installe sur le meme serveur, il est auto-selectionne.\n5. (Optionnel) Activez **Reponse automatique** pour laisser Claude repondre automatiquement a vos messages prives Talk et aux mentions `@<vous>`.\n\n**Integration MCP (pour IA/LLMs):**\n\nL'app expose un seul serveur MCP, `nextcloud-mcp`, avec 138 outils : 118 pour Nextcloud et 20 pour le chat Talk.\n\n**Option 1: Via Beacon (recommande)**\nSi Beacon est installe, le serveur est auto-decouvert et ses outils namespaces:\n- `nextcloud-mcp__nc_notes_*`, `nextcloud-mcp__nc_calendar_*`, `nextcloud-mcp__deck_*`, etc.\n- `nextcloud-mcp__talk_send_to_user`, `nextcloud-mcp__talk_list_conversations`, etc.\n\n**Option 2: URL publique (OAuth)**\n\n`/mcp` est protege par OAuth 2.1. Les clients compatibles avec la\ndecouverte OAuth (claude.ai, Claude Desktop) s'enregistrent seuls et\nouvrent un navigateur pour que vous autorisiez avec votre compte\nserveur (authentification unique), ou avec le mot de passe de l'app sur un serveur sans authentification unique. Pour les clients necessitant un client_id/client_secret\npre-cree (n8n, scripts), creez-le par un `POST` de son enregistrement (JSON avec `client_name` et `redirect_uris`) vers **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth/clients**, depuis un navigateur connecte a cette app ; **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth** liste les clients existants et permet de les revoquer.\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/mcp\"\n    }\n  }\n}\n```\n**Option 3: Connexion Docker locale (pas d'auth requise)**\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"http://nextcloudmcp-backend:9650/mcp\"\n    }\n  }\n}\n```\n*Note: Requiert que l'assistant IA soit sur le reseau Docker `pcs`.*\n\n**Mode Reponse automatique:**\n\nLorsqu'active, l'app interroge en long-poll chaque message prive et discussion de groupe dont votre compte fait partie. Un message prive d'un vrai utilisateur ou une mention directe `@<vous>` dans un groupe declenche un appel au LLM configure (Claude Code via Beacon par defaut). La reponse est postee dans Talk — prefixee de `\U0001F916 ` pour distinguer les reponses IA.\n\n- Insensible a la presence: fonctionne meme si Talk est ouvert dans un navigateur.\n- Conscient des messages propres: ne repond jamais a ses propres reponses ni aux messages que vous avez tapes depuis un autre client.\n- Sans trou: reprend au bon curseur apres redemarrage (etat dans `data/poll-state.json`).\n\n**Securite:**\n- Votre mot de passe d'application Nextcloud est stocke uniquement dans `/DATA/AppData/nextcloudmcp/config.json` et n'est jamais journalise ni retourne via l'API.\n- L'interface Web est protegee par l'authentification unique du serveur (SSO) — vous vous connectez avec votre compte serveur. Sur un serveur sans authentification unique, utilisez le mot de passe de l'app que Maison affiche a la premiere ouverture (aussi dans le menu de la tuile, sous **Identifiants**).\n"
+    en_us: "**Getting Started**\n\nNextcloud MCP needs access to a Nextcloud account (the sibling `Nextcloud` app works great). After installation:\n\n1. In Nextcloud, go to **Settings → Personal → Security → Devices & sessions** and click **Create new app password** (name it `nextcloudmcp`).\n2. Open the Nextcloud MCP Web UI (you'll sign in with your server account — the same single sign-on you already use — or, on a server without single sign-on, with the app password Maison shows on first open) and paste the URL, username, and app-password.\n3. Click **Test connection**, then **Save**.\n4. (Optional) In the **LLM Target** panel, click **Rescan Beacon** — if an LLM MCP (e.g. ClaudeCode) is installed on the same server, it's auto-selected.\n5. (Optional) Enable **Auto-respond** to let Claude reply to your Talk DMs and `@<you>` mentions automatically.\n\n**MCP Integration (for AI/LLMs):**\n\nThe app exposes one MCP server, `nextcloud-mcp`, with 138 tools: 118 for Nextcloud and 20 for Talk chat.\n\n**Option 1: Via Beacon (recommended)**\nIf Beacon is installed, the server is auto-discovered and its tools namespaced:\n- `nextcloud-mcp__nc_notes_*`, `nextcloud-mcp__nc_calendar_*`, `nextcloud-mcp__deck_*`, etc.\n- `nextcloud-mcp__talk_send_to_user`, `nextcloud-mcp__talk_list_conversations`, etc.\n\n**Option 2: Public URL (OAuth)**\n\n`/mcp` is protected by OAuth 2.1. Clients that support OAuth discovery\n(claude.ai, Claude Desktop) register themselves and open a browser for\nyou to approve with your server login (single sign-on), or with the app password on a server without it. For clients needing a\npre-created client_id/client_secret (n8n, custom scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/mcp\"\n    }\n  }\n}\n```\n**Option 3: Local Docker connection (API token required)**\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"http://nextcloudmcp-backend:9650/mcp\",\n      \"headers\": { \"Authorization\": \"Bearer <MCP API token>\" }\n    }\n  }\n}\n```\n*Note: Requires the AI assistant to be on the `pcs` Docker network. Replace `<MCP API token>` with the token shown in the tile menu under **Credentials** (MCP API token).*\n\n**Available MCP Tools:**\n\n| Category | Prefix | Examples |\n|---|---|---|\n| Notes | `nc_notes_*` | `create_note`, `update_note`, `search_notes` |\n| Calendar & Todos | `nc_calendar_*` | `create_event`, `find_availability`, `create_todo` |\n| Contacts | `nc_contacts_*` | `list_contacts`, `create_contact`, `update_contact` |\n| Files (WebDAV) | `nc_webdav_*` | `list_directory`, `read_file`, `write_file`, `search_files` |\n| Deck (Kanban) | `deck_*` | `create_board`, `create_card`, `assign_user_to_card` |\n| Cookbook | `nc_cookbook_*` | `list_recipes`, `import_recipe`, `search_recipes` |\n| Tables | `nc_tables_*` | `list_tables`, `insert_row`, `update_row` |\n| Sharing | `nc_share_*` | `share_create`, `share_list`, `share_update` |\n| News | `nc_news_*` | `list_feeds`, `list_items`, `get_starred_items` |\n| Collectives | `collectives_*` | `create_page`, `search_pages`, `assign_tag` |\n| **Talk (chat)** | `talk_*` | `send_to_user`, `list_conversations`, `get_messages` |\n\n**Auto-respond Mode:**\n\nWhen enabled, the app long-polls every DM and group chat your account is in. A real user's DM or a direct `@<you>` mention in a group triggers a call to the configured LLM (Claude Code via Beacon by default). The reply is posted back to Talk — prefixed with `\U0001F916 ` so humans can tell AI-generated answers apart.\n\n- Presence-immune: works even while you have Talk open in a browser.\n- Own-message-aware: never responds to its own replies or to messages you typed from another client.\n- Gapless: resumes at the right cursor after restarts (state in `data/poll-state.json`).\n\n**Security:**\n- Your Nextcloud app-password is stored only in `/DATA/AppData/nextcloudmcp/config.json` and is never logged or returned via the API.\n- The Web UI is protected by the server's single sign-on — you sign in once with your server account. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).\n"
+    fr_fr: "**Demarrage**\n\nNextcloud MCP a besoin d'acces a un compte Nextcloud (l'app soeur `Nextcloud` fonctionne parfaitement). Apres installation:\n\n1. Dans Nextcloud, allez dans **Parametres → Personnel → Securite → Appareils et sessions** et cliquez sur **Creer un nouveau mot de passe d'application** (nommez-le `nextcloudmcp`).\n2. Ouvrez l'interface Web de Nextcloud MCP (vous vous connecterez avec votre compte serveur — la meme authentification unique que d'habitude — ou, sur un serveur sans authentification unique, avec le mot de passe de l'app que Maison affiche a la premiere ouverture) et collez l'URL, le nom d'utilisateur et le mot de passe d'application.\n3. Cliquez sur **Tester la connexion**, puis **Enregistrer**.\n4. (Optionnel) Dans le panneau **LLM Target**, cliquez sur **Rescan Beacon** — si un LLM MCP (ex. ClaudeCode) est installe sur le meme serveur, il est auto-selectionne.\n5. (Optionnel) Activez **Reponse automatique** pour laisser Claude repondre automatiquement a vos messages prives Talk et aux mentions `@<vous>`.\n\n**Integration MCP (pour IA/LLMs):**\n\nL'app expose un seul serveur MCP, `nextcloud-mcp`, avec 138 outils : 118 pour Nextcloud et 20 pour le chat Talk.\n\n**Option 1: Via Beacon (recommande)**\nSi Beacon est installe, le serveur est auto-decouvert et ses outils namespaces:\n- `nextcloud-mcp__nc_notes_*`, `nextcloud-mcp__nc_calendar_*`, `nextcloud-mcp__deck_*`, etc.\n- `nextcloud-mcp__talk_send_to_user`, `nextcloud-mcp__talk_list_conversations`, etc.\n\n**Option 2: URL publique (OAuth)**\n\n`/mcp` est protege par OAuth 2.1. Les clients compatibles avec la\ndecouverte OAuth (claude.ai, Claude Desktop) s'enregistrent seuls et\nouvrent un navigateur pour que vous autorisiez avec votre compte\nserveur (authentification unique), ou avec le mot de passe de l'app sur un serveur sans authentification unique. Pour les clients necessitant un client_id/client_secret\npre-cree (n8n, scripts), creez-le par un `POST` de son enregistrement (JSON avec `client_name` et `redirect_uris`) vers **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth/clients**, depuis un navigateur connecte a cette app ; **${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/AppShield/oauth** liste les clients existants et permet de les revoquer.\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"${APP_URL:-https://nextcloudmcp-${APP_DOMAIN}}/mcp\"\n    }\n  }\n}\n```\n**Option 3: Connexion Docker locale (jeton API requis)**\n```json\n{\n  \"mcpServers\": {\n    \"nextcloud-mcp\": {\n      \"type\": \"http\",\n      \"url\": \"http://nextcloudmcp-backend:9650/mcp\",\n      \"headers\": { \"Authorization\": \"Bearer <MCP API token>\" }\n    }\n  }\n}\n```\n*Note: Requiert que l'assistant IA soit sur le reseau Docker `pcs`. Remplacez `<MCP API token>` par le jeton affiche dans le menu de la tuile, sous **Identifiants** (MCP API token).*\n\n**Mode Reponse automatique:**\n\nLorsqu'active, l'app interroge en long-poll chaque message prive et discussion de groupe dont votre compte fait partie. Un message prive d'un vrai utilisateur ou une mention directe `@<vous>` dans un groupe declenche un appel au LLM configure (Claude Code via Beacon par defaut). La reponse est postee dans Talk — prefixee de `\U0001F916 ` pour distinguer les reponses IA.\n\n- Insensible a la presence: fonctionne meme si Talk est ouvert dans un navigateur.\n- Conscient des messages propres: ne repond jamais a ses propres reponses ni aux messages que vous avez tapes depuis un autre client.\n- Sans trou: reprend au bon curseur apres redemarrage (etat dans `data/poll-state.json`).\n\n**Securite:**\n- Votre mot de passe d'application Nextcloud est stocke uniquement dans `/DATA/AppData/nextcloudmcp/config.json` et n'est jamais journalise ni retourne via l'API.\n- L'interface Web est protegee par l'authentification unique du serveur (SSO) — vous vous connectez avec votre compte serveur. Sur un serveur sans authentification unique, utilisez le mot de passe de l'app que Maison affiche a la premiere ouverture (aussi dans le menu de la tuile, sous **Identifiants**).\n"
     zh_cn: |
       **快速开始**
 
@@ -531,18 +604,19 @@ x-compose-app:
       }
       ```
 
-      **选项 3：本地 Docker 连接（无需认证）**
+      **选项 3：本地 Docker 连接（需要 API 令牌）**
       ```json
       {
         "mcpServers": {
           "nextcloud-mcp": {
             "type": "http",
-            "url": "http://nextcloudmcp-backend:9650/mcp"
+            "url": "http://nextcloudmcp-backend:9650/mcp",
+            "headers": { "Authorization": "Bearer <MCP API token>" }
           }
         }
       }
       ```
-      *注意：需要 AI 助手在 `pcs` Docker 网络上。*
+      *注意：需要 AI 助手在 `pcs` Docker 网络上。请将 `<MCP API token>` 替换为磁贴菜单 **凭据** 中显示的令牌（MCP API token）。*
 
       **安全：**
       - Nextcloud 应用密码仅存储在 `/DATA/AppData/nextcloudmcp/config.json` 中，不会被记录或通过 API 返回。
