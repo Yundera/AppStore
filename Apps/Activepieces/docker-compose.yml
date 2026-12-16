@@ -70,7 +70,7 @@ services:
   # The Community UI still asks for it on every page and logs the 404 as a
   # console error; `null` is what its code treats as "no subscription".
   activepieces-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: activepieces-router
     restart: unless-stopped
     cpu_shares: 80
