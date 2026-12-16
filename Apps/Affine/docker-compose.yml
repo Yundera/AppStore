@@ -85,7 +85,7 @@ services:
     logging: *logging
 
   affine-redis:
-    image: redis:7.2.17
+    image: redis:7.4.12
     container_name: affine-redis
     restart: unless-stopped
     networks:
@@ -193,3 +193,4 @@ x-compose-app:
     - name:
         en_us: Documentation
       url: https://docs.affine.pro/self-host-affine
+
