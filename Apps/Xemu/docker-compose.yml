@@ -1,0 +1,233 @@
+name: xemu
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  xemu:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: xemu
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: xemu
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "xemu-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/xemu/gate:/data
+    depends_on:
+      - xemu-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - xemu-internal
+
+  xemu-backend:
+    image: lscr.io/linuxserver/xemu:v0.8.134-ls99
+    container_name: xemu-backend
+    # Fixed hostname: the desktop session names the host it was started on.
+    hostname: xemu-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and xemu as that user. It touches only
+    # the app folder below.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: xemu
+      # Start xemu again whenever it exits. xemu writes its settings
+      # (xemu.toml) only when it quits, and asks for a restart after a system
+      # setting changes: Machine > Exit (or the window's close button) then
+      # saves them and brings xemu back, with no trip to the desktop menu.
+      RESTART_APP: "true"
+      # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
+      # image's own basic auth, a second login behind AppShield.
+    volumes:
+      # The whole home of the desktop user: xemu's settings (xemu.toml under
+      # ~/.local/share/xemu), the BIOS/boot ROM/hard disk image paths it
+      # points at, the Xbox hard disk image itself (save games live in it),
+      # and ~/Desktop, where files uploaded from the Selkies panel land.
+      - ${DATA_ROOT:-/DATA}/AppData/xemu/config:/config
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used). /dev/dri is not mapped: a GPU only speeds up
+    # rendering and encoding, and a box without one must still start the app.
+    expose:
+      - 3000
+    # The desktop and its stream need far more than Docker's 64M /dev/shm
+    # (the image documents 1gb, "needed for xemu to function").
+    shm_size: "1gb"
+    ulimits:
+      # No core dumps: a crash would otherwise leave GBs in /config.
+      core:
+        soft: 0
+        hard: 0
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 16G
+    networks:
+      # App-private: reached only through the gate.
+      - xemu-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  xemu-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: xemu
+  title:
+    en_us: Xemu
+  tagline:
+    en_us: Open-source original Xbox emulator, streamed to your browser.
+  description:
+    en_us: |
+      xemu is a free and open-source emulator of the original Microsoft Xbox game console. It emulates the Xbox hardware at a low level, so it runs a large part of the original Xbox library, with resolution scaling, snapshots (save states), controller support and network play. This app runs xemu on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      xemu does not include any games or Xbox system files. You bring the files you are allowed to use, dumped from your own console: the MCPX boot ROM (mcpx_1.0.bin), a flash BIOS image and an Xbox hard disk image (xemu's website offers a ready-made blank one), plus your games as disc images (.iso / .xiso). Upload them through the Selkies side panel, they land in the Desktop folder, then select them in xemu's **Settings > System** and load a game with **Machine > Load Disc**.
+
+      The system files, the hard disk image (where games keep their saves), snapshots and xemu's settings are kept in the app folder and survive restarts, updates and reinstalls. xemu writes its settings when you quit it (**Machine > Exit**, or the ✕ of its window), and starts again right away.
+
+      Everything runs on the server; a GPU is not required and would only make emulation and the stream much faster. Console emulation streamed from a desktop is demanding: it needs at least 4 CPU cores and 8 GB of memory, 8 cores and 16 GB recommended, and many games will still run slowly on a server's CPU without a GPU. The app is protected by your server's single sign-on.
+  developer: The xemu project
+  category: Games
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # A full desktop streamed to the browser running a console emulator
+  # with low-level 3D emulation, every frame rendered and encoded on the
+  # server's CPU.
+  resources:
+    min: { cpu: 4, memory: 8G }
+    recommended: { cpu: 8, memory: 16G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      xemu ships without the Xbox system files and without games. On first start it shows its welcome window: press **Settings**. (Until the files are set, a later start opens on a "Failed to open flash file" message: press **Ok**, then **Machine > Settings**.) Upload the files you dumped from your own console with the Selkies side panel (the handle on the left edge of the screen): the MCPX boot ROM, the flash BIOS, a hard disk image (a blank one is linked from the setup guide at xemu.app) and your game discs (.iso / .xiso). They go to the Desktop folder. In **System**, pick each file from the Desktop folder, then quit xemu with **Machine > Exit** (Ctrl+Q) or the ✕ at the top right of its window: that saves the settings and xemu starts again by itself. Load a game with **Machine > Load Disc** (Ctrl+O).
+
+      A gamepad connected to your browser works as is; set it up, or the keyboard, under **Machine > Settings > Input**. Use full-screen mode (from the side panel) so your browser passes more keys through.
+
+      xemu saves its settings only when it quits: after changing any, use **Machine > Exit** or the window's ✕. Settings changed since the last exit are lost if the app is stopped, restarted or updated first; your uploaded files, the hard disk image and snapshots are not affected.
+
+      If xemu has closed for good, restart the app from its tile menu, or open it again from the desktop's right-click menu. If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again.
+  routes:
+    - { service: xemu, name: xemu, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/xemu/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/xemu/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+
+x-casaos:
+  store_app_id: xemu
+  main: xemu
+  webui_port: 80
+  index: /
+  title:
+    en_us: Xemu
+  tagline:
+    en_us: Open-source original Xbox emulator, streamed to your browser.
+  description:
+    en_us: |
+      xemu is a free and open-source emulator of the original Microsoft Xbox game console. It emulates the Xbox hardware at a low level, so it runs a large part of the original Xbox library, with resolution scaling, snapshots (save states), controller support and network play. This app runs xemu on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      xemu does not include any games or Xbox system files. You bring the files you are allowed to use, dumped from your own console: the MCPX boot ROM (mcpx_1.0.bin), a flash BIOS image and an Xbox hard disk image (xemu's website offers a ready-made blank one), plus your games as disc images (.iso / .xiso). Upload them through the Selkies side panel, they land in the Desktop folder, then select them in xemu's **Settings > System** and load a game with **Machine > Load Disc**.
+
+      The system files, the hard disk image (where games keep their saves), snapshots and xemu's settings are kept in the app folder and survive restarts, updates and reinstalls. xemu writes its settings when you quit it (**Machine > Exit**, or the ✕ of its window), and starts again right away.
+
+      Everything runs on the server; a GPU is not required and would only make emulation and the stream much faster. Console emulation streamed from a desktop is demanding: it needs at least 4 CPU cores and 8 GB of memory, 8 cores and 16 GB recommended, and many games will still run slowly on a server's CPU without a GPU. The app is protected by your server's single sign-on.
+  developer: The xemu project
+  author: Yundera
+  category: Games
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        xemu ships without the Xbox system files and without games. On first start it shows its welcome window: press **Settings**. (Until the files are set, a later start opens on a "Failed to open flash file" message: press **Ok**, then **Machine > Settings**.) Upload the files you dumped from your own console with the Selkies side panel (the handle on the left edge of the screen): the MCPX boot ROM, the flash BIOS, a hard disk image (a blank one is linked from the setup guide at xemu.app) and your game discs (.iso / .xiso). They go to the Desktop folder. In **System**, pick each file from the Desktop folder, then quit xemu with **Machine > Exit** (Ctrl+Q) or the ✕ at the top right of its window: that saves the settings and xemu starts again by itself. Load a game with **Machine > Load Disc** (Ctrl+O).
+
+        A gamepad connected to your browser works as is; set it up, or the keyboard, under **Machine > Settings > Input**. Use full-screen mode (from the side panel) so your browser passes more keys through.
+
+        xemu saves its settings only when it quits: after changing any, use **Machine > Exit** or the window's ✕. Settings changed since the last exit are lost if the app is stopped, restarted or updated first; your uploaded files, the hard disk image and snapshots are not affected.
+
+        If xemu has closed for good, restart the app from its tile menu, or open it again from the desktop's right-click menu. If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again.
