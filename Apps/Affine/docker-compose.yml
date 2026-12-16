@@ -1,0 +1,195 @@
+name: affine
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  affine:
+    image: ghcr.io/toeverything/affine:0.27.4
+    container_name: affine
+    restart: unless-stopped
+    # Upstream's predeploy runs first on every start, as its separate migration
+    # job would: it creates the server's signing key if it is missing and applies
+    # pending database migrations (both are no-ops when already done), then the
+    # server starts.
+    command: ["sh", "-c", "node ./scripts/self-host-predeploy.js && exec node ./dist/main.js"]
+    # Runs as the image's root user, writing only to its own app folder.
+    networks:
+      - pcs
+      - affine-internal
+    expose:
+      - 3010
+    volumes:
+      # Uploaded files and images (blobs).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/storage:/root/.affine/storage
+      # config.json (seeded) and the server's signing key (written by the predeploy).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/root/.affine/config
+    environment:
+      TZ: $TZ
+      NODE_ENV: production
+      AFFINE_CONFIG_PATH: /root/.affine/config
+      AFFINE_SERVER_EXTERNAL_URL: ${APP_URL:-https://affine-${APP_DOMAIN}}
+      REDIS_SERVER_HOST: affine-redis
+      DATABASE_URL: postgresql://affine:${AFFINE_DB_PASSWORD}@affine-postgres:5432/affine
+      # The full-text indexer needs a separate Manticore service; upstream's
+      # self-host compose ships with it off.
+      AFFINE_INDEXER_ENABLED: "false"
+    depends_on:
+      affine-postgres:
+        condition: service_healthy
+      affine-redis:
+        condition: service_healthy
+    # Healthy once the server answers, i.e. after the predeploy has finished.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3010/info').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    cpu_shares: 80
+    logging: *logging
+
+  affine-postgres:
+    # PostgreSQL 16 with the pgvector extension, as upstream's self-host compose uses.
+    image: pgvector/pgvector:0.8.7-pg16-bookworm
+    container_name: affine-postgres
+    restart: unless-stopped
+    networks:
+      # App-private only: nothing outside this app talks to the database.
+      - affine-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/postgres:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: affine
+      POSTGRES_USER: affine
+      POSTGRES_PASSWORD: ${AFFINE_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U affine -d affine"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+  affine-redis:
+    image: redis:7.2.17
+    container_name: affine-redis
+    restart: unless-stopped
+    networks:
+      - affine-internal
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 50
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between AFFiNE, PostgreSQL and Redis.
+  affine-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: affine
+  webui_port: 3010
+  category: Documents
+  tags: ["productivity", "notes", "whiteboard", "knowledge-base"]
+  developer: toeverything
+  store_app_id: affine
+  title:
+    en_us: AFFiNE
+  tagline:
+    en_us: Open source alternative to Notion, Miro, and Airtable
+  description:
+    en_us: &description |
+      **Docs, whiteboards and databases in one workspace.**
+
+      AFFiNE is an open source knowledge base that merges writing, drawing and planning. Every page can be read as a document or opened as an infinite canvas ("edgeless" mode), and both views share the same content.
+
+      **What you can do:**
+      - **Write** rich documents with blocks: headings, lists, tables, code, images, embeds and links between pages
+      - **Draw and plan** on an edgeless whiteboard with shapes, connectors, frames, sticky notes and mind maps
+      - **Organise** information in database views (table and kanban) with tags, properties and collections
+      - **Journal** with daily pages, and find anything with quick search
+      - **Collaborate** in real time with the members you invite to a workspace
+      - **Import** Markdown, HTML and Notion exports, and **export** to Markdown, HTML, PDF or PNG
+
+      **Self-hosted:** your workspaces, documents and uploads are stored on your server. The AFFiNE desktop and mobile apps can connect to it as well.
+
+      The first person to open the app creates the administrator account. Public sign-up is turned off: other people get an account from the administrator.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tips:
+    before_install:
+      en_us: &tips |
+        **The first visit creates the administrator.** Open AFFiNE right after installing: it shows a setup page where you choose the administrator's name, email and password. Use that email and password to sign in from then on.
+
+        **Sign-up is closed.** Nobody else can create an account by themselves. Add people from the admin panel at `${APP_URL:-https://affine-${APP_DOMAIN}}/admin` (Accounts), then invite them to your workspace.
+
+        **Create a cloud workspace** to keep your work on this server: a workspace marked as stored only in this browser stays on your device.
+
+        No email server is configured, so sign in with a password rather than a magic link. You can set up SMTP later in the admin panel's settings.
+
+        The first start prepares the database and can take a minute or two.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  version: "0.27.4"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: affine, name: affine, upstream-port: 3010 }
+  id: affine
+  title:
+    en_us: AFFiNE
+  tagline:
+    en_us: Open source alternative to Notion, Miro, and Airtable
+  description:
+    en_us: *description
+  developer: toeverything
+  category: Documents
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Service limits add up to ~2.8G.
+  resources:
+    recommended: { memory: 4G }
+  tips:
+    en_us: *tips
+  secrets:
+    AFFINE_DB_PASSWORD: alnum:32
+  links:
+    - name:
+        en_us: Documentation
+      url: https://docs.affine.pro/self-host-affine

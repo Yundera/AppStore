@@ -1,0 +1,14 @@
+{
+  "$schema": "https://github.com/toeverything/affine/releases/latest/download/config.schema.json",
+  "server": {
+    "name": "AFFiNE"
+  },
+  "auth": {
+    "allowSignup": false,
+    "allowSignupForOauth": false,
+    "newAccountShareActionDelay": 0
+  },
+  "flags": {
+    "allowGuestDemoWorkspace": false
+  }
+}
