@@ -1,0 +1,222 @@
+name: mailflow
+# MailFlow — one unified webmail for all the mailboxes you already have (Gmail,
+# iCloud, Outlook, Fastmail, any IMAP/SMTP). Mail stays at the providers; MailFlow
+# connects to them over IMAP/SMTP (outgoing connections only, no port published).
+#
+# Three services, as upstream's docker-compose.ghcr.yml: the frontend (Caddy: the
+# built React app, proxying the API and the WebSocket to the backend), the Node
+# backend, and PostgreSQL. Only the frontend is on the shared network.
+#
+# Login: MailFlow's own. The first account created on first visit becomes the
+# admin and registration closes by itself; later users only by the admin's
+# invitation (requirement `auth-default`, onboarding case).
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mailflow:
+    image: ghcr.io/maathimself/mailflow-frontend:4.6.1
+    container_name: mailflow
+    restart: unless-stopped
+    environment:
+      # HTTP on port 80 only: the platform's proxy in front terminates TLS. The
+      # image's other modes (self-signed, letsencrypt) are for a bare host.
+      TLS_MODE: "off"
+      # Caddy's upstream; the image defaults to `backend`, the service name in
+      # upstream's compose.
+      BACKEND_HOST: mailflow-backend
+      BACKEND_PORT: "3000"
+    # Stateless: the app is baked into the image, and with TLS_MODE=off Caddy
+    # keeps no certificate, so upstream's certs / caddy_data volumes are not used.
+    expose:
+      - 80
+    depends_on:
+      mailflow-backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO/dev/null http://127.0.0.1:2080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      - pcs
+      - mailflow-internal
+
+  mailflow-backend:
+    image: ghcr.io/maathimself/mailflow-backend:4.6.1
+    container_name: mailflow-backend
+    restart: unless-stopped
+    # Room for a send in flight to finish on a restart (the backend waits up to 25 s).
+    stop_grace_period: 30s
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      # The address users open: invitations, SSO redirects, CORS and the WebSocket
+      # origin. MailFlow refuses to start without it.
+      APP_URL: ${APP_URL:-https://mailflow-${APP_DOMAIN}}
+      FRONTEND_URL: ${APP_URL:-https://mailflow-${APP_DOMAIN}}
+      SESSION_SECRET: ${MAILFLOW_SESSION_SECRET}
+      # Encrypts the mailbox passwords and OAuth tokens MailFlow stores. Generated
+      # once and kept in the app's .env: a new key makes every stored mailbox
+      # credential unreadable, so it is never regenerated.
+      ENCRYPTION_KEY: ${MAILFLOW_ENCRYPTION_KEY}
+      DB_HOST: mailflow-db
+      DB_PORT: "5432"
+      DB_NAME: mailflow
+      DB_USER: mailflow
+      DB_PASSWORD: ${MAILFLOW_DB_PASSWORD}
+      # Two proxies stand in front of the backend: the platform's and the
+      # frontend's Caddy, and no port reaches it any other way. With 2 the
+      # backend takes the client from the entry the platform's proxy appended,
+      # so its sign-in rate limit counts per client, not for everyone at once.
+      TRUST_PROXY_HOPS: "2"
+    expose:
+      - 3000
+    # State is all in PostgreSQL (accounts, sessions, cached mail). The image
+    # cache under /var/cache/mailflow is a cache of remote images, rebuilt on
+    # demand, and is left in the container on purpose.
+    depends_on:
+      mailflow-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      # App-private, with internet egress for IMAP/SMTP to the mail providers.
+      - mailflow-internal
+
+  mailflow-db:
+    image: postgres:16.16-alpine
+    container_name: mailflow-db
+    restart: unless-stopped
+    # No `user:`: the image's entrypoint starts as root and hands its data
+    # directory to its own postgres user. It touches only the app folder.
+    environment:
+      POSTGRES_DB: mailflow
+      POSTGRES_USER: mailflow
+      POSTGRES_PASSWORD: ${MAILFLOW_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/mailflow/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailflow -d mailflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - mailflow-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the three services.
+  mailflow-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  version: "4.6.1"
+  id: mailflow
+  title:
+    en_us: MailFlow
+  tagline:
+    en_us: One beautiful inbox for all your email accounts, on your own server.
+  description:
+    en_us: |
+      MailFlow is a modern, self-hosted webmail that brings all your email accounts together in one unified inbox: Gmail, iCloud, Outlook and Hotmail, Fastmail, or any provider that offers IMAP and SMTP. Read, search, reply and send from every mailbox in one place, from any browser, on desktop or phone.
+
+      Your mail stays with your providers: MailFlow connects to them over IMAP and SMTP, and your mailbox passwords and sign-in tokens are stored encrypted on your server. Several people can use the same MailFlow, each with their own mailboxes.
+
+      Features include a unified inbox with per-account colours, fast search, a rich composer with signatures, contacts with CardDAV, themes (dark, light, Catppuccin, Gruvbox and more), browser notifications, two-factor authentication and single sign-on with any OpenID Connect provider.
+  developer: MailFlow
+  category: Email
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      On first open, create your account: the first account becomes the administrator, and sign-up then closes. Invite other people from **Settings**.
+
+      Add your mailboxes under **Settings → Accounts**. For Gmail and iCloud, use an app password from your provider's security settings, not your usual password.
+
+      You can turn on two-factor authentication for your account in **Settings**.
+  routes:
+    - { service: mailflow, name: mailflow, upstream-port: 80 }
+  secrets:
+    # Signs session cookies.
+    MAILFLOW_SESSION_SECRET: hex:32
+    # 64 hex characters, as MailFlow requires: the key the stored mailbox
+    # credentials are encrypted with.
+    MAILFLOW_ENCRYPTION_KEY: hex:32
+    # The PostgreSQL role password; nobody types it.
+    MAILFLOW_DB_PASSWORD: alnum:32
+
+x-casaos:
+  store_app_id: mailflow
+  main: mailflow
+  webui_port: 80
+  index: /
+  title:
+    en_us: MailFlow
+  tagline:
+    en_us: One beautiful inbox for all your email accounts, on your own server.
+  description:
+    en_us: |
+      MailFlow is a modern, self-hosted webmail that brings all your email accounts together in one unified inbox: Gmail, iCloud, Outlook and Hotmail, Fastmail, or any provider that offers IMAP and SMTP. Read, search, reply and send from every mailbox in one place, from any browser, on desktop or phone.
+
+      Your mail stays with your providers: MailFlow connects to them over IMAP and SMTP, and your mailbox passwords and sign-in tokens are stored encrypted on your server. Several people can use the same MailFlow, each with their own mailboxes.
+
+      Features include a unified inbox with per-account colours, fast search, a rich composer with signatures, contacts with CardDAV, themes (dark, light, Catppuccin, Gruvbox and more), browser notifications, two-factor authentication and single sign-on with any OpenID Connect provider.
+  developer: MailFlow
+  author: Yundera
+  category: Email
+  tags: ["email", "productivity"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        On first open, create your account: the first account becomes the administrator, and sign-up then closes. Invite other people from **Settings**.
+
+        Add your mailboxes under **Settings → Accounts**. For Gmail and iCloud, use an app password from your provider's security settings, not your usual password.
+
+        You can turn on two-factor authentication for your account in **Settings**.
