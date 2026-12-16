@@ -140,7 +140,7 @@ services:
   # token on /mcp), so the Web UI and OAuth clients reach the backend without
   # knowing its token. On the app's own network only.
   nextcloudmcp-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: nextcloudmcp-router
     restart: unless-stopped
     cpu_shares: 50
