@@ -13,7 +13,7 @@ services:
   # (uploaded media, the Django admin, sign-in callbacks, its static files) go
   # to the backend, everything else to the web frontend.
   adventurelog-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: adventurelog-router
     restart: unless-stopped
     expose:
@@ -286,3 +286,4 @@ x-compose-app:
     # Django SECRET_KEY: signs sessions and tokens.
     ADVENTURELOG_SECRET_KEY: alnum:64
     ADVENTURELOG_DB_PASSWORD: alnum:32
+
