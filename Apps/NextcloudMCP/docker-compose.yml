@@ -32,6 +32,12 @@ services:
       - UPSTREAM_PORT=8000
       - DISCOVERY_PORT=9099
       - CONFIG_PATH=/app/wrapper-data/config.json
+      # Since 1.0.6 /mcp requires the bearer token in server.apiToken. Beacon
+      # reaches this backend over `pcs` and only gets the token from the UDP
+      # announcement, so without this every Beacon call fails with 401. Anything
+      # on `pcs` that probes discovery can read it: the same reach /mcp had
+      # before 1.0.6, when it took no token at all.
+      - BEACON_ANNOUNCE_AUTH=true
       # Pre-seed the sibling Nextcloud app's in-cluster hostname if it's
       # installed. Username + app-password stay empty — set in the Web UI
       # on first launch (Settings → Personal → Security → Devices &
