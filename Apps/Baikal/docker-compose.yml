@@ -1,0 +1,127 @@
+name: baikal
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  baikal:
+    # Immutable image revision (`<version>-r<N>`); the bare `0.13.1` tag moves.
+    image: ghcr.io/aalmenar/baikal:0.13.1-r1
+    container_name: baikal
+    restart: unless-stopped
+    # nginx + PHP-FPM. The entrypoint (root) hands /var/www/baikal to the `nginx`
+    # user on every start, then PHP runs as that user.
+    environment:
+      TZ: "${TZ:-}"
+    volumes:
+      # Baikal's settings, written by its install wizard: baikal.yaml holds the
+      # admin password hash, the auth type and the database settings.
+      - ${DATA_ROOT:-/DATA}/AppData/baikal/config:/var/www/baikal/config
+      # The SQLite database (Specific/db/db.sqlite): DAV users, calendars,
+      # events, address books and contacts.
+      - ${DATA_ROOT:-/DATA}/AppData/baikal/Specific:/var/www/baikal/Specific
+    expose:
+      - 80
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+    - arm
+  main: baikal
+  webui_port: 80
+  category: Productivity
+  tags: ["caldav", "carddav", "calendar", "contacts"]
+  developer: sabre.io (fruux GmbH)
+  store_app_id: baikal
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /admin/
+  title:
+    en_us: Baikal
+  tagline:
+    en_us: A lightweight calendar and contacts server
+  description:
+    en_us: &description |
+      **Self-hosted calendars and contacts**
+
+      Baïkal is a lightweight CalDAV and CardDAV server built on sabre/dav, with a web
+      administration interface to manage users, calendars and address books. Keep your
+      schedule and contacts on your own server and sync them to all your devices.
+
+      **Key features:**
+      - Create DAV users, calendars and address books from the admin interface
+      - Works with any CalDAV/CardDAV client: iOS and macOS, DAVx⁵ on Android, Thunderbird, …
+      - Client auto-discovery through `/.well-known/caldav` and `/.well-known/carddav`
+      - Data kept in a single SQLite database in the app's folder
+
+      **First visit:** the tile opens Baikal's install wizard, where you choose the admin
+      password. Open the app right after installing: until that password is set, whoever
+      opens it first can set it.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First visit — set the admin password:** open the app right after installing. Baikal
+        starts with its install wizard: choose the **admin password** (and your time zone), clear
+        the **Email invite sender address** (no mail server is set up), keep the default
+        **SQLite** database, and finish. Until this is done, whoever opens the app
+        first can claim it. Afterwards the tile opens the admin login: user `admin` and the
+        password you chose.
+
+        **First steps:** in the admin interface, add a user under **Users and resources**, then
+        give it calendars and address books. That user's name and password are what your
+        calendar and contact apps sign in with; the `admin` account only manages Baikal.
+
+        **Connecting a client:** use the app's address with `/dav.php` appended as the server
+        URL. Most clients also find it from the bare address through `/.well-known/caldav` and
+        `/.well-known/carddav`. Leave the WebDAV authentication type on **Digest** unless a
+        client cannot use it.
+
+        **Updates:** after an update that changes Baikal's version, open the admin interface
+        and follow its upgrade prompt; sync pauses until you do.
+
+x-compose-app:
+  schema_version: 2
+  version: "0.13.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI, opened at the admin interface.
+  routes:
+    - { service: baikal, name: baikal, upstream-port: 80, path: /admin/ }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: baikal
+  title:
+    en_us: Baikal
+  tagline:
+    en_us: A lightweight calendar and contacts server
+  description:
+    en_us: *description
+  developer: sabre.io (fruux GmbH)
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+    - arm
+  tips:
+    en_us: *tips
