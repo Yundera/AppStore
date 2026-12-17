@@ -70,7 +70,7 @@ services:
   # swarm traffic cannot go through an HTTP proxy, and without it no peer
   # can dial in — hence the `needs-public-ip` tag.
   annas-torrents-webui-backend:
-    image: ghcr.io/worph/annas-torrents-webui:1.2.2
+    image: ghcr.io/worph/annas-torrents-webui:1.2.3
     container_name: annas-torrents-webui-backend
     restart: unless-stopped
     # Runs unprivileged as the platform-injected PUID:PGID. The data dir is
@@ -88,11 +88,10 @@ services:
       # domain so shared links resolve for other viewers.
       PUBLIC_URL: "${APP_URL:-https://annas-torrents-webui-${APP_DOMAIN}}"
       TZ: $TZ
-      # Private API token (generated per install, x-compose-app.secrets). The gate
-      # cannot add it to requests, so the user pastes it once in the app's Settings
-      # (shown in the tile menu under Credentials). Without it every control call
-      # answers 503.
-      API_TOKEN: "${ANNAS_API_TOKEN:-}"
+      # The AppShield gate is the authentication: this service is reachable only
+      # through it (app-private network, no published web port), so no API token.
+      # The app still refuses state-changing requests sent from another site.
+      BEHIND_AUTH_GATE: "1"
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/annas-torrents-webui/data/:/data
     networks:
@@ -217,12 +216,10 @@ x-casaos:
           connections: far fewer peers, and nobody can download from you.
 
         **Getting started**
-        1. Open **Settings** and paste the **API token** from the tile menu
-           (**Credentials**). The browser keeps it.
-        2. Set a contribution target (in TB or GB) and click *Start contributing*.
+        1. Set a contribution target (in TB or GB) and click *Start contributing*.
            The app picks the least-seeded torrents and begins downloading +
            seeding to its data volume.
-        3. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
+        2. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
         **Data** is stored under `/DATA/AppData/annas-torrents-webui/data`
         (.torrent files, seeded content, and libtorrent resume state — seeding
@@ -245,8 +242,6 @@ x-compose-app:
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24
-    # The backend's private API token (see its API_TOKEN).
-    ANNAS_API_TOKEN: hex:32
   credentials:
     - label:
         en_us: App password
@@ -259,15 +254,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-    - label:
-        en_us: API token
-        fr_fr: Jeton d'API
-      password: ${ANNAS_API_TOKEN}
-      note:
-        en_us: "Paste it once in the app: Settings, API token. The browser keeps it."
-        fr_fr: "À coller une fois dans l'app : Settings, API token. Le navigateur le garde."
-      prompt: false
-  version: "1.2.2"
+  version: "1.2.3"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -368,12 +355,10 @@ x-compose-app:
         connections: far fewer peers, and nobody can download from you.
 
       **Getting started**
-      1. Open **Settings** and paste the **API token** from the tile menu
-         (**Credentials**). The browser keeps it.
-      2. Set a contribution target (in TB or GB) and click *Start contributing*.
+      1. Set a contribution target (in TB or GB) and click *Start contributing*.
          The app picks the least-seeded torrents and begins downloading +
          seeding to its data volume.
-      3. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
+      2. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
       **Data** is stored under `/DATA/AppData/annas-torrents-webui/data`
       (.torrent files, seeded content, and libtorrent resume state — seeding
