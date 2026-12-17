@@ -1,0 +1,172 @@
+name: archivebox
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  archivebox:
+    image: archivebox/archivebox:0.9.77
+    container_name: archivebox
+    restart: unless-stopped
+    stop_grace_period: 1m
+    # The image's default command, `archivebox server --init 0.0.0.0:5797`, initialises
+    # or migrates the collection on every start and creates the admin below once.
+    # No `user:`: the entrypoint starts as root only to hand /data to PUID:PGID, then
+    # runs ArchiveBox and Chrome as that user.
+    # Headless Chrome needs a larger shared-memory pool than Docker's 64 MB default.
+    shm_size: "1gb"
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-UTC}
+      # The first admin, created by `archivebox init` only while no user of that name exists.
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: ${ARCHIVEBOX_ADMIN_PASSWORD}
+      # Single-domain mode: the UI and the archived pages share the app's one host, and
+      # archived pages are replayed with JavaScript disabled so they cannot act on the
+      # admin session. Explicitly chosen, ArchiveBox skips its first-run "server access"
+      # wizard and answers on every address the box serves it at, so no BASE_URL is set.
+      SERVER_SECURITY_MODE: safe-onedomain-nojsreplay
+      # Nothing is public: the snapshot list and every archived page need the login.
+      PERMISSIONS: private
+      PUBLIC_INDEX: "False"
+      PUBLIC_ADD_VIEW: "False"
+    volumes:
+      # The whole collection: index.sqlite3, ArchiveBox.conf (with its SECRET_KEY),
+      # archived pages, sources, logs and browser personas.
+      - ${DATA_ROOT:-/DATA}/AppData/archivebox/data:/data
+    expose:
+      - 5797
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    # Interactive web front end.
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: archivebox
+  webui_port: 5797
+  category: Backup
+  tags: ["archive", "web", "bookmarks", "backup"]
+  developer: ArchiveBox
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  store_app_id: archivebox
+  title:
+    en_us: ArchiveBox
+  tagline:
+    en_us: Open-source self-hosted web archiving
+  description:
+    en_us: |
+      ArchiveBox saves the web pages you care about, so they stay readable after the site changes or disappears.
+
+      **Features:**
+
+      - **Many formats per page** - HTML, a SingleFile copy, screenshot, PDF, reader view, WARC, media, metadata and favicons
+      - **Bring your links** - paste URLs, or import bookmarks, browser history, RSS feeds, Pocket and Pinboard exports
+      - **Browse and search** - every capture in one searchable list, with tags
+      - **Batteries included** - Chrome, wget, yt-dlp, SingleFile and readability are bundled in the image
+      - **Plain files** - the archive is kept as ordinary files in the app folder, portable and vendor-free
+
+      **Private by default:** the snapshot list and every archived page need the admin login. Archived pages are shown on the app's own address with their JavaScript disabled, which keeps a captured page from acting on your session.
+
+      **Sign-in:** sign in as `admin` with the password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** ArchiveBox has its own login. Sign in as `admin` with the password Maison
+        shows on first open (also in the tile menu under **Credentials**). The account is created
+        on the first start; change its password under **ACCOUNT** in the top bar. There is no public
+        sign-up.
+        -----------------------------
+        **Archiving:** use **ADD** in the top bar, paste one or more URLs and press
+        **Create Crawl and Start Archiving**.
+        Captures run in the background and fill in over a minute or two; heavy pages and media
+        take longer.
+        -----------------------------
+        **Replay:** archived pages open on the app's own address with their JavaScript turned
+        off (ArchiveBox's safe single-domain mode). JavaScript still runs while pages are captured.
+x-compose-app:
+  schema_version: 2
+  version: "0.9.77"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: archivebox, name: archivebox, upstream-port: 5797 }
+  id: archivebox
+  title:
+    en_us: ArchiveBox
+  tagline:
+    en_us: Open-source self-hosted web archiving
+  description:
+    en_us: |
+      ArchiveBox saves the web pages you care about, so they stay readable after the site changes or disappears.
+
+      **Features:**
+
+      - **Many formats per page** - HTML, a SingleFile copy, screenshot, PDF, reader view, WARC, media, metadata and favicons
+      - **Bring your links** - paste URLs, or import bookmarks, browser history, RSS feeds, Pocket and Pinboard exports
+      - **Browse and search** - every capture in one searchable list, with tags
+      - **Batteries included** - Chrome, wget, yt-dlp, SingleFile and readability are bundled in the image
+      - **Plain files** - the archive is kept as ordinary files in the app folder, portable and vendor-free
+
+      **Private by default:** the snapshot list and every archived page need the admin login. Archived pages are shown on the app's own address with their JavaScript disabled, which keeps a captured page from acting on your session.
+
+      **Sign-in:** sign in as `admin` with the password Maison shows on first open (also in the tile menu under **Credentials**).
+  developer: ArchiveBox
+  category: Backup
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  # Headless Chrome does the captures; the 4G limit above is what it needs at peak.
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: |
+      **Sign-in:** ArchiveBox has its own login. Sign in as `admin` with the password Maison
+      shows on first open (also in the tile menu under **Credentials**). The account is created
+      on the first start; change its password under **ACCOUNT** in the top bar. There is no public
+      sign-up.
+      -----------------------------
+      **Archiving:** use **ADD** in the top bar, paste one or more URLs and press
+      **Create Crawl and Start Archiving**.
+      Captures run in the background and fill in over a minute or two; heavy pages and media
+      take longer.
+      -----------------------------
+      **Replay:** archived pages open on the app's own address with their JavaScript turned
+      off (ArchiveBox's safe single-domain mode). JavaScript still runs while pages are captured.
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${ARCHIVEBOX_ADMIN_PASSWORD}
+      note:
+        en_us: The initial ArchiveBox administrator. Change the password under ACCOUNT in ArchiveBox's top bar.
+  secrets:
+    # The initial admin's password (ADMIN_PASSWORD).
+    ARCHIVEBOX_ADMIN_PASSWORD: alnum:24
+  # Created and chowned before every `up`.
+  folders:
+    # The collection, owned by PUID:PGID, the user ArchiveBox runs as.
+    - /DATA/AppData/$AppID/data
