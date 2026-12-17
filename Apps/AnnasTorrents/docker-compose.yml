@@ -70,7 +70,7 @@ services:
   # swarm traffic cannot go through an HTTP proxy, and without it no peer
   # can dial in — hence the `needs-public-ip` tag.
   annas-torrents-webui-backend:
-    image: ghcr.io/worph/annas-torrents-webui:1.2.0
+    image: ghcr.io/worph/annas-torrents-webui:1.2.1
     container_name: annas-torrents-webui-backend
     restart: unless-stopped
     # Runs unprivileged as the platform-injected PUID:PGID. The data dir is
@@ -164,7 +164,6 @@ x-casaos:
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
       - Review your impact on a read-only `/view` vantage page (behind the login gate
         like the rest of the app, so it is visible to this server's users, not to the public)
-      - Donate to Anna's Archive directly from the UI
 
       **Protected by AppShield:** every route, including `/view`, is fronted by your
       server's single sign-on, so only you can reach it — no login page to configure.
@@ -194,7 +193,6 @@ x-casaos:
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
       - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
         connexion comme le reste de l'app : accessible aux utilisateurs de ce serveur, pas au public)
-      - Faire un don à Anna's Archive directement depuis l'interface
 
       **Protégé par AppShield :** toutes les routes, y compris `/view`, sont protégées
       par l'authentification unique de votre serveur — aucune page de connexion à configurer.
@@ -269,7 +267,7 @@ x-compose-app:
         en_us: "Paste it once in the app: Settings, API token. The browser keeps it."
         fr_fr: "À coller une fois dans l'app : Settings, API token. Le navigateur le garde."
       prompt: false
-  version: "1.2.0"
+  version: "1.2.1"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -304,7 +302,6 @@ x-compose-app:
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
       - Review your impact on a read-only `/view` vantage page (behind the login gate
         like the rest of the app, so it is visible to this server's users, not to the public)
-      - Donate to Anna's Archive directly from the UI
 
       **Protected by AppShield:** every route, including `/view`, is fronted by your
       server's single sign-on, so only you can reach it — no login page to configure.
@@ -334,7 +331,6 @@ x-compose-app:
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
       - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
         connexion comme le reste de l'app : accessible aux utilisateurs de ce serveur, pas au public)
-      - Faire un don à Anna's Archive directement depuis l'interface
 
       **Protégé par AppShield :** toutes les routes, y compris `/view`, sont protégées
       par l'authentification unique de votre serveur — aucune page de connexion à configurer.
