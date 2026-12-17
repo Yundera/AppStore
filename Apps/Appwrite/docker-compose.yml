@@ -245,7 +245,7 @@ services:
 
   # IP-to-country lookups for sessions and audit logs.
   appwrite-geo:
-    image: appwrite/geo:0.3.2
+    image: appwrite/geo:0.3.15
     container_name: appwrite-geo
     restart: unless-stopped
     networks:
@@ -509,4 +509,5 @@ x-compose-app:
     exclude:
       # Appwrite's cache of previews and rendered files, rebuilt on demand.
       - storage/cache/
+
 
