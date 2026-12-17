@@ -70,7 +70,7 @@ services:
   # swarm traffic cannot go through an HTTP proxy, and without it no peer
   # can dial in — hence the `needs-public-ip` tag.
   annas-torrents-webui-backend:
-    image: ghcr.io/worph/annas-torrents-webui:1.0.2
+    image: ghcr.io/worph/annas-torrents-webui:1.2.0
     container_name: annas-torrents-webui-backend
     restart: unless-stopped
     # Runs unprivileged as the platform-injected PUID:PGID. The data dir is
@@ -88,6 +88,11 @@ services:
       # domain so shared links resolve for other viewers.
       PUBLIC_URL: "${APP_URL:-https://annas-torrents-webui-${APP_DOMAIN}}"
       TZ: $TZ
+      # Private API token (generated per install, x-compose-app.secrets). The gate
+      # cannot add it to requests, so the user pastes it once in the app's Settings
+      # (shown in the tile menu under Credentials). Without it every control call
+      # answers 503.
+      API_TOKEN: "${ANNAS_API_TOKEN:-}"
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/annas-torrents-webui/data/:/data
     networks:
@@ -148,6 +153,11 @@ x-casaos:
       content from an embedded libtorrent session — no separate torrent client to
       install and wire up.
 
+      Anna's Archive's own servers went offline on 2026-12-16; the torrents live on
+      in the swarm. The app ships the full torrent list (snapshot of 2026-12-10),
+      picks what is least seeded itself, adds torrents by magnet link, and checks
+      live seeder counts with the tracker once a day.
+
       **What you can do:**
       - Set a target size (TB/GB) and start seeding with one click
       - Watch live **coverage** — how much of Anna's Archive your seeded torrents represent
@@ -172,6 +182,11 @@ x-casaos:
       tableau de bord convivial : choisissez votre contribution, et l'application
       télécharge et partage le contenu réel via une session libtorrent embarquée —
       aucun client torrent séparé à installer.
+
+      Les serveurs d'Anna's Archive sont hors ligne depuis le 16/12/2026 ; les torrents
+      continuent de vivre dans le swarm. L'application embarque la liste complète des
+      torrents (instantané du 10/12/2026), choisit elle-même les moins partagés, les
+      ajoute par lien magnet et vérifie chaque jour le nombre de seeders auprès du tracker.
 
       **Ce que vous pouvez faire :**
       - Définir une taille cible (To/Go) et démarrer le partage en un clic
@@ -204,8 +219,10 @@ x-casaos:
           connections: far fewer peers, and nobody can download from you.
 
         **Getting started**
-        1. Set a contribution target (in TB or GB) and click *Start contributing*.
-        2. The app fetches the prioritized torrent list and begins downloading +
+        1. Open **Settings** and paste the **API token** from the tile menu
+           (**Credentials**). The browser keeps it.
+        2. Set a contribution target (in TB or GB) and click *Start contributing*.
+           The app picks the least-seeded torrents and begins downloading +
            seeding to its data volume.
         3. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
@@ -230,6 +247,8 @@ x-compose-app:
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24
+    # The backend's private API token (see its API_TOKEN).
+    ANNAS_API_TOKEN: hex:32
   credentials:
     - label:
         en_us: App password
@@ -242,7 +261,15 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "1.0.2"
+    - label:
+        en_us: API token
+        fr_fr: Jeton d'API
+      password: ${ANNAS_API_TOKEN}
+      note:
+        en_us: "Paste it once in the app: Settings, API token. The browser keeps it."
+        fr_fr: "À coller une fois dans l'app : Settings, API token. Le navigateur le garde."
+      prompt: false
+  version: "1.2.0"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -265,6 +292,11 @@ x-compose-app:
       much you want to contribute, and the app downloads and seeds the actual
       content from an embedded libtorrent session — no separate torrent client to
       install and wire up.
+
+      Anna's Archive's own servers went offline on 2026-12-16; the torrents live on
+      in the swarm. The app ships the full torrent list (snapshot of 2026-12-10),
+      picks what is least seeded itself, adds torrents by magnet link, and checks
+      live seeder counts with the tracker once a day.
 
       **What you can do:**
       - Set a target size (TB/GB) and start seeding with one click
@@ -290,6 +322,11 @@ x-compose-app:
       tableau de bord convivial : choisissez votre contribution, et l'application
       télécharge et partage le contenu réel via une session libtorrent embarquée —
       aucun client torrent séparé à installer.
+
+      Les serveurs d'Anna's Archive sont hors ligne depuis le 16/12/2026 ; les torrents
+      continuent de vivre dans le swarm. L'application embarque la liste complète des
+      torrents (instantané du 10/12/2026), choisit elle-même les moins partagés, les
+      ajoute par lien magnet et vérifie chaque jour le nombre de seeders auprès du tracker.
 
       **Ce que vous pouvez faire :**
       - Définir une taille cible (To/Go) et démarrer le partage en un clic
@@ -335,8 +372,10 @@ x-compose-app:
         connections: far fewer peers, and nobody can download from you.
 
       **Getting started**
-      1. Set a contribution target (in TB or GB) and click *Start contributing*.
-      2. The app fetches the prioritized torrent list and begins downloading +
+      1. Open **Settings** and paste the **API token** from the tile menu
+         (**Credentials**). The browser keeps it.
+      2. Set a contribution target (in TB or GB) and click *Start contributing*.
+         The app picks the least-seeded torrents and begins downloading +
          seeding to its data volume.
       3. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
