@@ -70,7 +70,7 @@ services:
   # swarm traffic cannot go through an HTTP proxy, and without it no peer
   # can dial in — hence the `needs-public-ip` tag.
   annas-torrents-webui-backend:
-    image: ghcr.io/worph/annas-torrents-webui:1.2.4
+    image: ghcr.io/worph/annas-torrents-webui:1.3.0
     container_name: annas-torrents-webui-backend
     restart: unless-stopped
     # Runs unprivileged as the platform-injected PUID:PGID. The data dir is
@@ -158,7 +158,9 @@ x-casaos:
       live seeder counts with the tracker once a day.
 
       **What you can do:**
-      - Set a target size (TB/GB) and start seeding with one click
+      - Let it use a share of your free disk space (70% by default): it keeps that
+        filled with the least-seeded torrents and gives space back when the disk fills up
+      - Or set a fixed amount (TB/GB) and start seeding with one click
       - Watch live **coverage** — how much of Anna's Archive your seeded torrents represent
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
       - Review your impact on a read-only `/view` vantage page (behind the login gate
@@ -187,7 +189,9 @@ x-casaos:
       ajoute par lien magnet et vérifie chaque jour le nombre de seeders auprès du tracker.
 
       **Ce que vous pouvez faire :**
-      - Définir une taille cible (To/Go) et démarrer le partage en un clic
+      - Lui laisser une part de l'espace libre du disque (70 % par défaut) : elle la
+        remplit avec les torrents les moins partagés et rend de la place quand le disque se remplit
+      - Ou fixer une quantité (To/Go) et démarrer le partage en un clic
       - Suivre la **couverture** en direct de la portion d'Anna's Archive que vous préservez
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
       - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
@@ -216,9 +220,10 @@ x-casaos:
           connections: far fewer peers, and nobody can download from you.
 
         **Getting started**
-        1. Set a contribution target (in TB or GB) and click *Start contributing*.
-           The app picks the least-seeded torrents and begins downloading +
-           seeding to its data volume.
+        1. By default the app uses **70% of the free disk space**: within a minute
+           it starts downloading + seeding the least-seeded torrents, and removes
+           the best-seeded ones if the disk fills up with other things. Change the
+           share, or switch to a **fixed amount**, at the top of *Contribute*.
         2. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
         **Data** is stored under `/DATA/AppData/annas-torrents-webui/data`
@@ -254,7 +259,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "1.2.4"
+  version: "1.3.0"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -284,7 +289,9 @@ x-compose-app:
       live seeder counts with the tracker once a day.
 
       **What you can do:**
-      - Set a target size (TB/GB) and start seeding with one click
+      - Let it use a share of your free disk space (70% by default): it keeps that
+        filled with the least-seeded torrents and gives space back when the disk fills up
+      - Or set a fixed amount (TB/GB) and start seeding with one click
       - Watch live **coverage** — how much of Anna's Archive your seeded torrents represent
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
       - Review your impact on a read-only `/view` vantage page (behind the login gate
@@ -313,7 +320,9 @@ x-compose-app:
       ajoute par lien magnet et vérifie chaque jour le nombre de seeders auprès du tracker.
 
       **Ce que vous pouvez faire :**
-      - Définir une taille cible (To/Go) et démarrer le partage en un clic
+      - Lui laisser une part de l'espace libre du disque (70 % par défaut) : elle la
+        remplit avec les torrents les moins partagés et rend de la place quand le disque se remplit
+      - Ou fixer une quantité (To/Go) et démarrer le partage en un clic
       - Suivre la **couverture** en direct de la portion d'Anna's Archive que vous préservez
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
       - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
@@ -355,9 +364,10 @@ x-compose-app:
         connections: far fewer peers, and nobody can download from you.
 
       **Getting started**
-      1. Set a contribution target (in TB or GB) and click *Start contributing*.
-         The app picks the least-seeded torrents and begins downloading +
-         seeding to its data volume.
+      1. By default the app uses **70% of the free disk space**: within a minute
+         it starts downloading + seeding the least-seeded torrents, and removes
+         the best-seeded ones if the disk fills up with other things. Change the
+         share, or switch to a **fixed amount**, at the top of *Contribute*.
       2. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
       **Data** is stored under `/DATA/AppData/annas-torrents-webui/data`
