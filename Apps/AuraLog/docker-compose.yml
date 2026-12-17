@@ -1,0 +1,309 @@
+name: auralog
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AuraLog has no login of its own (upstream relies on the Umbrel app proxy for that),
+  # so the AppShield gate is the only routed service and every request goes through it.
+  auralog:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: auralog
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: auralog
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "auralog-router"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/auralog/gate:/data
+    depends_on:
+      - auralog-router
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network to be routed and reached by back-channel logout, and on
+      # the app's own network, where the web front end lives.
+      - pcs
+      - auralog-internal
+
+  # The app's own router, behind the gate (Apps/qBittorrent shape): it answers
+  # /favicon.ico, which the image does not ship (a 404 and a console error on every
+  # first load), and passes everything else, headers unchanged, to the web front end.
+  auralog-router:
+    image: nginx:1.31.11-alpine
+    container_name: auralog-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: auralog-router
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      - auralog-web
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      # App-private: reached only through the gate.
+      - auralog-internal
+
+  # The web front end: a static React build served by nginx, which also forwards
+  # /api/ to the proxy below (upstream's own docker/nginx.conf, baked into the image).
+  auralog-web:
+    image: ghcr.io/nillawafa/auralog:1.1.3
+    container_name: auralog-web
+    restart: unless-stopped
+    expose:
+      - 80
+    depends_on:
+      - auralog-proxy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      # App-private: reached only through the gate.
+      - auralog-internal
+
+  # The API: stores the journal (entries.json) and the optional Anthropic API key
+  # (apikey.txt) under /data, and relays AI requests to Anthropic.
+  auralog-proxy:
+    image: ghcr.io/nillawafa/auralog-proxy:1.1.3
+    container_name: auralog-proxy
+    restart: unless-stopped
+    environment:
+      PORT: "3851"
+      NODE_ENV: production
+      DATA_DIR: /data
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/auralog/data:/data
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      auralog-internal:
+        # The web image's nginx sends /api/ to http://proxy:3851, a name fixed in the image.
+        # The alias lives on the app-private network only, so no other app can see it.
+        aliases:
+          - proxy
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate, the router, the web front end and the API.
+  auralog-internal:
+    driver: bridge
+
+configs:
+  auralog-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # The journal is saved as one JSON array (the API accepts up to 10 MB); the
+        # gate in front caps request size, so nothing more to add here.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # AI requests wait on Anthropic.
+        proxy_read_timeout 300s;
+
+        proxy_http_version 1.1;
+        # The gate already set these from the real client; pass them on as they are.
+        # Host matters: the API refuses a request whose Origin is not the Host.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$web auralog-web:80;
+
+        location = /_router/health { access_log off; return 204; }
+        # The image ships no favicon: answer with "no content" rather than a 404.
+        location = /favicon.ico { access_log off; expires 1d; return 204; }
+        location / { proxy_pass http://$$web; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: auralog
+  webui_port: 80
+  index: /
+  category: AI
+  tags: ["ai", "personal", "productivity"]
+  developer: Robert Kobatzki
+  author: Robert Kobatzki
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: AuraLog
+  tagline:
+    en_us: AI-powered private journal with mood tracking and insights
+  description:
+    en_us: |
+      AuraLog is a privacy-first journal that runs on your own server. Your entries are
+      stored in your AuraLog app folder and never leave it, except when you explicitly
+      trigger an AI feature.
+
+      **Key features:**
+      - Mood and energy tracking with guided writing prompts
+      - Journey categories (Personal, Work, Reading, Creative, Learning, Health)
+      - AI-powered reflections, weekly digests and pattern analysis
+      - Analytics: mood trends, emotion profiles, day-of-week patterns
+      - Export your journal as JSON at any time
+
+      Journaling and the local analytics work out of the box. The AI features are optional
+      and need your own Anthropic API key (paid API usage): open AuraLog, go to Settings and
+      enter it there.
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** AuraLog has no accounts of its own. It is protected by your server
+        account (single sign-on). On a server without single sign-on, use the app password
+        Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **AI features (optional):** open AuraLog → Settings and paste an Anthropic API key
+        (`sk-ant-…`, from console.anthropic.com). Everything else works without one.
+
+        Journal entries are saved on the server, in the app's `data` folder; display
+        preferences such as the theme stay in your browser.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.1.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: auralog, name: auralog, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates and chowns before every `up`. The gate runs as 65534;
+  # the router, web and API containers run as root and need no declaration.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+  # Journaling is free; the optional AI features use the user's own (paid) Anthropic API key.
+  cost: freemium
+  accounts:
+    - provider: Anthropic
+      url: https://console.anthropic.com/
+  title:
+    en_us: AuraLog
+  tagline:
+    en_us: AI-powered private journal with mood tracking and insights
+  description:
+    en_us: |
+      AuraLog is a privacy-first journal that runs on your own server. Your entries are
+      stored in your AuraLog app folder and never leave it, except when you explicitly
+      trigger an AI feature.
+
+      **Key features:**
+      - Mood and energy tracking with guided writing prompts
+      - Journey categories (Personal, Work, Reading, Creative, Learning, Health)
+      - AI-powered reflections, weekly digests and pattern analysis
+      - Analytics: mood trends, emotion profiles, day-of-week patterns
+      - Export your journal as JSON at any time
+
+      Journaling and the local analytics work out of the box. The AI features are optional
+      and need your own Anthropic API key (paid API usage): open AuraLog, go to Settings and
+      enter it there.
+  developer: Robert Kobatzki
+  category: AI
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  links:
+    - name:
+        en_us: Source code
+      url: https://github.com/nillawafa/Auralog
+  tips:
+    en_us: |
+      **Sign-in:** AuraLog has no accounts of its own. It is protected by your server
+      account (single sign-on). On a server without single sign-on, use the app password
+      Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **AI features (optional):** open AuraLog → Settings and paste an Anthropic API key
+      (`sk-ant-…`, from console.anthropic.com). Everything else works without one.
+
+      Journal entries are saved on the server, in the app's `data` folder; display
+      preferences such as the theme stay in your browser.
