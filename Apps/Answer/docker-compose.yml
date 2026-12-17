@@ -1,0 +1,350 @@
+name: answer
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  answer-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: answer
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: answer
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "answer-backend"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/answer/gate:/data
+    expose:
+      - 80
+    depends_on:
+      answer-backend:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On the shared network so the provider can reach it for back-channel
+      # logout, and on the app's own network, where the router and backend live.
+      - pcs
+      - answer-internal
+
+  answer-backend:
+    image: apache/answer:2.0.3
+    container_name: answer-backend
+    restart: unless-stopped
+    # No user: the image runs as root and writes only its own app folder.
+    environment:
+      TZ: ${TZ:-UTC}
+      # Upstream's documented unattended install: on the first start (no
+      # /data/conf/config.yaml yet) `answer init` creates the SQLite database and
+      # the administrator from these values instead of showing the /install
+      # wizard. Once the config exists they are ignored.
+      AUTO_INSTALL: "true"
+      DB_TYPE: sqlite3
+      DB_FILE: /data/answer.db
+      LANGUAGE: en_US
+      SITE_NAME: Answer
+      SITE_URL: "${APP_URL:-https://answer-${APP_DOMAIN}}"
+      CONTACT_EMAIL: admin@answer.local
+      ADMIN_NAME: admin
+      ADMIN_EMAIL: admin@answer.local
+      ADMIN_PASSWORD: "${ANSWER_ADMIN_PASSWORD}"
+      # Show external images and links as posted (the install wizard's default).
+      EXTERNAL_CONTENT_DISPLAY: always_display
+    volumes:
+      # Everything Answer keeps: conf/config.yaml, answer.db, cache, uploads, i18n.
+      - ${DATA_ROOT:-/DATA}/AppData/answer/data:/data
+    expose:
+      - 80
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private only: reached solely through the gate.
+      - answer-internal
+
+  # The app's own router: the only routed service. It sends exactly one path,
+  # /manifest.json, straight to Answer and everything else to the AppShield
+  # gate. Browsers fetch a <link rel="manifest"> without cookies, so behind the
+  # gate it was redirected to the SSO and blocked (a console error on every
+  # first load). Same shape as Apps/ConvertX.
+  answer-router:
+    image: nginx:1.31.11-alpine
+    container_name: answer-router
+    restart: unless-stopped
+    depends_on:
+      - answer-proxy
+      - answer-backend
+    expose:
+      - 80
+    configs:
+      - source: answer-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+      - answer-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  answer-internal:
+    driver: bridge
+
+configs:
+  answer-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        # Attachments and avatars of any size, streamed.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate answer:80;
+        set $$app answer-backend:80;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The PWA manifest (site name and icons), and nothing else, bypasses the
+        # gate. nginx matches the normalised path exactly, and the URI sent on is
+        # fixed, so no other path can ride this location.
+        location = /manifest.json {
+          limit_except GET { deny all; }
+          proxy_pass http://$$app/manifest.json;
+        }
+
+        # Every other path, including the gate's own /AppShield/ endpoints:
+        # through the SSO gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: answer-router
+  webui_port: 80
+  category: Social
+  tags: ["q&a", "knowledge base", "community", "forum"]
+  developer: Apache Software Foundation
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  store_app_id: answer
+  title:
+    en_us: Answer
+  tagline:
+    en_us: Q&A platform for teams and communities
+    fr_fr: Plateforme de questions-réponses pour équipes et communautés
+    es_es: Plataforma de preguntas y respuestas para equipos y comunidades
+    ko_kr: 팀과 커뮤니티를 위한 Q&A 플랫폼
+    zh_cn: 面向团队和社区的问答平台
+  description:
+    en_us: |
+      Apache Answer is a Q&A platform for teams and communities. Questions that keep coming
+      back become searchable threads: people post answers and comments, vote the best answer
+      up, and the asker marks one as accepted. Tags, reputation, badges, moderation and a
+      full admin panel are built in, and the editor speaks Markdown.
+
+      **Use it for:** an internal help desk or knowledge base, a product support forum, or a
+      FAQ your team actually keeps up to date.
+    fr_fr: |
+      Apache Answer est une plateforme de questions-réponses pour équipes et communautés. Les
+      questions récurrentes deviennent des fils consultables : on répond, on commente, on vote
+      pour la meilleure réponse et l'auteur en marque une comme acceptée. Étiquettes,
+      réputation, badges, modération et administration complète sont inclus.
+    es_es: |
+      Apache Answer es una plataforma de preguntas y respuestas para equipos y comunidades. Las
+      preguntas repetidas se convierten en hilos consultables: se responde, se comenta, se vota
+      la mejor respuesta y el autor marca una como aceptada. Incluye etiquetas, reputación,
+      insignias, moderación y un panel de administración completo.
+    ko_kr: |
+      Apache Answer는 팀과 커뮤니티를 위한 Q&A 플랫폼입니다. 반복되는 질문은 검색 가능한
+      스레드가 되고, 답변과 댓글을 달고, 가장 좋은 답변에 투표하며, 질문자가 하나를 채택합니다.
+      태그, 평판, 배지, 모더레이션, 관리자 패널이 기본 제공됩니다.
+    zh_cn: |
+      Apache Answer 是面向团队和社区的问答平台。反复出现的问题变成可搜索的帖子：大家回答、
+      评论、为最佳答案投票，提问者将其中一个标记为采纳。内置标签、声望、徽章、审核和完整的管理后台。
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Answer is behind your server's single sign-on. On a server without
+        single sign-on, use the app password from the tile menu under **Credentials**.
+
+        Answer then has its own accounts. The administrator account is created at install:
+        Maison shows it the first time you open the app (and in the tile menu under
+        **Credentials**). Sign in with that email and password via **Log in**, and change the
+        password from your profile settings afterwards.
+
+        Other people who can open the app can register their own Answer account. Answer sends
+        no email until you set up SMTP in **Admin > Settings > SMTP**, so activate new
+        accounts by hand in **Admin > Users**, or configure SMTP first.
+
+x-compose-app:
+  schema_version: 2
+  id: answer
+  version: "2.0.3"
+  # How the app is reached; the box's routing setting decides the rest. The
+  # router is the only route: it sends everything but /manifest.json to the gate.
+  routes:
+    - { service: answer-router, name: answer, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app and writes OIDC_* into the app's .env.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  title:
+    en_us: Answer
+  tagline:
+    en_us: Q&A platform for teams and communities
+    fr_fr: Plateforme de questions-réponses pour équipes et communautés
+    es_es: Plataforma de preguntas y respuestas para equipos y comunidades
+    ko_kr: 팀과 커뮤니티를 위한 Q&A 플랫폼
+    zh_cn: 面向团队和社区的问答平台
+  description:
+    en_us: |
+      Apache Answer is a Q&A platform for teams and communities. Questions that keep coming
+      back become searchable threads: people post answers and comments, vote the best answer
+      up, and the asker marks one as accepted. Tags, reputation, badges, moderation and a
+      full admin panel are built in, and the editor speaks Markdown.
+
+      **Use it for:** an internal help desk or knowledge base, a product support forum, or a
+      FAQ your team actually keeps up to date.
+    fr_fr: |
+      Apache Answer est une plateforme de questions-réponses pour équipes et communautés. Les
+      questions récurrentes deviennent des fils consultables : on répond, on commente, on vote
+      pour la meilleure réponse et l'auteur en marque une comme acceptée. Étiquettes,
+      réputation, badges, modération et administration complète sont inclus.
+    es_es: |
+      Apache Answer es una plataforma de preguntas y respuestas para equipos y comunidades. Las
+      preguntas repetidas se convierten en hilos consultables: se responde, se comenta, se vota
+      la mejor respuesta y el autor marca una como aceptada. Incluye etiquetas, reputación,
+      insignias, moderación y un panel de administración completo.
+    ko_kr: |
+      Apache Answer는 팀과 커뮤니티를 위한 Q&A 플랫폼입니다. 반복되는 질문은 검색 가능한
+      스레드가 되고, 답변과 댓글을 달고, 가장 좋은 답변에 투표하며, 질문자가 하나를 채택합니다.
+      태그, 평판, 배지, 모더레이션, 관리자 패널이 기본 제공됩니다.
+    zh_cn: |
+      Apache Answer 是面向团队和社区的问答平台。反复出现的问题变成可搜索的帖子：大家回答、
+      评论、为最佳答案投票，提问者将其中一个标记为采纳。内置标签、声望、徽章、审核和完整的管理后台。
+  developer: Apache Software Foundation
+  category: Social
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  links:
+    - name:
+        en_us: Documentation
+      url: https://answer.apache.org/docs/
+  tips:
+    en_us: |
+      **Sign-in:** Answer is behind your server's single sign-on. On a server without
+      single sign-on, use the app password from the tile menu under **Credentials**.
+
+      Answer then has its own accounts. The administrator account is created at install:
+      Maison shows it the first time you open the app (and in the tile menu under
+      **Credentials**). Sign in with that email and password via **Log in**, and change the
+      password from your profile settings afterwards.
+
+      Other people who can open the app can register their own Answer account. Answer sends
+      no email until you set up SMTP in **Admin > Settings > SMTP**, so activate new
+      accounts by hand in **Admin > Users**, or configure SMTP first.
+  credentials:
+    - label:
+        en_us: Answer administrator
+      username: admin@answer.local
+      password: ${ANSWER_ADMIN_PASSWORD}
+      note:
+        en_us: Sign in to Answer with this email via Log in. Set once at install; a password you change later in Answer is not reflected here.
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the app's gate. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Answer's first administrator, read once by the unattended install.
+    ANSWER_ADMIN_PASSWORD: password:24
+  # Directories Maison creates and chowns before every `up`. The backend runs as
+  # root and creates its own /data, so only the gate's folder is declared.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+
