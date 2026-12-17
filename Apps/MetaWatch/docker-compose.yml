@@ -9,8 +9,8 @@ name: metawatch
 # plugins) and a dedicated meta-core for identity + user state, so it installs
 # on its own with no companion apps:
 #
-#   metawatch               → AppShield OIDC gate, the ONLY publicly reachable service
-#   metawatch-app           → the UI/back-end the browser talks to
+#   metawatch-app           → the UI/back-end the browser talks to, the ONLY
+#                             routed service; it has its own mandatory sign-in
 #   metawatch-search        → discovery (federated Kamilata search, poster recovery,
 #                             the identity + User Data Layer chain to meta-core)
 #   metawatch-share         → content transport hull (HTTP API, cache, seed list)
@@ -37,76 +37,15 @@ x-logging: &logging
     max-file: "3"
 
 services:
-  # ── AppShield sidecar ──────────────────────────────────────────────
-  # AppShield in OIDC mode, with the client Maison registers for it
-  # (x-compose-app.oidc): every request goes through the box's SSO before proxying to
-  # metawatch-app. This is the only routed service and the only one
-  # a browser can reach.
-  metawatch:
-    image: ghcr.io/nsl-sh/appshield:5.1.1
-    container_name: metawatch
-    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
-    # container name is where the provider POSTs back-channel logout
-    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
-    hostname: metawatch
-    restart: unless-stopped
-    expose:
-      - "80"
-    environment:
-      BACKEND_HOST: "metawatch-app"
-      BACKEND_PORT: "3000"
-      LISTEN_PORT: "80"
-      # The service-worker script and its two static imports, exempted from the
-      # SSO gate. register() fetches the worker script WITHOUT the session
-      # cookie, so behind the gate it 302s to /nhl-auth/oidc/login — and by spec
-      # "the script resource is behind a redirect" is a fatal SecurityError, so
-      # no worker ever installs and the whole offline/OPFS tier is dead. These
-      # three are static app JS (same class as FileBrowser's `static/`); nothing
-      # else needs it, because once installed the worker's own fetches DO carry
-      # the cookie. Matching is per-segment, so `sw.js` exempts /sw.js only, not
-      # /sw.js.map, and the app's own /api/ second gate stays fully gated. A
-      # documented deviation from "use OAUTH_RESOURCE, not ALLOWED_PATHS" —
-      # OAUTH_RESOURCE gates on Bearer tokens, which a service-worker script
-      # fetch cannot present. See rationale.md.
-      ALLOWED_PATHS: "sw.js,js/downloads/cache.js,js/downloads/opfs.js"
-      # SSO: a client of this app's own, which Maison registers at the box's
-      # provider from x-compose-app.oidc below and writes into the app's .env
-      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
-      # the gate protects the app with PASSWORD.
-      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
-      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
-      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
-      # Set only by a deployment that reaches its provider on a private address.
-      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
-      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
-      OIDC_SCOPES: "openid,profile,email,groups"
-      # Break-glass login while SSO is unavailable; the only login without SSO.
-      # Without a value (a platform that ignores x-compose-app) the gate generates
-      # one and prints it in its log.
-      PASSWORD: "${APPSHIELD_PASSWORD:-}"
-      # Every address the app is served at, primary first (Maison sets it).
-      PUBLIC_URL: "${APP_URLS:-}"
-    volumes:
-      # The gate's own state (sessions.json): without it every restart signs everyone out.
-      - ${DATA_ROOT:-/DATA}/AppData/metawatch/gate:/data
-    depends_on:
-      - metawatch-app
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-    cpu_shares: 80
-    logging: *logging
-    networks:
-      # `pcs` so the router can reach it; the app network is where its backend lives.
-      - pcs
-      - metawatch-internal
-
-  # ── The UI back-end (protected) ────────────────────────────────────
-  # Not routed and not on `pcs`: reachable only through AppShield. Holds
-  # no libp2p identity of its own — it brokers to the peers below.
+  # ── The UI back-end (the route) ────────────────────────────────────
+  # The only routed service. No AppShield in front of it: MetaWatch has its own
+  # mandatory sign-in with a default-deny gate (meta-watch src/routes/mod.rs
+  # open_routes()), and a second gate broke what a TV needs most — signing in
+  # from a phone (RFC 8628 device pairing, /api/auth/device/*) cannot get past
+  # an SSO page the TV has to clear first. See rationale.md. Holds no libp2p
+  # identity of its own — it brokers to the peers below.
   metawatch-app:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.4.94
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.5.4
     container_name: metawatch-app
     hostname: metawatch-app
     restart: unless-stopped
@@ -128,7 +67,7 @@ services:
       META_SEARCH_URL: "http://metawatch-search:3000"
       # META_SHARE_PUBLIC_URL / META_SEARCH_PUBLIC_URL are deliberately unset:
       # they only add topbar links to the two peers' own dashboards, and each
-      # would need its own public hostname + AppShield gate. Unset → the links
+      # would need its own public hostname and its own gate. Unset → the links
       # stay hidden, and this app publishes exactly one hostname.
       # This box's own core: sign-in (META_CORE_AUTH), the subtitle store and
       # the bug-report inbox ("Send diagnostics").
@@ -154,6 +93,8 @@ services:
     cpu_shares: 70
     logging: *logging
     networks:
+      # `pcs` so the router can reach it; the app network is where its peers live.
+      - pcs
       - metawatch-internal
 
   # ── Discovery peer ─────────────────────────────────────────────────
@@ -161,7 +102,7 @@ services:
   # identity + User Data Layer chain (meta-watch → meta-search → meta-core).
   # libp2p dials out only; no host port.
   metawatch-search:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.12.1
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.13.0
     container_name: metawatch-search
     hostname: metawatch-search
     restart: unless-stopped
@@ -226,7 +167,7 @@ services:
   # local NZB and vault tiers are not bundled: `off` keeps the hull from
   # looking for the MetaShare app's `metashare-<tier>` hostnames.
   metawatch-share:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.14.1
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.14.3
     container_name: metawatch-share
     hostname: metawatch-share
     restart: unless-stopped
@@ -325,7 +266,7 @@ services:
   # hull's /data (tmp/ → cache/ promote is one rename). The listener (4240) is
   # not published, so peers are dialled outbound only.
   metawatch-share-torrent:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.5
     container_name: metawatch-share-torrent
     hostname: metawatch-share-torrent
     restart: unless-stopped
@@ -366,7 +307,7 @@ services:
   # the old core's Redis data in `metacore/`, which this core cannot read.
   # That folder is left untouched (see the tips), so going back is possible.
   metawatch-core:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.8.6
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.10.0
     container_name: metawatch-core
     hostname: metawatch-core
     restart: unless-stopped
@@ -410,13 +351,12 @@ networks:
 x-casaos:
   # amd64 only: every meta-* image (meta-watch, meta-search, meta-share, its
   # two transport plugins, meta-core) publishes a linux/amd64-only OCI index.
-  # AppShield is amd64+arm64, but the intersection across the whole stack is
-  # amd64 — declaring arm64 would offer the app on arm64 PCS where the pull has
+  # The intersection across the whole stack is amd64 — declaring arm64 would offer the app on arm64 PCS where the pull has
   # no matching manifest.
   architectures:
     - amd64
-  main: metawatch
-  webui_port: 80
+  main: metawatch-app
+  webui_port: 3000
   index: /
   store_app_id: metawatch
   developer: Worph
@@ -458,9 +398,10 @@ x-casaos:
       - **TV remote navigation** — D-pad spatial navigation for the 10-foot UI
       - **Profiles** — multiple profiles per box, each signing in with its own key
 
-      **Two gates, not one.** AppShield (your server's login gate) fronts the whole app, and
-      MetaWatch keeps its own profile sign-in behind it — so a shared box can
-      hold several people's lists without them seeing each other's.
+      **Its own sign-in, made for the living room.** Every profile signs in to
+      MetaWatch itself, so a shared box holds several people's lists without
+      them seeing each other's. A TV signs in by showing a QR code you scan with
+      a phone that is already signed in — nothing to type with a remote.
 
       **Note on content:** MetaWatch is a *client*. It discovers and plays what
       other peers on the MetaMesh network publish. It ships no indexer and no content of its own. What is lawful to
@@ -487,10 +428,11 @@ x-casaos:
       - **Navigation télécommande** — navigation spatiale D-pad pour l'interface salon
       - **Profils** — plusieurs profils par machine, chacun avec sa propre clé
 
-      **Deux barrières, pas une.** AppShield (la barrière de connexion du serveur) protège toute l'app,
-      et MetaWatch conserve sa propre connexion par profil derrière — une
-      machine partagée peut donc héberger plusieurs listes sans que chacun voie
-      celle des autres.
+      **Sa propre connexion, pensée pour le salon.** Chaque profil se connecte
+      à MetaWatch lui-même : une machine partagée héberge plusieurs listes sans
+      que chacun voie celle des autres. Une TV se connecte en affichant un QR
+      code à scanner avec un téléphone déjà connecté — rien à taper à la
+      télécommande.
 
       **À propos du contenu :** MetaWatch est un *client*. Il découvre et lit ce
       que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
@@ -500,10 +442,15 @@ x-casaos:
     before_install:
       en_us: |
         **Access & sign-in**
-        - Open the app URL and sign in with your server account (single sign-on, via AppShield), or with the app password on a server without it.
-        - Then create a MetaWatch profile. You are shown a **secret key — save
-          it**. It is the only way back in: sign-out is real, and the key is
-          never recoverable from the server without an existing session.
+        - **Open the app right after install: the first visit creates the
+          admin profile.** Until it exists, whoever opens the app first claims it.
+          Every profile after that needs an invite from inside the app.
+        - Creating a profile shows a **secret key — save it**. It is the only way
+          back in: sign-out is real, and the key is never recoverable from the
+          server without an existing session.
+        - **On a TV**, choose *Sign in from your phone instead*: the TV shows a
+          QR code, you scan it with a phone already signed in and approve. No
+          typing with the remote, and the TV can be signed out on its own later.
         - Sign-in signs a challenge in the browser, which needs a secure
           context: use the https URL, not a plain-http LAN address.
 
@@ -531,35 +478,12 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  # The gate's OIDC client: Maison registers it with these paths on every
-  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
-  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
-  oidc:
-    callbacks: [/AppShield/sso/callback]
-    post_logout: [/AppShield/logged-out]
-    backchannel_logout: /AppShield/sso/backchannel-logout
-    scopes: [openid, profile, email, groups]
-  secrets:
-    # The AppShield gate's fallback password (see its PASSWORD).
-    APPSHIELD_PASSWORD: password:24
-  credentials:
-    - label:
-        en_us: App password
-      username: admin
-      password: ${APPSHIELD_PASSWORD}
-      note:
-        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
-      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
-      prompt: false
-      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
-      change:
-        apply: env
-  version: "1.4.94"
+  version: "1.5.4"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
   routes:
-    - { service: metawatch, name: metawatch, upstream-port: 80 }
+    - { service: metawatch-app, name: metawatch, upstream-port: 3000 }
   # The store card and the tile. Maison reads x-compose-app only: x-casaos is
   # kept for CasaOS and for Maison builds that predate this, and must match.
   id: metawatch
@@ -591,9 +515,10 @@ x-compose-app:
       - **TV remote navigation** — D-pad spatial navigation for the 10-foot UI
       - **Profiles** — multiple profiles per box, each signing in with its own key
 
-      **Two gates, not one.** AppShield (your server's login gate) fronts the whole app, and
-      MetaWatch keeps its own profile sign-in behind it — so a shared box can
-      hold several people's lists without them seeing each other's.
+      **Its own sign-in, made for the living room.** Every profile signs in to
+      MetaWatch itself, so a shared box holds several people's lists without
+      them seeing each other's. A TV signs in by showing a QR code you scan with
+      a phone that is already signed in — nothing to type with a remote.
 
       **Note on content:** MetaWatch is a *client*. It discovers and plays what
       other peers on the MetaMesh network publish. It ships no indexer and no content of its own. What is lawful to
@@ -620,10 +545,11 @@ x-compose-app:
       - **Navigation télécommande** — navigation spatiale D-pad pour l'interface salon
       - **Profils** — plusieurs profils par machine, chacun avec sa propre clé
 
-      **Deux barrières, pas une.** AppShield (la barrière de connexion du serveur) protège toute l'app,
-      et MetaWatch conserve sa propre connexion par profil derrière — une
-      machine partagée peut donc héberger plusieurs listes sans que chacun voie
-      celle des autres.
+      **Sa propre connexion, pensée pour le salon.** Chaque profil se connecte
+      à MetaWatch lui-même : une machine partagée héberge plusieurs listes sans
+      que chacun voie celle des autres. Une TV se connecte en affichant un QR
+      code à scanner avec un téléphone déjà connecté — rien à taper à la
+      télécommande.
 
       **À propos du contenu :** MetaWatch est un *client*. Il découvre et lit ce
       que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
@@ -645,10 +571,15 @@ x-compose-app:
   tips:
     en_us: |
       **Access & sign-in**
-      - Open the app URL and sign in with your server account (single sign-on, via AppShield), or with the app password on a server without it.
-      - Then create a MetaWatch profile. You are shown a **secret key — save
-        it**. It is the only way back in: sign-out is real, and the key is
-        never recoverable from the server without an existing session.
+      - **Open the app right after install: the first visit creates the
+        admin profile.** Until it exists, whoever opens the app first claims it.
+        Every profile after that needs an invite from inside the app.
+      - Creating a profile shows a **secret key — save it**. It is the only way
+        back in: sign-out is real, and the key is never recoverable from the
+        server without an existing session.
+      - **On a TV**, choose *Sign in from your phone instead*: the TV shows a
+        QR code, you scan it with a phone already signed in and approve. No
+        typing with the remote, and the TV can be signed out on its own later.
       - Sign-in signs a challenge in the browser, which needs a secure
         context: use the https URL, not a plain-http LAN address.
 
@@ -677,9 +608,6 @@ x-compose-app:
   # before any image is pulled or container starts.
   folders:
     # meta-watch runs as $PUID:$PGID, so its data dir must be owned by it.
-    - path: /DATA/AppData/$AppID/gate
-      user: "65534"
-      group: "65534"
     - path: /DATA/AppData/$AppID/data
       user: $PUID
       group: $PGID
