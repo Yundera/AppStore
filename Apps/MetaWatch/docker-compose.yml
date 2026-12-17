@@ -106,7 +106,7 @@ services:
   # Not routed and not on `pcs`: reachable only through AppShield. Holds
   # no libp2p identity of its own — it brokers to the peers below.
   metawatch-app:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.4.38
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.4.94
     container_name: metawatch-app
     hostname: metawatch-app
     restart: unless-stopped
@@ -554,7 +554,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "1.4.38"
+  version: "1.4.94"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
