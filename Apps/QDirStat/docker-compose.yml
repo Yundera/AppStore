@@ -152,7 +152,7 @@ x-compose-app:
     en_us: |
       Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-      Your server's data folder (/DATA) is at **/data**, read-only: Documents, Downloads, Gallery, Media and AppData (every app's data). QDirStat asks which folder to read when it starts: pick **data** and press **OK** (later: **File > Open Directory**, Ctrl+O). Click a rectangle in the treemap to find the file in the tree, or the other way round. A few app folders belong to another user and cannot be read; QDirStat marks them and counts the rest.
+      Your server's data folder (/DATA) is at **/data**, read-only: Documents, Downloads, Gallery, Media and AppData (every app's data). QDirStat asks which folder to read when it starts: pick **data** and press **OK** (later: **File > Open Directory**, Ctrl+O). Click a rectangle in the treemap to find the file in the tree, or the other way round. A few app folders belong to another user and cannot be read; QDirStat marks them and counts the rest. To see those, and what fills the disk outside /DATA (Docker, logs), an administrator can install **QDirStat (root)**, shown in the store with technical apps.
 
       Everything is read-only here, so QDirStat's cleanup actions (move to trash, delete) cannot change your files: delete what you found with a file manager, or uninstall the app that holds it.
 
@@ -215,7 +215,7 @@ x-casaos:
       en_us: |
         Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-        Your server's data folder (/DATA) is at **/data**, read-only: Documents, Downloads, Gallery, Media and AppData (every app's data). QDirStat asks which folder to read when it starts: pick **data** and press **OK** (later: **File > Open Directory**, Ctrl+O). Click a rectangle in the treemap to find the file in the tree, or the other way round. A few app folders belong to another user and cannot be read; QDirStat marks them and counts the rest.
+        Your server's data folder (/DATA) is at **/data**, read-only: Documents, Downloads, Gallery, Media and AppData (every app's data). QDirStat asks which folder to read when it starts: pick **data** and press **OK** (later: **File > Open Directory**, Ctrl+O). Click a rectangle in the treemap to find the file in the tree, or the other way round. A few app folders belong to another user and cannot be read; QDirStat marks them and counts the rest. To see those, and what fills the disk outside /DATA (Docker, logs), an administrator can install **QDirStat (root)**, shown in the store with technical apps.
 
         Everything is read-only here, so QDirStat's cleanup actions (move to trash, delete) cannot change your files: delete what you found with a file manager, or uninstall the app that holds it.
 
