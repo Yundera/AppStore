@@ -46,6 +46,16 @@ services:
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
       PUBLIC_URL: "${APP_URLS:-}"
+      # The read-only impact page is public on purpose: it is what share links
+      # point to, and behind the gate every visitor would hit the sign-in. Exempted:
+      #   view         the page itself (served in view mode, no controls)
+      #   api/public/  its data: a redacted snapshot (no paths, names, hashes,
+      #                settings or disk capacity) and its event stream
+      #   app.css, app.js  the two static files it loads
+      # Prefix-matched, no leading slash. Nothing else reaches the backend without
+      # a session: the private API (/api/status, /api/controls, ...) stays gated,
+      # which matters because the gate is its only authentication. See rationale.md.
+      ALLOWED_PATHS: "view,api/public/,app.css,app.js"
     volumes:
       # The gate's own state (sessions.json): without it every restart signs everyone out.
       - ${DATA_ROOT:-/DATA}/AppData/annas-torrents-webui/gate:/data
@@ -70,7 +80,7 @@ services:
   # swarm traffic cannot go through an HTTP proxy, and without it no peer
   # can dial in — hence the `needs-public-ip` tag.
   annas-torrents-webui-backend:
-    image: ghcr.io/worph/annas-torrents-webui:1.3.1
+    image: ghcr.io/worph/annas-torrents-webui:1.4.0
     container_name: annas-torrents-webui-backend
     restart: unless-stopped
     # Runs unprivileged as the platform-injected PUID:PGID. The data dir is
@@ -163,14 +173,14 @@ x-casaos:
       - Or set a fixed amount (TB/GB) and start seeding with one click
       - Watch live **coverage** — how much of Anna's Archive your seeded torrents represent
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
-      - Review your impact on a read-only `/view` vantage page (behind the login gate
-        like the rest of the app, so it is visible to this server's users, not to the public)
+      - Share your impact: share links open a read-only `/view` page that anyone can
+        see, with your contribution figures only (no controls, file names or disk details)
 
-      **Protected by AppShield:** every route, including `/view`, is fronted by your
-      server's single sign-on, so only you can reach it — no login page to configure.
+      **Protected by AppShield:** the dashboard and every control are fronted by your
+      server's single sign-on, so only you can reach them — no login page to configure.
       On a server without single sign-on, use the app password Maison shows on first
-      open (also in the tile menu under **Credentials**).
-      Share links therefore do not open for anyone without access to this server.
+      open (also in the tile menu under **Credentials**). Only the `/view` impact page
+      is public.
 
       **Note on safety:** this app downloads and seeds real content. Distributing
       certain materials may not be legal in all jurisdictions; seed at your own risk.
@@ -194,15 +204,15 @@ x-casaos:
       - Ou fixer une quantité (To/Go) et démarrer le partage en un clic
       - Suivre la **couverture** en direct de la portion d'Anna's Archive que vous préservez
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
-      - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
-        connexion comme le reste de l'app : accessible aux utilisateurs de ce serveur, pas au public)
+      - Partager votre impact : les liens de partage ouvrent une page `/view` en lecture
+        seule, visible par tous, qui ne montre que vos chiffres de contribution (ni
+        commandes, ni noms de fichiers, ni détails du disque)
 
-      **Protégé par AppShield :** toutes les routes, y compris `/view`, sont protégées
-      par l'authentification unique de votre serveur — aucune page de connexion à configurer.
+      **Protégé par AppShield :** le tableau de bord et toutes les commandes sont protégés
+      par l'authentification unique de votre serveur, sans page de connexion à configurer.
       Sur un serveur sans authentification unique, utilisez le mot de passe de l'app que
       Maison affiche à la première ouverture (aussi dans le menu de la tuile, sous
-      **Identifiants**). Les liens de partage ne s'ouvrent donc pas pour qui n'a pas
-      d'accès à ce serveur.
+      **Identifiants**). Seule la page d'impact `/view` est publique.
   tips:
     before_install:
       en_us: |
@@ -259,7 +269,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "1.3.1"
+  version: "1.4.0"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -294,14 +304,14 @@ x-compose-app:
       - Or set a fixed amount (TB/GB) and start seeding with one click
       - Watch live **coverage** — how much of Anna's Archive your seeded torrents represent
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
-      - Review your impact on a read-only `/view` vantage page (behind the login gate
-        like the rest of the app, so it is visible to this server's users, not to the public)
+      - Share your impact: share links open a read-only `/view` page that anyone can
+        see, with your contribution figures only (no controls, file names or disk details)
 
-      **Protected by AppShield:** every route, including `/view`, is fronted by your
-      server's single sign-on, so only you can reach it — no login page to configure.
+      **Protected by AppShield:** the dashboard and every control are fronted by your
+      server's single sign-on, so only you can reach them — no login page to configure.
       On a server without single sign-on, use the app password Maison shows on first
-      open (also in the tile menu under **Credentials**).
-      Share links therefore do not open for anyone without access to this server.
+      open (also in the tile menu under **Credentials**). Only the `/view` impact page
+      is public.
 
       **Note on safety:** this app downloads and seeds real content. Distributing
       certain materials may not be legal in all jurisdictions; seed at your own risk.
@@ -325,15 +335,15 @@ x-compose-app:
       - Ou fixer une quantité (To/Go) et démarrer le partage en un clic
       - Suivre la **couverture** en direct de la portion d'Anna's Archive que vous préservez
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
-      - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
-        connexion comme le reste de l'app : accessible aux utilisateurs de ce serveur, pas au public)
+      - Partager votre impact : les liens de partage ouvrent une page `/view` en lecture
+        seule, visible par tous, qui ne montre que vos chiffres de contribution (ni
+        commandes, ni noms de fichiers, ni détails du disque)
 
-      **Protégé par AppShield :** toutes les routes, y compris `/view`, sont protégées
-      par l'authentification unique de votre serveur — aucune page de connexion à configurer.
+      **Protégé par AppShield :** le tableau de bord et toutes les commandes sont protégés
+      par l'authentification unique de votre serveur, sans page de connexion à configurer.
       Sur un serveur sans authentification unique, utilisez le mot de passe de l'app que
       Maison affiche à la première ouverture (aussi dans le menu de la tuile, sous
-      **Identifiants**). Les liens de partage ne s'ouvrent donc pas pour qui n'a pas
-      d'accès à ce serveur.
+      **Identifiants**). Seule la page d'impact `/view` est publique.
   developer: cparthiv
   category: Downloader
   icon: icon.png
