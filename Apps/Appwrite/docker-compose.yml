@@ -108,7 +108,7 @@ services:
     logging: *logging
 
   appwrite-console:
-    image: appwrite/new:1.2.489-self-hosted
+    image: appwrite/new:1.2.491-self-hosted
     container_name: appwrite-console
     restart: unless-stopped
     networks:
@@ -509,5 +509,6 @@ x-compose-app:
     exclude:
       # Appwrite's cache of previews and rendered files, rebuilt on demand.
       - storage/cache/
+
 
 
