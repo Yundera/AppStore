@@ -108,7 +108,7 @@ services:
     logging: *logging
 
   appwrite-console:
-    image: appwrite/new:1.2.495-self-hosted
+    image: appwrite/new:1.2.497-self-hosted
     container_name: appwrite-console
     restart: unless-stopped
     networks:
