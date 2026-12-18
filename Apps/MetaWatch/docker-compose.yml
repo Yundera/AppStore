@@ -55,7 +55,7 @@ services:
   # an SSO page the TV has to clear first. See rationale.md. Holds no libp2p
   # identity of its own — it brokers to the peers below.
   metawatch-app:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.5.4
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.5.8
     container_name: metawatch-app
     hostname: metawatch-app
     restart: unless-stopped
@@ -599,7 +599,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "1.5.4"
+  version: "1.5.8"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
