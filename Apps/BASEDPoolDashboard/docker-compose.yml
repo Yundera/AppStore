@@ -1,0 +1,222 @@
+name: basedpooldashboard
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  basedpooldashboard:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: basedpooldashboard
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: basedpooldashboard
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "basedpooldashboard-web"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/basedpooldashboard/gate:/data
+    depends_on:
+      - basedpooldashboard-web
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` because it is the route's service and back-channel logout reaches it
+      # there; on the app's own network to reach the backend.
+      - pcs
+      - basedpooldashboard-internal
+
+  basedpooldashboard-web:
+    # Static dashboard served by an unprivileged nginx (uid 101) on 8080. nginx
+    # proxies /api/ to the public BASED Pool API and /local/ to the scanner below,
+    # adding the scanner token server-side so it never reaches the browser.
+    # No volume: the dashboard keeps no state on the server (see rationale.md).
+    image: basedminingco/pool-dashboard:1.2.1
+    container_name: basedpooldashboard-web
+    restart: unless-stopped
+    expose:
+      - 8080
+    environment:
+      # Read by the image's nginx envsubst template (filter ^SCANNER_).
+      SCANNER_HOST: "basedpooldashboard-scanner"
+      SCANNER_TOKEN: "${SCANNER_TOKEN:-}"
+    depends_on:
+      # nginx resolves the scanner's name when it starts.
+      - basedpooldashboard-scanner
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      # App-private: reached only by the gate.
+      - basedpooldashboard-internal
+
+  basedpooldashboard-scanner:
+    # The same image, running its miner scanner (Python stdlib, uid 101). Umbrel runs
+    # it on the host network to sweep the LAN; here it stays on the app's own bridge
+    # network with no added privilege (see rationale.md). Adding a miner by its IP
+    # works through the bridge's outbound NAT; the automatic sweep only sees the
+    # container's own subnet.
+    image: basedminingco/pool-dashboard:1.2.1
+    container_name: basedpooldashboard-scanner
+    restart: unless-stopped
+    init: true
+    command: ["python3", "/opt/scanner/scanner.py"]
+    expose:
+      - 47800
+    environment:
+      SCANNER_PORT: "47800"
+      SCANNER_BIND_ADDRESS: "0.0.0.0"
+      # Every scanner endpoint requires this token; only the web service's nginx holds it.
+      SCANNER_TOKEN: "${SCANNER_TOKEN:-}"
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      - basedpooldashboard-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate, the dashboard and the scanner.
+  basedpooldashboard-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: basedpooldashboard
+  webui_port: 80
+  index: /
+  category: Finance
+  tags: ["bitcoin", "mining", "pool", "dashboard"]
+  developer: BASED Mining Co
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+    - screenshot-4.png
+  title:
+    en_us: BASED Pool Dashboard
+  tagline:
+    en_us: Solo mine Bitcoin with a 1 BTC finder bonus and shared block rewards
+  description:
+    en_us: &description |
+      BASED Pool Dashboard connects you and your miners to BASED Mining Pool, a solo Bitcoin pool with a 0% fee and a hybrid payout that rewards the block finder and every active miner. When the pool finds a block, the miner who found it receives 1 BTC, and the rest of the reward (about 2.125 BTC plus transaction fees) is split among all active miners in proportion to the shares they submitted that round.
+
+      **Dashboard:** pool hashrate, workers online, accepted shares, best share, uptime and blocks found, refreshed every 30 seconds from the public BASED Pool API.
+
+      **My Stats:** enter a Bitcoin address to see its hashrate, accepted shares, best share, per-worker breakdown, share of pool contribution, and the estimated payout that share represents if a block were found now.
+
+      **Connect:** the stratum settings for BASED Pool (port 3333 for Bitaxe, NerdQaxe and most home miners, 3335 low difficulty for NerdMiner and ESP32 lottery miners, 3336 high difficulty for rented hashpower), and a one-click switch for Bitaxe-family AxeOS miners: add a miner by its IP address, review the exact settings, and confirm per device. The server must be able to reach the miner (same home network); automatic network scanning is limited, because the app does not use the host's network (see Tips).
+
+      The app is read-only against the pool: your mining hardware connects directly to pool.basedmining.xyz, and the dashboard reads the public pool API. It keeps no data on your server. It is protected by your server account (single sign-on); on a server without single sign-on, use the app password Maison shows (tile menu, **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** BASED Pool Dashboard is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the app password in the tile menu under **Credentials**.
+
+        **Connecting a miner:** on the **Connect** page, enter your payout address, type your miner's IP address in the *Device IP* box under *Auto-discover miners*, press **Add**, and confirm the settings for that device. This only works when your server can reach the miner, for example a server on the same home network. **Scan network** sweeps the app's own container network rather than your LAN, so it normally finds nothing: add miners by IP. You can always configure a miner by hand with the stratum settings shown on the same page.
+
+        **Nothing is mined here:** the app shows pool statistics and configures miners; your mining hardware connects directly to pool.basedmining.xyz.
+
+        Access via: `${APP_URL:-https://basedpooldashboard-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: basedpooldashboard
+  version: "1.2.1"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached, stated without a domain or a proxy. The first route is the web UI.
+  routes:
+    - { service: basedpooldashboard, name: basedpooldashboard, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: BASED Pool Dashboard
+  tagline:
+    en_us: Solo mine Bitcoin with a 1 BTC finder bonus and shared block rewards
+  description:
+    en_us: *description
+  developer: BASED Mining Co
+  category: Finance
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+    - screenshot-4.png
+  architectures:
+    - amd64
+    - arm64
+  links:
+    - name:
+        en_us: Website
+      url: https://basedmining.xyz
+    - name:
+        en_us: Source code
+      url: https://github.com/GeObts/based-pool-dashboard
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Shared by the dashboard's nginx and the scanner it proxies to.
+    SCANNER_TOKEN: alnum:40
+  # Directories Maison creates and chowns before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
