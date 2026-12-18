@@ -261,7 +261,7 @@ services:
 
   # Reads and strips image metadata for Storage uploads.
   appwrite-exiftool:
-    image: ghcr.io/appwrite/exiftool:0.1.1
+    image: ghcr.io/appwrite/exiftool:0.1.8
     container_name: appwrite-exiftool
     restart: unless-stopped
     networks:
