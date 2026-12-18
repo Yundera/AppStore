@@ -9,9 +9,10 @@
 2. **One service sits on the shared `pcs` network without a route:**
    `metawatch-share-ipfs`.
 3. **The app fetches third-party content** from a public peer-to-peer network.
-4. **Two route names do not start with the app id:** `core-metawatch` and
-   `search-metawatch`, the dashboards of the app's own meta-core and
-   meta-search, gated by their own sign-in rather than AppShield.
+4. **Three route names do not start with the app id:** `core-metawatch`,
+   `search-metawatch` and `share-metawatch`, the dashboards of the app's own
+   meta-core, meta-search and meta-share, gated by their own sign-in rather
+   than AppShield.
 
 Not an exception, but a change a reviewer will notice: **there is no AppShield
 gate.** `auth-default` passes on the app's own mandatory sign-in (the onboarding
@@ -74,22 +75,25 @@ other peers publish. It ships no indexer, no tracker and no content of its
 own, and it is disclosed twice before install: in the app `description` and in
 `tips.before_install`.
 
-**The two dashboard routes are where the box's owner administers MetaWatch.**
+**The three dashboard routes are where the box's owner administers MetaWatch.**
 The core's dashboard holds the Reports inbox (what *Send diagnostics* files),
 the accounts and their roles; the search peer's shows discovery and its
-peers. Without a public address there was no way to reach either, and the
-in-app menu linked both to Docker-internal hostnames a browser cannot open.
+peers; the transport hull's shows the cache, the seeds and the transport
+plugins. Without a public address there was no way to reach any of them, and
+the in-app menu linked all three to Docker-internal hostnames a browser cannot
+open.
 
 They are named `<role>-metawatch`, not `metawatch-<role>`, at the owner's
-request. `metacore-` and `metasearch-` hosts belong to the standalone MetaCore
-and MetaSearch apps of the MetaMesh store, and a `metawatch-core` host would
+request. `metacore-`, `metasearch-` and `metashare-` hosts belong to the
+standalone MetaCore, MetaSearch and MetaShare apps of the MetaMesh store, and a `metawatch-core` host would
 read as the same app with a suffix. The names start with neither, so neither
 can take another app's host.
 
-Both services gate themselves (`AUTH_GATE=enforce`, meta-core ≥ 3.4 /
-meta-search ≥ 1.9): any request that arrives through a proxy (it carries
-`X-Forwarded-For`) must sign in with a MetaMesh key, admin pages need an admin
-role, and the app-internal routes (`sign-claims`, `aead-key`, the KV and
+All three gate themselves (`AUTH_GATE=enforce`, meta-core ≥ 3.4 /
+meta-search ≥ 1.9 / meta-share ≥ 2.15): any request that arrives through a
+proxy (it carries `X-Forwarded-For`) must sign in with a MetaMesh key, admin
+pages need an admin role (all of meta-share's do; only its peer surface,
+bytes by CID, stays open), and the app-internal routes (`sign-claims`, `aead-key`, the KV and
 WebDAV APIs) refuse a proxied request whatever its credential. Siblings on
 `metawatch-internal` send no such header and are never gated. Checked on
 2026-12-18 against meta-core 3.10.0 behind this nginx: `/health`, `/`,
@@ -99,13 +103,15 @@ sibling, without the proxy, unchanged. AppShield is not used for the same
 reason as on the app: it would ask for a second, different login, and Maison
 registers OIDC callbacks for the first route's host only.
 
-**The core is routed through `metawatch-core-edge` (nginx) and stays off
-`pcs`.** meta-core advertises itself as `metamesh.core` over UDP multicast on
-every network it joins, and most MetaMesh feeder apps find their core that way
-rather than by a pinned URL. On `pcs` it would become their core too, which
+**The core and the hull are routed through `metawatch-edge` (nginx) and stay
+off `pcs`.** meta-core advertises itself as `metamesh.core` over UDP multicast
+on every network it joins, and most MetaMesh feeder apps find their core that
+way rather than by a pinned URL. On `pcs` it would become their core too, which
 MetaMesh's design forbids (one box's client core and a gateway's library core
-meet only over the peer-to-peer swarm). The edge always sets
-`X-Forwarded-For`, so nothing reaches the core through it ungated.
+meet only over the peer-to-peer swarm). The hull is kept off for the same
+reason: transport plugins and consumers on `pcs` find meta-share by beacon.
+The edge always sets `X-Forwarded-For`, so nothing reaches either through it
+ungated.
 
 ## Security mitigations in place
 
@@ -132,12 +138,12 @@ meet only over the peer-to-peer swarm). The edge always sets
   is not enough. Pending requests are capped per client and overall. The token
   a TV receives is its own: signing it out (from the TV) touches no other
   device.
-- **The app's attack surface is its unprivileged service plus two
-  self-gated dashboards.** The core and the search peer are routed, each behind
-  its own default-deny sign-in (above); the core only through an nginx edge.
-  The three transport services are reachable only from inside the app's own
-  network, and the IPFS tier's `pcs` attachment exposes nothing to the
-  perimeter.
+- **The app's attack surface is its unprivileged service plus three
+  self-gated dashboards.** The core, the search peer and the transport hull
+  are routed, each behind its own default-deny sign-in (above); the core and
+  the hull only through an nginx edge. The two transport plugins are reachable
+  only from inside the app's own network, and the IPFS tier's `pcs` attachment
+  exposes nothing to the perimeter.
 - **Memory is capped on every service** (`deploy.resources.limits.memory`), so a
   swarm peer that misbehaves cannot exhaust the host — 2 G on the IPFS tier,
   1 G each on the transport hull, the BitTorrent tier and discovery, 768 M on
