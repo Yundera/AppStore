@@ -80,7 +80,7 @@ services:
   # The Bark wallet daemon. Its data directory holds the wallet database, the seed
   # and the API token.
   barkd:
-    image: secondark/bark:0.9.1
+    image: secondark/bark:0.9.3
     container_name: barkwallet-barkd
     restart: unless-stopped
     stop_grace_period: 1m
