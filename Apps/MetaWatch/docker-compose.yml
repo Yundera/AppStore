@@ -9,14 +9,21 @@ name: metawatch
 # plugins) and a dedicated meta-core for identity + user state, so it installs
 # on its own with no companion apps:
 #
-#   metawatch-app           → the UI/back-end the browser talks to, the ONLY
-#                             routed service; it has its own mandatory sign-in
+#   metawatch-app           → the UI/back-end the browser talks to (the
+#                             app's first route); its own mandatory sign-in
 #   metawatch-search        → discovery (federated Kamilata search, poster recovery,
 #                             the identity + User Data Layer chain to meta-core)
 #   metawatch-share         → content transport hull (HTTP API, cache, seed list)
 #   metawatch-share-ipfs    → its libp2p tier: DHT, bitswap, the blockstore
 #   metawatch-share-torrent → its BitTorrent tier
 #   metawatch-core          → identity keystore + the User Data Layer + records
+#   metawatch-core-edge     → nginx in front of the core, for its dashboard route
+#
+# THREE ROUTES. The app itself, plus the dashboards of its core
+# (core-metawatch-<domain>) and of its discovery peer (search-metawatch-<domain>):
+# the Reports inbox, accounts and roles live on the core's. Neither needs
+# AppShield: both run AUTH_GATE=enforce, which signs in with the same MetaMesh
+# key as the app and refuses every app-internal route to a proxied request.
 #
 # Images are the ones the MetaMesh project publishes on its own registry
 # (ipcr-metastar.nsl.sh), the same versions its MetaAppStore pins.
@@ -38,7 +45,7 @@ x-logging: &logging
 
 services:
   # ── The UI back-end (the route) ────────────────────────────────────
-  # The only routed service. No AppShield in front of it: MetaWatch has its own
+  # The first route (the tile). No AppShield in front of it: MetaWatch has its own
   # mandatory sign-in with a default-deny gate (meta-watch src/routes/mod.rs
   # open_routes()), and a second gate broke what a TV needs most — signing in
   # from a phone (RFC 8628 device pairing, /api/auth/device/*) cannot get past
@@ -65,10 +72,10 @@ services:
       BASE_URL: "${APP_URL:-https://metawatch-${APP_DOMAIN}}"
       META_SHARE_URL: "http://metawatch-share:3000"
       META_SEARCH_URL: "http://metawatch-search:3000"
-      # META_SHARE_PUBLIC_URL / META_SEARCH_PUBLIC_URL are deliberately unset:
-      # they only add topbar links to the two peers' own dashboards, and each
-      # would need its own public hostname and its own gate. Unset → the links
-      # stay hidden, and this app publishes exactly one hostname.
+      # META_SHARE_PUBLIC_URL / META_SEARCH_PUBLIC_URL stay unset: they only
+      # add topbar links. The burger menu links meta-core and meta-search by
+      # the public URL each advertises over beacon (META_CORE_PUBLIC_URL /
+      # META_SEARCH_PUBLIC_URL on those services below).
       # This box's own core: sign-in (META_CORE_AUTH), the subtitle store and
       # the bug-report inbox ("Send diagnostics").
       META_CORE_URL: "http://metawatch-core:9000"
@@ -138,6 +145,9 @@ services:
       AUTH_GATE: "enforce"
       BASE_URL: "http://metawatch-search:3000"
       INTERNAL_BASE_URL: "http://metawatch-search:3000"
+      # Its dashboard's public address (the search-metawatch route): only the
+      # menu link other services show for it. Peers keep INTERNAL_BASE_URL.
+      META_SEARCH_PUBLIC_URL: "${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch-${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-search.key"
       TZ: "$TZ"
     depends_on:
@@ -314,7 +324,8 @@ services:
     # Root, as the image expects. See rationale.md.
     user: "0:0"
     expose:
-      - "9000"
+      - "9000"   # the API, for its siblings
+      - "80"     # dashboard + API, for metawatch-core-edge only
     volumes:
       # db/meta-core.db (the truth) + db-cache/ (rebuildable, not backed up).
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/core/:/meta-core:rw
@@ -322,7 +333,17 @@ services:
       # Plugin output only — no media mount, the watcher stays off.
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/files/plugin/:/files/plugin:rw
     environment:
+      # The address its siblings use. Stays internal: it is also the baseUrl
+      # in the core's /urls, which they read.
       BASE_URL: "http://metawatch-core:9000"
+      # Its dashboard's public address (the core-metawatch route, through
+      # metawatch-core-edge): the menu link, and an allowed sign-in return host.
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}"
+      # A request that came through a proxy (X-Forwarded-For) must sign in, and
+      # app-internal routes (sign-claims, aead-key, kv, webdav) refuse it
+      # outright. Siblings on metawatch-internal send no such header and are
+      # never gated.
+      AUTH_GATE: "enforce"
       ENABLE_FILE_WATCHER: "false"
       TZ: "$TZ"
     healthcheck:
@@ -340,6 +361,42 @@ services:
     networks:
       - metawatch-internal
 
+  # ── The core's public edge ─────────────────────────────────────────
+  # Routes the core's dashboard (core-metawatch). The core itself stays off
+  # `pcs` on purpose: meta-core advertises `metamesh.core` over beacon
+  # multicast on every network it is attached to, and MetaMesh apps that do
+  # not pin META_CORE_URL (most feeders) would then find and use THIS core.
+  # So the proxy reaches this nginx on `pcs`, and only nginx reaches the core.
+  # It always sets X-Forwarded-For, so the core treats every request through
+  # it as an edge request (sign-in required, internal routes refused).
+  metawatch-core-edge:
+    image: nginx:1.31.11-alpine
+    container_name: metawatch-core-edge
+    restart: unless-stopped
+    expose:
+      - "80"
+    configs:
+      - source: metawatch-core-edge
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      metawatch-core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+      - metawatch-internal
+
 networks:
   pcs:
     name: ${APP_NET:-pcs}
@@ -347,6 +404,35 @@ networks:
   # App-private link between this app's own services.
   metawatch-internal:
     driver: bridge
+
+configs:
+  metawatch-core-edge:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      server {
+        listen 80;
+        absolute_redirect off;
+        # Subtitle uploads and the dashboard's live event stream (SSE).
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $$http_host;
+        # Never empty: the core gates a request by this header's presence.
+        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        location / {
+          # :80 is the image's own nginx (dashboard + /api); :9000, the bare
+          # API that siblings use, serves no dashboard.
+          set $$core http://metawatch-core:80;
+          proxy_pass $$core;
+        }
+      }
 
 x-casaos:
   # amd64 only: every meta-* image (meta-watch, meta-search, meta-share, its
@@ -454,6 +540,14 @@ x-casaos:
         - Sign-in signs a challenge in the browser, which needs a secure
           context: use the https URL, not a plain-http LAN address.
 
+        **Dashboards**
+        - The core's dashboard (Reports inbox, accounts, roles) is at
+          `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}`, and
+          the search peer's at
+          `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch-${APP_DOMAIN}}`.
+          Both are also in the app's menu. Sign in with your MetaMesh secret key;
+          admin pages need the admin profile (the first one created).
+
         **Network connectivity**
         - No ports to open: every peer dials out only, so the app works behind
           CGNAT or on a PCS routed through the mesh tunnel. The flip side: this
@@ -484,6 +578,11 @@ x-compose-app:
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
   routes:
     - { service: metawatch-app, name: metawatch, upstream-port: 3000 }
+    # The two dashboards (see the header). Named <role>-metawatch so neither
+    # can take another app's host: metacore-/metasearch- belong to the
+    # standalone MetaCore / MetaSearch apps.
+    - { service: metawatch-core-edge, name: core-metawatch, upstream-port: 80 }
+    - { service: metawatch-search, name: search-metawatch, upstream-port: 3000 }
   # The store card and the tile. Maison reads x-compose-app only: x-casaos is
   # kept for CasaOS and for Maison builds that predate this, and must match.
   id: metawatch
@@ -582,6 +681,14 @@ x-compose-app:
         typing with the remote, and the TV can be signed out on its own later.
       - Sign-in signs a challenge in the browser, which needs a secure
         context: use the https URL, not a plain-http LAN address.
+
+      **Dashboards**
+      - The core's dashboard (Reports inbox, accounts, roles) is at
+        `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}`, and
+        the search peer's at
+        `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch-${APP_DOMAIN}}`.
+        Both are also in the app's menu. Sign in with your MetaMesh secret key;
+        admin pages need the admin profile (the first one created).
 
       **Network connectivity**
       - No ports to open: every peer dials out only, so the app works behind
