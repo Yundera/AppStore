@@ -1,0 +1,244 @@
+name: barkwallet
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The web UI: the image's own nginx serves the single-page app and passes /api/ to
+  # `api` and the notifications WebSocket to `barkd`, by those service names.
+  barkwallet:
+    image: secondark/bark-web:0.13.0
+    container_name: barkwallet
+    restart: unless-stopped
+    expose:
+      - 8080
+    depends_on:
+      - api
+      - barkd
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+      - barkwallet-internal
+
+  # The wallet's HTTP API. It holds barkd's bearer token and enforces the Bark Wallet
+  # password (UI_AUTH) on everything that reaches barkd.
+  api:
+    image: secondark/bark-web-api:0.13.0
+    container_name: barkwallet-api
+    restart: unless-stopped
+    # Same user as barkd, so it can read the auth_token barkd writes in the wallet folder.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # UI_PASSWORD_FILE takes the password as plain text (upstream README). It is
+    # written from the app's own secret on every start, so a changed password
+    # applies on the next recreate; the wallet folder is mounted read-only.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        mkdir -p /tmp/auth
+        printf '%s' "$$BARKWALLET_PASSWORD" > /tmp/auth/ui_password
+        printf '%s' "$$BARKWALLET_SESSION_SECRET" > /tmp/auth/ui_session_secret
+        unset BARKWALLET_PASSWORD BARKWALLET_SESSION_SECRET
+        exec node dist/index.js
+    environment:
+      PORT: 4001
+      UI_AUTH: "true"
+      UI_PASSWORD_FILE: /tmp/auth/ui_password
+      UI_SESSION_SECRET_FILE: /tmp/auth/ui_session_secret
+      BARKWALLET_PASSWORD: "${BARKWALLET_PASSWORD}"
+      BARKWALLET_SESSION_SECRET: "${BARKWALLET_SESSION_SECRET}"
+      WALLET_DIR: /wallet-data/.bark
+      # Shown in the UI as where the wallet lives on the server.
+      WALLET_DATA_PATH: /DATA/AppData/barkwallet/wallet/
+      BARKD_URL: http://barkd:4000
+      ARK_SERVER: https://ark.second.tech
+      CHAIN_SOURCE: https://mempool.second.tech/api
+      BARK_NETWORK: mainnet
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/barkwallet/wallet:/wallet-data/.bark:ro
+    depends_on:
+      - barkd
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - barkwallet-internal
+
+  # The Bark wallet daemon. Its data directory holds the wallet database, the seed
+  # and the API token.
+  barkd:
+    image: secondark/bark:0.9.1
+    container_name: barkwallet-barkd
+    restart: unless-stopped
+    stop_grace_period: 1m
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # --expose-mnemonic serves the seed-phrase backup screen. barkd still requires its
+    # bearer token, which only `api` holds, and `api` reveals it only to a signed-in user.
+    command: ["barkd", "--port", "4000", "--host", "0.0.0.0", "--datadir", "/data/.bark", "--expose-mnemonic"]
+    environment:
+      HOME: /data
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/barkwallet/wallet:/data/.bark
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - barkwallet-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  barkwallet-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: barkwallet
+  webui_port: 8080
+  category: Finance
+  tags: ["bitcoin", "lightning", "ark", "wallet"]
+  developer: Second
+  store_app_id: barkwallet
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  index: /
+  title:
+    en_us: Bark Wallet
+  tagline:
+    en_us: One wallet for Lightning, Ark, and on-chain
+  description:
+    en_us: |
+      **A self-custodial bitcoin wallet for Lightning, Ark and on-chain**
+
+      Send and receive bitcoin across Lightning, Ark and on-chain from one simple wallet,
+      with no channels to open or liquidity to manage. Bark Wallet is built on Bark,
+      Second's implementation of the Ark protocol: your bitcoin sits in an Ark balance
+      that can be spent instantly over any of the supported protocols.
+
+      **Key features:**
+      - Pays to LNURL, BOLT 11, BOLT 12 and BIP 321 destinations
+      - Free Ark payments, down to a single sat, and Lightning at standard routing fees
+      - Branta checks of payment destinations, where the recipient has registered them
+      - Automatic background refreshes of the Ark balance
+      - An emergency exit that moves your balance on-chain at any time, even if the Ark
+        server is offline
+
+      **This is a real bitcoin wallet on mainnet**, using Second's Ark server
+      (ark.second.tech). The wallet, its seed and its database are kept in
+      /DATA/AppData/barkwallet/wallet. Write down the seed phrase the wallet shows you:
+      it is the only way to recover funds if that folder is lost.
+
+      **Sign-in:** Bark Wallet has its own password. Maison shows it on first open (also in
+      the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Bark Wallet asks for its own password. Maison shows it on first open
+        (also in the tile menu under **Credentials**); change it from the app's
+        **Security** tab in Maison.
+
+        **First steps:** create a new wallet (or restore one from its seed phrase), then
+        back up the seed phrase from **Settings**. The wallet runs on bitcoin mainnet with
+        real funds.
+
+x-compose-app:
+  schema_version: 2
+  version: "0.13.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: barkwallet, name: barkwallet, upstream-port: 8080 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: barkwallet
+  title:
+    en_us: Bark Wallet
+  tagline:
+    en_us: One wallet for Lightning, Ark, and on-chain
+  description:
+    en_us: |
+      **A self-custodial bitcoin wallet for Lightning, Ark and on-chain**
+
+      Send and receive bitcoin across Lightning, Ark and on-chain from one simple wallet,
+      with no channels to open or liquidity to manage. Bark Wallet is built on Bark,
+      Second's implementation of the Ark protocol: your bitcoin sits in an Ark balance
+      that can be spent instantly over any of the supported protocols.
+
+      **Key features:**
+      - Pays to LNURL, BOLT 11, BOLT 12 and BIP 321 destinations
+      - Free Ark payments, down to a single sat, and Lightning at standard routing fees
+      - Branta checks of payment destinations, where the recipient has registered them
+      - Automatic background refreshes of the Ark balance
+      - An emergency exit that moves your balance on-chain at any time, even if the Ark
+        server is offline
+
+      **This is a real bitcoin wallet on mainnet**, using Second's Ark server
+      (ark.second.tech). The wallet, its seed and its database are kept in
+      /DATA/AppData/barkwallet/wallet. Write down the seed phrase the wallet shows you:
+      it is the only way to recover funds if that folder is lost.
+
+      **Sign-in:** Bark Wallet has its own password. Maison shows it on first open (also in
+      the tile menu under **Credentials**).
+  developer: Second
+  category: Finance
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Bark Wallet asks for its own password. Maison shows it on first open
+      (also in the tile menu under **Credentials**); change it from the app's
+      **Security** tab in Maison.
+
+      **First steps:** create a new wallet (or restore one from its seed phrase), then
+      back up the seed phrase from **Settings**. The wallet runs on bitcoin mainnet with
+      real funds.
+  credentials:
+    - label:
+        en_us: Wallet password
+      password: ${BARKWALLET_PASSWORD}
+      note:
+        en_us: Bark Wallet's own login. It guards the wallet UI; keep the wallet's seed phrase safe as well.
+      # The api service writes BARKWALLET_PASSWORD into its password file on every
+      # start, so .env plus a recreate is the whole change.
+      change:
+        apply: env
+  secrets:
+    # The wallet UI password (a person types it).
+    BARKWALLET_PASSWORD: password:24
+    # Signs the UI session cookies; never the login password.
+    BARKWALLET_SESSION_SECRET: hex:32
+  # Created and owned by $PUID:$PGID before every `up`, so barkd (and api, read-only)
+  # use it as that user rather than as a root-owned directory Compose made.
+  folders:
+    - path: /DATA/AppData/barkwallet/wallet
+      user: $PUID
+      group: $PGID
+      mode: "0700"
