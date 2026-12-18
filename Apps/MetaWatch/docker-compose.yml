@@ -327,7 +327,7 @@ services:
   # the old core's Redis data in `metacore/`, which this core cannot read.
   # That folder is left untouched (see the tips), so going back is possible.
   metawatch-core:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.12.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.13.0
     container_name: metawatch-core
     hostname: metawatch-core
     restart: unless-stopped
