@@ -1,0 +1,712 @@
+name: metalisten
+
+# =============================================================================
+# MetaListen — a music client (albums, artists, a persistent player) for the
+# decentralized MetaMesh network. The music sibling of MetaWatch.
+#
+# SELF-CONTAINED by design, the same shape as MetaWatch. The stack ships its
+# own discovery peer (meta-search), content transport (the meta-share hull and
+# its two transport plugins) and a dedicated meta-core for identity + user
+# state, so it installs on its own with no companion apps:
+#
+#   metalisten-app           → the UI/back-end the browser talks to (the
+#                              app's first route); signs in on its own core
+#   metalisten-search        → discovery (federated Kamilata search, cover
+#                              recovery, the identity + User Data Layer chain)
+#   metalisten-share         → content transport hull (HTTP API, cache, seed list)
+#   metalisten-share-ipfs    → its libp2p tier: DHT, bitswap, the blockstore
+#   metalisten-share-torrent → its BitTorrent tier
+#   metalisten-core          → identity keystore + the User Data Layer + records
+#   metalisten-edge          → nginx in front of the core and the hull, for their
+#                              dashboard routes
+#
+# FOUR ROUTES. The app itself, plus the dashboards of its core
+# (core-metalisten-<domain>), its discovery peer (search-metalisten-<domain>)
+# and its transport hull (share-metalisten-<domain>). None needs AppShield:
+# all three run AUTH_GATE=enforce, which signs in with the same MetaMesh key as
+# the app and refuses every app-internal route to a proxied request
+# (meta-share's dashboard is admin-only).
+#
+# Images are the ones the MetaMesh project publishes on its own registry
+# (ipcr-metastar.nsl.sh), the same versions its MetaAppStore pins.
+#
+# NO HOST PORTS. Every libp2p peer dials OUT only (outbound DHT walk + bitswap
+# + BitTorrent), so the app works behind CGNAT or the mesh-router tunnel. The
+# trade-off: nobody dials in, so this box seeds nothing back to the swarm.
+#
+# The server does zero media work: native tracks are a flat Range/206 byte
+# proxy, and YouTube-sourced tracks play in the browser's YouTube IFrame
+# player without touching the server at all.
+# =============================================================================
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── The UI back-end (the route) ────────────────────────────────────
+  # The first route (the tile). No AppShield in front of it: MetaListen signs
+  # in on this stack's own core (META_CORE_AUTH) and gates its own API with a
+  # default-deny gate. See rationale.md. Holds no libp2p identity of its own —
+  # it brokers to the peers below.
+  metalisten-app:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-listen:1.13.0
+    container_name: metalisten-app
+    hostname: metalisten-app
+    restart: unless-stopped
+    # Unprivileged. Its data dir is created and chowned by
+    # x-compose-app.folders before the container starts (the image's own
+    # uid 10001 could not write it).
+    user: "$PUID:$PGID"
+    expose:
+      - "3000"
+    volumes:
+      # session key, revoked tokens, the library and discover cache — real state.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data/:/app/data/
+    environment:
+      # The app's own public address: advertised over beacon (other apps'
+      # menus).
+      BASE_URL: "${APP_URL:-https://metalisten-${APP_DOMAIN}}"
+      SERVICE_NAME: "meta-listen"
+      META_SHARE_URL: "http://metalisten-share:3000"
+      META_SEARCH_URL: "http://metalisten-search:3000"
+      # META_SHARE_PUBLIC_URL / META_SEARCH_PUBLIC_URL stay unset here: they
+      # only add topbar links. The burger menu links meta-core, meta-search and
+      # meta-share by the public URL each advertises over beacon (their own
+      # META_*_PUBLIC_URL, below).
+      # This box's own core: sign-in (META_CORE_AUTH) and the bug-report inbox.
+      META_CORE_URL: "http://metalisten-core:9000"
+      META_CORE_AUTH: "on"
+      # The core's sign-in pages (platform-auth.md §14, required since
+      # meta-listen 1.11): every sign-in, sign-up and sign-out happens there.
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}"
+      TZ: "$TZ"
+    depends_on:
+      metalisten-search:
+        condition: service_healthy
+      metalisten-share:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # `pcs` so the router can reach it; the app network is where its peers live.
+      - pcs
+      - metalisten-internal
+
+  # ── Discovery peer ─────────────────────────────────────────────────
+  # Federated search, record metadata, cover recovery, and the identity + User
+  # Data Layer chain (meta-listen → meta-search → meta-core). libp2p dials out
+  # only; no host port.
+  metalisten-search:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.13.0
+    container_name: metalisten-search
+    hostname: metalisten-search
+    restart: unless-stopped
+    # Root, like the other peers sharing the stack's folders. See rationale.md.
+    user: "0:0"
+    expose:
+      - "3000"
+    volumes:
+      # prefs.json + the redb blockstore holding covers recovered off the
+      # swarm. Without it every image bump re-fetches every cover.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/search-data/:/data:rw
+      # Its own claim-signing key. Config, backed up.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/keys/:/keys:rw
+    environment:
+      P2P_LISTEN: "/ip4/0.0.0.0/tcp/4001"
+      # NOTE: no PUBLIC_ADDR here, ON PURPOSE. This peer only needs to WALK the
+      # DHT: with the bootstraps below it discovers remote gateways (the kad
+      # `metamesh-gateway` provider namespace) and dials them outbound.
+      # mars.i.ipfs.io is there for resilience: the four IPFS-Foundation
+      # bootstrappers can refuse an individual IP, and then a peer cannot join
+      # the DHT at all. Costs nothing when the four work.
+      KAD_BOOTSTRAP_PEERS: "/dns4/sg1.bootstrap.libp2p.io/tcp/4001/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt,/dns4/sv15.bootstrap.libp2p.io/tcp/4001/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN,/dns4/ny5.bootstrap.libp2p.io/tcp/4001/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa,/dns4/am6.bootstrap.libp2p.io/tcp/4001/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb,/dns4/mars.i.ipfs.io/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ"
+      # How long a federated search may run (gateways answer through slow
+      # upstreams). Kept explicit so a future default change cannot silently
+      # shorten it.
+      SEARCH_TIMEOUT_SECS: "300"
+      META_CORE_URL: "http://metalisten-core:9000"
+      # Requests that come through a proxy need a meta-core token; its siblings
+      # on the app network are never gated.
+      AUTH_GATE: "enforce"
+      BASE_URL: "http://metalisten-search:3000"
+      INTERNAL_BASE_URL: "http://metalisten-search:3000"
+      # Its dashboard's public address (the search-metalisten route): only the
+      # menu link other services show for it. Peers keep INTERNAL_BASE_URL.
+      META_SEARCH_PUBLIC_URL: "${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten-${APP_DOMAIN}}"
+      METAMESH_SIGNING_KEY_FILE: "/keys/metalisten-search.key"
+      TZ: "$TZ"
+    depends_on:
+      metalisten-core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 30
+    logging: *logging
+    networks:
+      - metalisten-internal
+      # `pcs` so this peer can find a co-located MetaGateway by mDNS. Cross-host
+      # discovery rides the public DHT and needs no shared network.
+      - pcs
+
+  # ── Content transport ──────────────────────────────────────────────
+  # The meta-share HULL: HTTP API, cache, seed list, playback focus. Every
+  # byte-moving protocol is a plugin beside it (the two services below). The
+  # local NZB and vault tiers are not bundled: `off` keeps the hull from
+  # looking for the MetaShare app's `metashare-<tier>` hostnames.
+  metalisten-share:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.15.0
+    container_name: metalisten-share
+    hostname: metalisten-share
+    restart: unless-stopped
+    # Root: share-data is shared by three containers, which must agree on a uid.
+    # See rationale.md.
+    user: "0:0"
+    # material.redb writes its allocator state on Drop; give SIGTERM room.
+    stop_grace_period: 30s
+    expose:
+      - "3000"
+      # Plugin callback API, for the two plugins below only.
+      - "3001"
+    volumes:
+      # settings.json — network endpoints and the plugin list.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/metashare-config/:/config:rw
+      # The playback cache: cache/, tmp/, seeds.json, material.redb are the
+      # hull's; ipfs/blocks.redb is the ipfs plugin's corner of the same folder.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-data/:/data:rw
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/keys/:/keys:rw
+    environment:
+      META_CORE_URL: "http://metalisten-core:9000"
+      BASE_URL: "http://metalisten-share:3000"
+      INTERNAL_BASE_URL: "http://metalisten-share:3000"
+      # Its dashboard's public address (the share-metalisten route, through
+      # metalisten-edge): only the menu link. Peers keep INTERNAL_BASE_URL.
+      META_SHARE_PUBLIC_URL: "${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten-${APP_DOMAIN}}"
+      # A request that came through a proxy (X-Forwarded-For) needs an ADMIN
+      # sign-in, except the peer surface (bytes by CID); siblings and the
+      # plugins on metalisten-internal are never gated. meta-share >= 2.15.
+      AUTH_GATE: "enforce"
+      META_SHARE_PLUGIN_IPFS_URL: "http://metalisten-share-ipfs:3000"
+      META_SHARE_PLUGIN_TORRENT_URL: "http://metalisten-share-torrent:3000"
+      META_SHARE_PLUGIN_NZB_URL: "off"
+      META_SHARE_PLUGIN_VAULT_URL: "off"
+      METAMESH_SIGNING_KEY_FILE: "/keys/metalisten-share.key"
+      TZ: "$TZ"
+    depends_on:
+      metalisten-core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 30
+    logging: *logging
+    networks:
+      - metalisten-internal
+
+  # The hull's libp2p tier: kad-DHT, identify, mDNS, bitswap, the blockstore,
+  # and the gateway directory the hull uses to fetch covers. Without it every
+  # cover a gateway holds answers 404. Waits up to 60 s for the hull's /health
+  # before opening blocks.redb, so no depends_on.
+  metalisten-share-ipfs:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-ipfs:1.3.5
+    container_name: metalisten-share-ipfs
+    hostname: metalisten-share-ipfs
+    restart: unless-stopped
+    user: "0:0"
+    stop_grace_period: 30s
+    expose:
+      - "3000"
+    # No `ports:` and no PUBLIC_ADDR → local mode: nothing announced that a
+    # remote peer could not dial. KAD_BOOTSTRAP_PEERS still make it walk the
+    # public DHT OUTBOUND, which is what fetching remote content needs.
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-data/:/data:rw
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-ipfs-state/:/state:rw
+    environment:
+      META_SHARE_HULL_URL: "http://metalisten-share:3001"
+      # Beacon: only this app's hull may list this plugin.
+      BEACON_BINDS: "metalisten-share"
+      # Same bootstraps as metalisten-search, same reason.
+      KAD_BOOTSTRAP_PEERS: "/dns4/sg1.bootstrap.libp2p.io/tcp/4001/p2p/QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt,/dns4/sv15.bootstrap.libp2p.io/tcp/4001/p2p/QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN,/dns4/ny5.bootstrap.libp2p.io/tcp/4001/p2p/QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa,/dns4/am6.bootstrap.libp2p.io/tcp/4001/p2p/QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb,/dns4/mars.i.ipfs.io/tcp/4001/p2p/QmaCpDMGvV2BGHeYERUEnRQAwe3N8SzbUtfsmvsqQLuvuJ"
+      TZ: "$TZ"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    cpu_shares: 30
+    logging: *logging
+    networks:
+      - metalisten-internal
+      # `pcs` so bitswap finds a co-located MetaGateway by mDNS.
+      - pcs
+
+  # The hull's BitTorrent tier (librqbit): byte-range fetch of torrent
+  # records. Shares the hull's /data (tmp/ → cache/ promote is one rename).
+  # The listener (4240) is not published, so peers are dialled outbound only.
+  metalisten-share-torrent:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.5
+    container_name: metalisten-share-torrent
+    hostname: metalisten-share-torrent
+    restart: unless-stopped
+    user: "0:0"
+    stop_grace_period: 30s
+    expose:
+      - "3000"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-data/:/data:rw
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/share-torrent-state/:/state:rw
+    environment:
+      META_SHARE_HULL_URL: "http://metalisten-share:3001"
+      BEACON_BINDS: "metalisten-share"
+      TZ: "$TZ"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 20
+    logging: *logging
+    networks:
+      - metalisten-internal
+
+  # ── Dedicated meta-core ────────────────────────────────────────────
+  # Identity keystore + the User Data Layer (library, progress, playlists) +
+  # ingested records, in one SQLite file. File watcher OFF: MetaListen is a
+  # consumer, not a library indexer, so this core mounts no media and performs
+  # no mounts — hence NOT privileged, unlike the standalone MetaCore app.
+  metalisten-core:
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.14.3
+    container_name: metalisten-core
+    hostname: metalisten-core
+    restart: unless-stopped
+    # Root, as the image expects. See rationale.md.
+    user: "0:0"
+    expose:
+      - "9000"   # the API, for its siblings
+      - "80"     # dashboard + API, for metalisten-edge only
+    volumes:
+      # db/meta-core.db (the truth) + db-cache/ (rebuildable, not backed up).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/core/:/meta-core:rw
+    environment:
+      # The address its siblings use. Stays internal: it is also the baseUrl
+      # in the core's /urls, which they read.
+      BASE_URL: "http://metalisten-core:9000"
+      # Its dashboard's public address (the core-metalisten route, through
+      # metalisten-edge): the menu link, the sign-in pages, and an allowed
+      # sign-in return host.
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}"
+      # A request that came through a proxy (X-Forwarded-For) must sign in, and
+      # app-internal routes (sign-claims, aead-key, kv, webdav) refuse it
+      # outright. Siblings on metalisten-internal send no such header and are
+      # never gated.
+      AUTH_GATE: "enforce"
+      ENABLE_FILE_WATCHER: "false"
+      TZ: "$TZ"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - metalisten-internal
+
+  # ── The public edge of the core and the hull ───────────────────────
+  # Routes the core's dashboard (core-metalisten, :80) and the hull's
+  # (share-metalisten, :81). Both stay off `pcs` on purpose: each advertises
+  # itself over beacon multicast on every network it is attached to, and
+  # MetaMesh apps that find their core / transport that way (most feeders,
+  # the standalone apps' plugins) would then find and use THESE. So the proxy
+  # reaches this nginx on `pcs`, and only nginx reaches them. It always sets
+  # X-Forwarded-For, so both treat every request through it as an edge
+  # request (sign-in required, internal routes refused).
+  metalisten-edge:
+    image: nginx:1.31.11-alpine
+    container_name: metalisten-edge
+    restart: unless-stopped
+    expose:
+      - "80"
+      - "81"
+    configs:
+      - source: metalisten-edge
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      metalisten-core:
+        condition: service_healthy
+      metalisten-share:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+      - metalisten-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between this app's own services.
+  metalisten-internal:
+    driver: bridge
+
+configs:
+  metalisten-edge:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # Uploads, the dashboards' live streams (SSE) and Range playback.
+      client_max_body_size 0;
+      proxy_request_buffering off;
+      proxy_buffering off;
+      proxy_read_timeout 3600s;
+      proxy_http_version 1.1;
+      proxy_set_header Connection "";
+      proxy_set_header Host $$http_host;
+      # Never empty: the core and the hull gate a request by its presence.
+      proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $$fwd_proto;
+      proxy_set_header X-Forwarded-Host $$http_host;
+      # core-metalisten
+      server {
+        listen 80;
+        absolute_redirect off;
+        location / {
+          # :80 is the image's own nginx (dashboard + /api); :9000, the bare
+          # API that siblings use, serves no dashboard.
+          set $$core http://metalisten-core:80;
+          proxy_pass $$core;
+        }
+      }
+      # share-metalisten
+      server {
+        listen 81;
+        absolute_redirect off;
+        location / {
+          set $$share http://metalisten-share:3000;
+          proxy_pass $$share;
+        }
+      }
+
+x-casaos:
+  # amd64 only: every meta-* image (meta-listen, meta-search, meta-share, its
+  # two transport plugins, meta-core) publishes a linux/amd64-only OCI index.
+  architectures:
+    - amd64
+  main: metalisten-app
+  webui_port: 3000
+  index: /
+  store_app_id: metalisten
+  developer: Worph
+  category: Media
+  # No `needs-public-ip`: the stack publishes no host port (outbound-only
+  # libp2p), so it works behind CGNAT / the mesh-router tunnel.
+  tags: ["media", "personal"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: MetaListen
+  tagline:
+    en_us: Music player for the decentralized MetaMesh network
+    fr_fr: Lecteur de musique pour le réseau décentralisé MetaMesh
+  description:
+    en_us: |
+      **A music player for the decentralized MetaMesh network.**
+
+      MetaListen is to music what MetaWatch is to video: browse albums and
+      artists rather than files, open an album to its canonical MusicBrainz
+      track list, and play — the player stays put while you keep browsing.
+      Tracks with a YouTube source play in the official YouTube player; tracks
+      with bytes on the network play natively in your browser. The server never
+      transcodes.
+
+      This is a **self-contained** stack: it ships its own discovery
+      (meta-search), content transport (meta-share, IPFS + BitTorrent) and a
+      dedicated meta-core for identity and user state. Install it on its own —
+      it needs no companion app and no public IP.
+
+      **Key features:**
+      - **Albums and artists, not files** — MusicBrainz-joined album pages and artist pages
+      - **A persistent player** — keeps playing while you browse
+      - **Browser-side playback** — native audio via Range/206, or delegated to the YouTube player
+      - **Your library** — likes, listening progress and playlists, in your own user-data store
+      - **Support the artist** — the artist's patronage links in the player and on artist and album pages, where the network has them
+      - **Profiles** — multiple profiles per box, each signing in with its own key
+
+      **Note on content:** MetaListen is a *client*. It discovers and plays what
+      other peers on the MetaMesh network publish. It ships no indexer and no
+      content of its own. What is lawful to download or share differs by
+      jurisdiction — use it accordingly.
+    fr_fr: |
+      **Un lecteur de musique pour le réseau décentralisé MetaMesh.**
+
+      MetaListen est à la musique ce que MetaWatch est à la vidéo : on parcourt
+      albums et artistes plutôt que des fichiers, un album s'ouvre sur sa liste
+      de pistes MusicBrainz, et la lecture continue pendant la navigation. Les
+      pistes issues de YouTube sont lues dans le lecteur YouTube officiel ;
+      celles disponibles sur le réseau sont lues directement dans le
+      navigateur. Le serveur ne transcode jamais.
+
+      C'est une stack **autonome** : elle embarque sa propre découverte
+      (meta-search), son transport de contenu (meta-share, IPFS + BitTorrent) et
+      un meta-core dédié pour l'identité et les données utilisateur. Installez-la
+      seule — elle ne dépend d'aucune autre app ni d'une IP publique.
+
+      **Fonctionnalités clés :**
+      - **Albums et artistes, pas des fichiers** — pages d'album et d'artiste reliées à MusicBrainz
+      - **Un lecteur persistant** — la musique continue pendant la navigation
+      - **Lecture côté navigateur** — audio natif en Range/206, ou via le lecteur YouTube
+      - **Votre bibliothèque** — favoris, progression et playlists, dans votre propre espace de données
+      - **Soutenir l'artiste** — les liens de soutien de l'artiste dans le lecteur et sur les pages d'artiste et d'album, quand le réseau en a
+      - **Profils** — plusieurs profils par machine, chacun avec sa propre clé
+
+      **À propos du contenu :** MetaListen est un *client*. Il découvre et lit
+      ce que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni
+      indexeur ni contenu propre. Ce qui est légal de télécharger ou partager
+      varie selon les juridictions — utilisez-le en conséquence.
+  tips:
+    before_install:
+      en_us: |
+        **Access & sign-in**
+        - **Open the app right after install: the first visit creates the
+          admin profile.** Until it exists, whoever opens the app first claims it.
+          Every profile after that needs an invite (the core's **Invites** page).
+        - Creating a profile shows a **secret key — save it**. It is the only way
+          back in: sign-out is real, and the key is never recoverable from the
+          server without an existing session.
+        - Sign-in happens on the core's page and signs a challenge in the
+          browser, which needs a secure context: use the https URL, not a
+          plain-http LAN address.
+
+        **Dashboards**
+        - The core's dashboard (sign-in, invites, Reports inbox, accounts,
+          roles) is at
+          `${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}`,
+          the search peer's at
+          `${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten-${APP_DOMAIN}}`,
+          and the transport's (cache, seeds, plugins) at
+          `${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten-${APP_DOMAIN}}`.
+          All three are in the app's menu. Sign in with your MetaMesh secret
+          key; admin pages, and all of the transport's, need the admin profile
+          (the first one created).
+
+        **Network connectivity**
+        - No ports to open: every peer dials out only, so the app works behind
+          CGNAT or on a PCS routed through the mesh tunnel. The flip side: this
+          box seeds nothing back to the network.
+
+        **Disk use**
+        - Everything the app fetches is cached in
+          `/DATA/AppData/metalisten/share-data`. It grows with what you play;
+          budget accordingly and clear it if space gets tight.
+
+        **An empty board on a fresh install is normal.** MetaListen is a
+        client: until it discovers gateways on the network that publish music
+        (MusicBrainz cards, YouTube / Internet Archive / Jamendo sources), there
+        is nothing to show. Give it a few minutes after first start.
+
+x-compose-app:
+  schema_version: 2
+  version: "1.0.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI; each name is the host the app
+  # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
+  routes:
+    - { service: metalisten-app, name: metalisten, upstream-port: 3000 }
+    # The three dashboards (see the header). Named <role>-metalisten so none
+    # can take another app's host: metacore-/metasearch-/metashare- belong
+    # to the standalone MetaMesh apps.
+    - { service: metalisten-edge, name: core-metalisten, upstream-port: 80 }
+    - { service: metalisten-search, name: search-metalisten, upstream-port: 3000 }
+    - { service: metalisten-edge, name: share-metalisten, upstream-port: 81 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: metalisten
+  title:
+    en_us: MetaListen
+  tagline:
+    en_us: Music player for the decentralized MetaMesh network
+    fr_fr: Lecteur de musique pour le réseau décentralisé MetaMesh
+  description:
+    en_us: |
+      **A music player for the decentralized MetaMesh network.**
+
+      MetaListen is to music what MetaWatch is to video: browse albums and
+      artists rather than files, open an album to its canonical MusicBrainz
+      track list, and play — the player stays put while you keep browsing.
+      Tracks with a YouTube source play in the official YouTube player; tracks
+      with bytes on the network play natively in your browser. The server never
+      transcodes.
+
+      This is a **self-contained** stack: it ships its own discovery
+      (meta-search), content transport (meta-share, IPFS + BitTorrent) and a
+      dedicated meta-core for identity and user state. Install it on its own —
+      it needs no companion app and no public IP.
+
+      **Key features:**
+      - **Albums and artists, not files** — MusicBrainz-joined album pages and artist pages
+      - **A persistent player** — keeps playing while you browse
+      - **Browser-side playback** — native audio via Range/206, or delegated to the YouTube player
+      - **Your library** — likes, listening progress and playlists, in your own user-data store
+      - **Support the artist** — the artist's patronage links in the player and on artist and album pages, where the network has them
+      - **Profiles** — multiple profiles per box, each signing in with its own key
+
+      **Note on content:** MetaListen is a *client*. It discovers and plays what
+      other peers on the MetaMesh network publish. It ships no indexer and no
+      content of its own. What is lawful to download or share differs by
+      jurisdiction — use it accordingly.
+    fr_fr: |
+      **Un lecteur de musique pour le réseau décentralisé MetaMesh.**
+
+      MetaListen est à la musique ce que MetaWatch est à la vidéo : on parcourt
+      albums et artistes plutôt que des fichiers, un album s'ouvre sur sa liste
+      de pistes MusicBrainz, et la lecture continue pendant la navigation. Les
+      pistes issues de YouTube sont lues dans le lecteur YouTube officiel ;
+      celles disponibles sur le réseau sont lues directement dans le
+      navigateur. Le serveur ne transcode jamais.
+
+      C'est une stack **autonome** : elle embarque sa propre découverte
+      (meta-search), son transport de contenu (meta-share, IPFS + BitTorrent) et
+      un meta-core dédié pour l'identité et les données utilisateur. Installez-la
+      seule — elle ne dépend d'aucune autre app ni d'une IP publique.
+
+      **Fonctionnalités clés :**
+      - **Albums et artistes, pas des fichiers** — pages d'album et d'artiste reliées à MusicBrainz
+      - **Un lecteur persistant** — la musique continue pendant la navigation
+      - **Lecture côté navigateur** — audio natif en Range/206, ou via le lecteur YouTube
+      - **Votre bibliothèque** — favoris, progression et playlists, dans votre propre espace de données
+      - **Soutenir l'artiste** — les liens de soutien de l'artiste dans le lecteur et sur les pages d'artiste et d'album, quand le réseau en a
+      - **Profils** — plusieurs profils par machine, chacun avec sa propre clé
+
+      **À propos du contenu :** MetaListen est un *client*. Il découvre et lit
+      ce que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni
+      indexeur ni contenu propre. Ce qui est légal de télécharger ou partager
+      varie selon les juridictions — utilisez-le en conséquence.
+  developer: Worph
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+  # Sum of the service limits (~6.3G); idle use is well under half of it.
+  resources:
+    recommended: { cpu: 4, memory: 6G }
+  tips:
+    en_us: |
+      **Access & sign-in**
+      - **Open the app right after install: the first visit creates the
+        admin profile.** Until it exists, whoever opens the app first claims it.
+        Every profile after that needs an invite (the core's **Invites** page).
+      - Creating a profile shows a **secret key — save it**. It is the only way
+        back in: sign-out is real, and the key is never recoverable from the
+        server without an existing session.
+      - Sign-in happens on the core's page and signs a challenge in the
+        browser, which needs a secure context: use the https URL, not a
+        plain-http LAN address.
+
+      **Dashboards**
+      - The core's dashboard (sign-in, invites, Reports inbox, accounts,
+        roles) is at
+        `${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}`,
+        the search peer's at
+        `${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten-${APP_DOMAIN}}`,
+        and the transport's (cache, seeds, plugins) at
+        `${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten-${APP_DOMAIN}}`.
+        All three are in the app's menu. Sign in with your MetaMesh secret
+        key; admin pages, and all of the transport's, need the admin profile
+        (the first one created).
+
+      **Network connectivity**
+      - No ports to open: every peer dials out only, so the app works behind
+        CGNAT or on a PCS routed through the mesh tunnel. The flip side: this
+        box seeds nothing back to the network.
+
+      **Disk use**
+      - Everything the app fetches is cached in
+        `/DATA/AppData/metalisten/share-data`. It grows with what you play;
+        budget accordingly and clear it if space gets tight.
+
+      **An empty board on a fresh install is normal.** MetaListen is a
+      client: until it discovers gateways on the network that publish music
+      (MusicBrainz cards, YouTube / Internet Archive / Jamendo sources), there
+      is nothing to show. Give it a few minutes after first start.
+  # Directories Maison creates (and chowns where a service drops privileges)
+  # before any image is pulled or container starts.
+  folders:
+    # meta-listen runs as $PUID:$PGID, so its data dir must be owned by it.
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+    # The rest are written by root-running services (see rationale.md);
+    # declared so they exist up front rather than being created as root-owned
+    # by Compose at bind time.
+    - /DATA/AppData/$AppID/keys
+    - /DATA/AppData/$AppID/core
+    - /DATA/AppData/$AppID/core/db-cache
+    - /DATA/AppData/$AppID/search-data
+    - /DATA/AppData/$AppID/metashare-config
+    - /DATA/AppData/$AppID/share-data
+    - /DATA/AppData/$AppID/share-ipfs-state
+    - /DATA/AppData/$AppID/share-torrent-state
+  # Derived data only: meta-core rebuilds its index cache from the truth file
+  # (core/db/meta-core.db, which IS backed up). keys/ stays backed up.
+  backup:
+    exclude:
+      - core/db-cache/
