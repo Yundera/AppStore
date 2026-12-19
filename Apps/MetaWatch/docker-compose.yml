@@ -55,7 +55,7 @@ services:
   # an SSO page the TV has to clear first. See rationale.md. Holds no libp2p
   # identity of its own — it brokers to the peers below.
   metawatch-app:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.5.11
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.6.0
     container_name: metawatch-app
     hostname: metawatch-app
     restart: unless-stopped
@@ -83,6 +83,10 @@ services:
       # the bug-report inbox ("Send diagnostics").
       META_CORE_URL: "http://metawatch-core:9000"
       META_CORE_AUTH: "on"
+      # The core's sign-in pages (platform-auth.md §14, required since
+      # meta-watch 1.6): every sign-in, sign-up and sign-out happens there, so
+      # one sign-in covers every app of the box.
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-app.key"
       TZ: "$TZ"
     depends_on:
@@ -327,7 +331,7 @@ services:
   # the old core's Redis data in `metacore/`, which this core cannot read.
   # That folder is left untouched (see the tips), so going back is possible.
   metawatch-core:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.13.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.14.0
     container_name: metawatch-core
     hostname: metawatch-core
     restart: unless-stopped
