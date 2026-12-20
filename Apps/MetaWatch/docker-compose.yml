@@ -188,7 +188,7 @@ services:
   # local NZB and vault tiers are not bundled: `off` keeps the hull from
   # looking for the MetaShare app's `metashare-<tier>` hostnames.
   metawatch-share:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.15.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.16.0
     container_name: metawatch-share
     hostname: metawatch-share
     restart: unless-stopped
@@ -251,7 +251,7 @@ services:
   # Waits up to 60 s for the hull's /health before opening blocks.redb, so no
   # depends_on.
   metawatch-share-ipfs:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-ipfs:1.3.5
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-ipfs:1.4.0
     container_name: metawatch-share-ipfs
     hostname: metawatch-share-ipfs
     restart: unless-stopped
