@@ -6,7 +6,9 @@
    the node's read-only gateway with no login in front of it.
 2. **A second route that does not go through the AppShield sidecar**: `kubo-gateway` is
    served by the app's own router, `kubo-router`, which proxies to the node's gateway port.
-3. **A host port is published**: `4001/tcp` and `4001/udp`, the libp2p swarm.
+3. **A host port is published**, TCP and UDP: the libp2p swarm. Any free port does, so it
+   is a Maison host port (`KUBO_SWARM_PORT`, picked at install and kept; 4001 on a platform
+   that does not pick one), applied to `Addresses.Swarm` by `seed/init.d` on every start.
 4. **One path on the main hostname skips the gate**: the WebUI's PWA manifest,
    `/ipfs/<cid>/manifest.json`, answered by `kubo-router` from the gateway port.
 
@@ -103,8 +105,9 @@ files rendering at all and take the feature with it.
   them. Only resolves if the content is fetchable from the wider network, which needs the
   swarm port and the DHT to have caught up; a link that works in five minutes, sometimes,
   is not a share button. The owner's own hostname answers immediately, from local blocks.
-- **Publish 4001 commented out**, as `Apps/qBittorrent` does for 6881. Rejected because the
-  analogy does not hold: a torrent client without inbound peers still downloads, whereas an
+- **An optional host port**, as `Apps/qBittorrent` has (published only on a box with a
+  public address). Rejected because the analogy does not hold: a torrent client without
+  inbound peers still downloads, whereas an
   undialable IPFS node cannot serve anyone the thing they were given a CID for.
 - **A separate `ipfs-webui` container.** It is the same application, and it would make the
   app harder to use rather than easier: served on its own, the bundle assumes the RPC API is

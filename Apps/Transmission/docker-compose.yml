@@ -24,15 +24,17 @@ services:
       TZ: $TZ
       USER: admin
       PASS: ${TRANSMISSION_PASSWORD:-}
+      # BitTorrent peer traffic. Not HTTP, so the platform's proxy cannot carry it.
+      # Transmission works without it (it dials out to peers) and better with it
+      # (incoming peers are faster and are what seeding needs), so it is an optional
+      # host port (x-compose-app.host-ports.BT_PORT): on a server with a public IP
+      # address Maison picks a free port, publishes it on this service and writes
+      # BT_PORT; elsewhere nothing is published. LinuxServer's init writes PEERPORT
+      # into settings.json on every start, so the port Maison picked is the one
+      # Transmission listens on.
+      PEERPORT: ${BT_PORT:-51413}
     expose:
       - 9091
-    # BitTorrent peer traffic. Not HTTP, so the platform's proxy cannot carry it.
-    # Shipped commented out because Transmission works without it: it dials out
-    # to peers on its own. Uncomment to also accept incoming peers (faster, and
-    # what seeding needs); Transmission already listens on 51413. See tips.
-    #ports:
-    #  - 51413:51413
-    #  - 51413:51413/udp
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/transmission/config:/config
       - ${DATA_ROOT:-/DATA}/AppData/transmission/watch:/watch
@@ -89,10 +91,11 @@ x-casaos:
         download client with host `transmission`, port `9091`, URL base `/transmission/`,
         username `admin` and the same password.
 
-        📡 Incoming peer connections are off by default. Transmission dials out to peers
-        on its own, so downloads work as installed. To also accept incoming peers (usually
-        faster, and what seeding needs), uncomment the `ports:` block in the compose file.
-        That makes port 51413 reachable from the internet.
+        📡 **Incoming peers.** On a server with a public IP address, Maison opens a peer
+        port for Transmission (picked at random, listed in Settings › Ports), so other peers
+        can connect to you — usually faster, and what seeding needs. On a server without a
+        public address nothing is opened: Transmission dials out to peers on its own, so
+        downloads still work.
 
 x-compose-app:
   schema_version: 2
@@ -101,6 +104,15 @@ x-compose-app:
   # The first route is the web UI. Its upstream-port is in the service's expose:.
   routes:
     - { service: transmission, name: transmission, upstream-port: 9091, path: /transmission/web/ }
+  # The BitTorrent peer port. Optional: picked and published only on a server with a
+  # public IP address (see PEERPORT above).
+  host-ports:
+    BT_PORT:
+      protocol: tcp+udp
+      service: transmission
+      optional: true
+      label:
+        en_us: BitTorrent peers
   # The store card and the tile. Maison reads x-compose-app only: x-casaos is
   # kept for CasaOS and older Maison builds, and must match.
   title:
@@ -133,10 +145,11 @@ x-compose-app:
       download client with host `transmission`, port `9091`, URL base `/transmission/`,
       username `admin` and the same password.
 
-      📡 Incoming peer connections are off by default. Transmission dials out to peers
-      on its own, so downloads work as installed. To also accept incoming peers (usually
-      faster, and what seeding needs), uncomment the `ports:` block in the compose file.
-      That makes port 51413 reachable from the internet.
+      📡 **Incoming peers.** On a server with a public IP address, Maison opens a peer
+      port for Transmission (picked at random, listed in Settings › Ports), so other peers
+      can connect to you — usually faster, and what seeding needs. On a server without a
+      public address nothing is opened: Transmission dials out to peers on its own, so
+      downloads still work.
   # The login. LinuxServer's init writes PASS into settings.json on every start,
   # and Transmission hashes it; with PASS empty it would turn authentication off,
   # so it always comes from this generated secret.

@@ -8,7 +8,8 @@ TURN server. One room (`main`) is created with a generated operator login.
 1. **A community-built image.** Galène publishes no container image.
    `ghcr.io/foss-for-all/galene:1.2.1` is built by FOSS for All
    (github.com/foss-for-all/galene-docker), not by the Galène author.
-2. **Published ports, and `requires: [public-ip]`.** `1194/udp` and `1194/tcp`: Galène's
+2. **Published ports, and `requires: [public-ip]`.** One port, UDP and TCP
+   (`GALENE_TURN_PORT`, picked by Maison — see *Ports* below): Galène's
    built-in TURN server, which carries every participant's audio and video. Neither is
    HTTP; the web client, the API and the WebSocket go through the platform's proxy to
    port 8443.
@@ -38,7 +39,7 @@ TURN server. One room (`main`) is created with a generated operator login.
    available as an image.
 2. Media cannot go through an HTTP reverse proxy. The container is on a bridge network,
    so the addresses Galène itself announces are private and unreachable; the TURN server
-   is told the box's public IPv4 (`-turn ${APP_PUBLIC_IPV4}:1194`), browsers allocate a
+   is told the box's public IPv4 (`-turn ${APP_PUBLIC_IPV4}:${GALENE_TURN_PORT}`), browsers allocate a
    relay on it, and the relay hands the media to Galène inside the container. Behind NAT
    or the mesh tunnel the app installs but nobody sees or hears anyone, hence
    `requires: [public-ip]` and the `needs-public-ip` tag.
@@ -67,8 +68,11 @@ TURN server. One room (`main`) is created with a generated operator login.
   answers 401, and `writableGroups` is off: groups cannot be changed over HTTP.
 - **TURN.** Galène's TURN credentials are random per start and are sent only to a
   client that has joined a group (the `joined` message), never on an open page.
-- **Ports.** Nothing else listens on 1194. It is Galène's default TURN port and no
-  other store app publishes it (Nextcloud Talk uses 3478, BigBlueButton 3479 and 7882).
+- **Ports.** The TURN port is a host port (`x-compose-app.host-ports`): Maison picks a
+  free one at install and keeps it, so it cannot collide with OpenVPN or WireGuard on
+  the same box (1194 is Galène's default and OpenVPN's too). Galène is told the port
+  through `-turn` and the browsers through Galène, so nothing depends on its number.
+  1194 remains the fallback on a platform that does not pick host ports.
 - **HTTPS.** Galène runs in plain HTTP (`-insecure`) on the app network only; the
   platform terminates TLS. `proxyURL` is set to `https://` with no host, so the
   WebSocket URL Galène hands the client is `wss://` on whatever address the page was
@@ -105,6 +109,7 @@ TURN server. One room (`main`) is created with a generated operator login.
   inside the container and Galène answers it as a peer-reflexive candidate. Galène's
   own manual describes `-turn <address>:<port>` for a server behind NAT with port
   forwarding, which is this setup, but it has not been run on a PCS yet.
-- Port 1194 must be open (UDP and TCP) in the server provider's firewall.
+- The TURN port (Settings › Ports) must be open (UDP and TCP) in the server provider's
+  firewall.
 - TURN is IPv4 only (Galène's built-in server). On a box with no public IPv4 the TURN
   address falls back to the app's host name.

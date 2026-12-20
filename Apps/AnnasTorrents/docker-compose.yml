@@ -76,9 +76,11 @@ services:
   # ── Backend (protected) ────────────────────────────────────────────
   # The FastAPI + embedded-libtorrent app. Not routed: the web UI is
   # only reachable through the AppShield sidecar and is never published to
-  # the host. The BitTorrent peer port (6881 TCP+UDP) *is* published: raw
+  # the host. The BitTorrent peer port (TCP+UDP) *is* published: raw
   # swarm traffic cannot go through an HTTP proxy, and without it no peer
-  # can dial in — hence the `needs-public-ip` tag.
+  # can dial in — hence the `needs-public-ip` tag. Any port does, so Maison
+  # picks a free one (x-compose-app.host-ports.BT_PORT); 6881 is what an older
+  # platform that does not pick one publishes.
   annas-torrents-webui-backend:
     image: ghcr.io/worph/annas-torrents-webui:1.4.0
     container_name: annas-torrents-webui-backend
@@ -89,11 +91,11 @@ services:
     expose:
       - "8080"          # Web UI — internal only, fronted by the sidecar
     ports:
-      - "6881:6881/tcp" # BitTorrent peer traffic
-      - "6881:6881/udp" # DHT / uTP
+      - "${BT_PORT:-6881}:${BT_PORT:-6881}/tcp" # BitTorrent peer traffic
+      - "${BT_PORT:-6881}:${BT_PORT:-6881}/udp" # DHT / uTP
     environment:
       DATA_DIR: /data
-      TORRENT_PORT: "6881"
+      TORRENT_PORT: "${BT_PORT:-6881}"
       # Public base URL for share links (/view). Points at the SSO-fronted
       # domain so shared links resolve for other viewers.
       PUBLIC_URL: "${APP_URL:-https://annas-torrents-webui-${APP_DOMAIN}}"
@@ -223,8 +225,10 @@ x-casaos:
           shows on first open (also in the tile menu under **Credentials**).
 
         **BitTorrent connectivity**
-        - Peer traffic uses port **6881 (TCP + UDP)**, published directly to the
-          host. Forward/open 6881 on your router so peers can reach you.
+        - Peer traffic uses one port (TCP + UDP), published directly to the host:
+          Maison picks a free one, listed in Settings › Ports. If your server
+          sits behind a router or firewall, forward/open that port so peers can
+          reach you.
         - Needs a publicly reachable IP. Behind CGNAT, or on a PCS routed through
           the mesh tunnel, the app still runs but only makes outbound
           connections: far fewer peers, and nobody can download from you.
@@ -352,6 +356,13 @@ x-compose-app:
     - screenshot-1.png
   # Raw TCP/UDP must be dialled from the internet: hidden on a box behind NAT or the tunnel.
   requires: [public-ip]
+  # The BitTorrent peer port: any free one, picked by Maison and published by the
+  # backend's own ports: entries.
+  host-ports:
+    BT_PORT:
+      protocol: tcp+udp
+      label:
+        en_us: BitTorrent peers
   # Sum of the service limits (~2.1G: the torrent backend and the gate) plus headroom.
   resources:
     recommended: { memory: 3G }
@@ -367,8 +378,10 @@ x-compose-app:
         shows on first open (also in the tile menu under **Credentials**).
 
       **BitTorrent connectivity**
-      - Peer traffic uses port **6881 (TCP + UDP)**, published directly to the
-        host. Forward/open 6881 on your router so peers can reach you.
+      - Peer traffic uses one port (TCP + UDP), published directly to the host:
+        Maison picks a free one, listed in Settings › Ports. If your server
+        sits behind a router or firewall, forward/open that port so peers can
+        reach you.
       - Needs a publicly reachable IP. Behind CGNAT, or on a PCS routed through
         the mesh tunnel, the app still runs but only makes outbound
         connections: far fewer peers, and nobody can download from you.

@@ -23,7 +23,10 @@ services:
     # -insecure: plain HTTP behind the platform's HTTPS proxy (galene-install.md,
     #   "Running behind a reverse proxy"); data/config.json sets proxyURL to https so
     #   the client still uses wss://.
-    # -turn: Galène's built-in TURN server on 1194, announced on the box's public IPv4.
+    # -turn: Galène's built-in TURN server, announced on the box's public IPv4. Any free
+    #   port does: Maison picks one (x-compose-app.host-ports.GALENE_TURN_PORT), so it
+    #   never collides with OpenVPN, whose default is also 1194 — the port an older
+    #   platform that does not pick one still uses.
     #   The container is on a bridge network, so its own addresses are private and
     #   every participant's audio and video reaches it through this relay.
     command:
@@ -31,7 +34,7 @@ services:
       - -http
       - ":8443"
       - -turn
-      - "${APP_PUBLIC_IPV4:-${APP_HOST:-galene-${APP_DOMAIN}}}:1194"
+      - "${APP_PUBLIC_IPV4:-${APP_HOST:-galene-${APP_DOMAIN}}}:${GALENE_TURN_PORT:-1194}"
     volumes:
       # config.json (seeded) and tokens (invitation links, data/var/tokens.jsonl).
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/galene/data
@@ -44,8 +47,8 @@ services:
     expose:
       - 8443
     ports:
-      - "1194:1194/udp"   # TURN (Galène built-in): WebRTC audio/video relay for every participant
-      - "1194:1194/tcp"   # TURN over TCP, for participants whose network blocks UDP
+      - "${GALENE_TURN_PORT:-1194}:${GALENE_TURN_PORT:-1194}/udp"   # TURN (Galène built-in): WebRTC audio/video relay for every participant
+      - "${GALENE_TURN_PORT:-1194}:${GALENE_TURN_PORT:-1194}/tcp"   # TURN over TCP, for participants whose network blocks UDP
     # No healthcheck: the image is distroless (no shell, no wget), and Galène has no
     # health subcommand.
     networks:
@@ -71,7 +74,7 @@ x-casaos:
   index: /group/main/
   store_app_id: galene
   category: Chat
-  # `needs-public-ip`: browsers dial TURN on 1194/udp+tcp directly. Mirror of
+  # `needs-public-ip`: browsers dial TURN (udp+tcp) directly. Mirror of
   # `requires: [public-ip]`.
   tags: ["communication", "video", "education", "needs-public-ip"]
   developer: Juliusz Chroboczek
@@ -102,8 +105,8 @@ x-casaos:
       the operator sends an invitation link. Rooms are stored in
       `/DATA/AppData/galene/groups`.
 
-      **Needs a public IP:** audio and video go straight to the server on port 1194
-      (UDP and TCP), which must be reachable from the internet.
+      **Needs a public IP:** audio and video go straight to the server on one port
+      (UDP and TCP, listed in Settings › Ports), which must be reachable from the internet.
     ko_kr: |
       **Galène**는 Go로 작성된 작고 빠른 화상회의 서버로, 대학 강의와 회의에 쓰입니다.
       모든 것이 브라우저에서 동작합니다. 설치할 앱도 없고, 참가자는 계정도 필요 없습니다.
@@ -120,7 +123,7 @@ x-casaos:
       보내기 전에는 아무도 들어올 수 없습니다. 방 설정은 `/DATA/AppData/galene/groups`에
       저장됩니다.
 
-      **공인 IP 필요:** 음성과 영상은 1194 포트(UDP, TCP)로 서버에 직접 연결되므로
+      **공인 IP 필요:** 음성과 영상은 하나의 포트(UDP, TCP, Settings › Ports에 표시)로 서버에 직접 연결되므로
       인터넷에서 이 포트에 닿을 수 있어야 합니다.
     fr_fr: |
       **Galène** est un serveur de visioconférence petit et rapide, écrit en Go, utilisé
@@ -140,7 +143,8 @@ x-casaos:
       Les salles sont stockées dans `/DATA/AppData/galene/groups`.
 
       **Adresse IP publique requise :** l'audio et la vidéo arrivent directement sur le
-      serveur par le port 1194 (UDP et TCP), qui doit être joignable depuis Internet.
+      serveur par un port dédié (UDP et TCP, affiché dans Paramètres › Ports), qui doit être
+      joignable depuis Internet.
   tips:
     before_install: &tips
       en_us: |
@@ -154,8 +158,9 @@ x-casaos:
         types a name and joins without a password, as a presenter, until the link
         expires (the Invite dialog proposes two days). `/revoke` cancels a link.
 
-        **Firewall:** all audio and video go through port **1194, UDP and TCP**. If
-        people can join but see no video, open it in your server provider's firewall.
+        **Firewall:** all audio and video go through one port, **UDP and TCP**, listed
+        in Settings › Ports. If people can join but see no video, open it in your server
+        provider's firewall.
 
         **More rooms:** add JSON files next to `main.json` in
         `/DATA/AppData/galene/groups/` (format in Galène's manual, galene.org).
@@ -173,7 +178,7 @@ x-casaos:
         때까지(초대 창 기본값 2일) 비밀번호 없이 발표자로 들어옵니다. `/revoke`로 링크를
         취소할 수 있습니다.
 
-        **방화벽:** 모든 음성과 영상은 **1194 포트(UDP, TCP)**로 오갑니다. 들어왔는데
+        **방화벽:** 모든 음성과 영상은 **하나의 포트(UDP, TCP)**로 오갑니다(Settings › Ports에 표시). 들어왔는데
         영상이 안 보이면 서버 업체의 방화벽에서 이 포트를 열어 주세요.
 
         **방 추가:** `/DATA/AppData/galene/groups/`에 `main.json` 옆으로 JSON 파일을
@@ -192,7 +197,8 @@ x-casaos:
         présentateur, jusqu'à l'expiration du lien (deux jours proposés par la fenêtre
         d'invitation). `/revoke` annule un lien.
 
-        **Pare-feu :** tout l'audio et la vidéo passent par le port **1194, UDP et TCP**.
+        **Pare-feu :** tout l'audio et la vidéo passent par un seul port, **UDP et TCP**,
+        affiché dans Paramètres › Ports.
         Si l'on entre sans voir de vidéo, ouvrez-le dans le pare-feu de votre hébergeur.
 
         **Autres salles :** ajoutez des fichiers JSON à côté de `main.json` dans
@@ -208,8 +214,15 @@ x-compose-app:
   # setting decides. The first route is the web UI; the tile opens the main room.
   routes:
     - { service: galene, name: galene, upstream-port: 8443, path: /group/main/ }
-  # TURN on 1194/udp+tcp must be dialled from the internet: it carries all media.
+  # TURN (udp+tcp) must be dialled from the internet: it carries all media.
   requires: [public-ip]
+  # That port: any free one, picked by Maison, published by the service's own ports:
+  # entries and passed to -turn.
+  host-ports:
+    GALENE_TURN_PORT:
+      protocol: tcp+udp
+      label:
+        en_us: TURN (audio and video)
   secrets:
     # The operator of the main room (user `admin`, permission `op`).
     GALENE_ADMIN_PASSWORD: password:24

@@ -92,12 +92,17 @@ services:
     # pins, and Kubo's AutoTLS never gets the libp2p.direct certificate that lets
     # browsers connect to it directly. Outbound still works either way, so the app
     # degrades rather than breaks on a PCS with no reachable public address; that is
-    # what the needs-public-ip tag warns about.
+    # what the needs-public-ip tag warns about. Any free port does — peers learn it
+    # from the node itself — so Maison picks one (x-compose-app.host-ports.
+    # KUBO_SWARM_PORT) and seed/init.d/01-configure-node.sh moves the swarm listeners to
+    # it on every start. 4001 is what an older platform that does not pick one uses.
     ports:
-      - 4001:4001/tcp
-      - 4001:4001/udp
+      - "${KUBO_SWARM_PORT:-4001}:${KUBO_SWARM_PORT:-4001}/tcp"
+      - "${KUBO_SWARM_PORT:-4001}:${KUBO_SWARM_PORT:-4001}/udp"
     environment:
       TZ: $TZ
+      # Consumed by seed/init.d/01-configure-node.sh on every start.
+      IPFS_SWARM_PORT: "${KUBO_SWARM_PORT:-4001}"
       # Read at `ipfs init` only, so this shapes the repo the first time and is inert
       # afterwards: Routing.Type=autoclient (the node queries the DHT but does not
       # serve it), ConnMgr 20/40 instead of 600/900, Swarm.RelayService off, flatfs +
@@ -289,7 +294,7 @@ x-casaos:
         you merely visited are cached up to `IPFS_STORAGE_MAX` (20 GB by default) and
         swept hourly. Everything lives in `/DATA/AppData/kubo/`.
 
-        📡 **Port 4001 is published** (TCP and UDP) so other peers can dial this node —
+        📡 **A peer port is published** (TCP and UDP; Maison picks it, see Settings › Ports) so other peers can dial this node —
         that is what lets them fetch what you pin, and what earns the node its
         `libp2p.direct` certificate. On a PCS with no directly reachable public address
         the node still works, it just reaches fewer peers.
@@ -491,11 +496,18 @@ x-compose-app:
     - screenshot-3.png
   # Raw TCP/UDP must be dialled from the internet: hidden on a box behind NAT or the tunnel.
   requires: [public-ip]
+  # The libp2p swarm port: any free one, picked by Maison, published by the backend's
+  # own ports: entries and applied to Addresses.Swarm by the init script.
+  host-ports:
+    KUBO_SWARM_PORT:
+      protocol: tcp+udp
+      label:
+        en_us: IPFS swarm (libp2p)
   architectures:
     - amd64
     - arm64
   tips:
-    en_us: "\U0001F510 **Protected by your server account (single sign-on).** The node's web\ninterface and its control API open with your existing server login. On a\nserver without single sign-on, use the app password Maison shows on first\nopen (also in the tile menu under **Credentials**).\n\n\U0001F517 **Sharing is a second address.** Anything you pin is readable at\n`${ROUTE_KUBO_GATEWAY_URL:-https://kubo-gateway-${APP_DOMAIN}}/ipfs/<cid>`, open to whoever you send the\nlink to — they sign into nothing and install nothing. That address serves\n**only what you have pinned**: every other CID answers 404, so it stays your\nshare link rather than a gateway to the rest of the network.\n\n⚙️ **Two settings to make *Share link* use that address.** The web interface\nstores them in your browser, so set them once, per browser, under *Settings*:\nput `${ROUTE_KUBO_GATEWAY_URL:-https://kubo-gateway-${APP_DOMAIN}}` in **Local HTTP Gateway**, and choose\n**Local gateway, path link** under **Sharing IPFS links**. File previews and the\n*Share link* button then both point at your own server. Left alone, they assume\na gateway on the machine the browser is running on.\n\n\U0001F4CC **Pins are what you keep.** Files you add are pinned and kept forever. Blocks\nyou merely visited are cached up to `IPFS_STORAGE_MAX` (20 GB by default) and\nswept hourly. Everything lives in `/DATA/AppData/kubo/`.\n\n\U0001F4E1 **Port 4001 is published** (TCP and UDP) so other peers can dial this node —\nthat is what lets them fetch what you pin, and what earns the node its\n`libp2p.direct` certificate. On a PCS with no directly reachable public address\nthe node still works, it just reaches fewer peers.\n"
+    en_us: "\U0001F510 **Protected by your server account (single sign-on).** The node's web\ninterface and its control API open with your existing server login. On a\nserver without single sign-on, use the app password Maison shows on first\nopen (also in the tile menu under **Credentials**).\n\n\U0001F517 **Sharing is a second address.** Anything you pin is readable at\n`${ROUTE_KUBO_GATEWAY_URL:-https://kubo-gateway-${APP_DOMAIN}}/ipfs/<cid>`, open to whoever you send the\nlink to — they sign into nothing and install nothing. That address serves\n**only what you have pinned**: every other CID answers 404, so it stays your\nshare link rather than a gateway to the rest of the network.\n\n⚙️ **Two settings to make *Share link* use that address.** The web interface\nstores them in your browser, so set them once, per browser, under *Settings*:\nput `${ROUTE_KUBO_GATEWAY_URL:-https://kubo-gateway-${APP_DOMAIN}}` in **Local HTTP Gateway**, and choose\n**Local gateway, path link** under **Sharing IPFS links**. File previews and the\n*Share link* button then both point at your own server. Left alone, they assume\na gateway on the machine the browser is running on.\n\n\U0001F4CC **Pins are what you keep.** Files you add are pinned and kept forever. Blocks\nyou merely visited are cached up to `IPFS_STORAGE_MAX` (20 GB by default) and\nswept hourly. Everything lives in `/DATA/AppData/kubo/`.\n\n\U0001F4E1 **A peer port is published** (TCP and UDP; Maison picks it, see Settings › Ports) so other peers can dial this node —\nthat is what lets them fetch what you pin, and what earns the node its\n`libp2p.direct` certificate. On a PCS with no directly reachable public address\nthe node still works, it just reaches fewer peers.\n"
   folders:
     # The fs-repo: keys, config, block store, pins. Kubo drops to the container's own
     # uid when started as root, but `user:` above pins it to $PUID:$PGID, so the repo

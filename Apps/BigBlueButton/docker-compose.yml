@@ -355,7 +355,7 @@ services:
       - source: livekit
         target: /etc/livekit.yaml
     ports:
-      - "7882:7882/udp"   # WebRTC media (audio, video, screen sharing), all participants multiplexed on one UDP port
+      - "${BBB_MEDIA_PORT:-7882}:${BBB_MEDIA_PORT:-7882}/udp"   # WebRTC media (audio, video, screen sharing), all participants multiplexed on one UDP port
     depends_on:
       bigbluebutton-redis:
         condition: service_healthy
@@ -365,8 +365,10 @@ services:
         ipv4_address: 10.213.78.20
         aliases: [livekit]
 
-  # TURN relay for participants whose network blocks UDP 7882 (TURN over UDP or TCP 3479).
-  # 3479, not the standard 3478: Nextcloud Talk publishes 3478, and the two must coexist.
+  # TURN relay for participants whose network blocks LiveKit's UDP media port (TURN over
+  # UDP or TCP). Both ports are host ports Maison picks (x-compose-app.host-ports), so
+  # they never collide with Nextcloud Talk's 3478 or another app; 7882 and 3479 are what
+  # an older platform that does not pick them uses.
   # It relays only to LiveKit, inside the app network; every other peer is denied.
   bigbluebutton-coturn:
     image: coturn/coturn:4.19.2-alpine
@@ -389,8 +391,8 @@ services:
     tmpfs:
       - /var/lib/coturn:mode=1777
     ports:
-      - "3479:3479/udp"   # TURN/STUN over UDP, the media fallback for restrictive networks
-      - "3479:3479/tcp"   # TURN over TCP, for networks that block UDP entirely
+      - "${BBB_TURN_PORT:-3479}:${BBB_TURN_PORT:-3479}/udp"   # TURN/STUN over UDP, the media fallback for restrictive networks
+      - "${BBB_TURN_PORT:-3479}:${BBB_TURN_PORT:-3479}/tcp"   # TURN over TCP, for networks that block UDP entirely
     networks:
       - bigbluebutton
 
@@ -720,16 +722,16 @@ configs:
           xsi:schemaLocation="http://www.springframework.org/schema/beans
           http://www.springframework.org/schema/beans/spring-beans-2.5.xsd">
         <bean id="stun1" class="org.bigbluebutton.web.services.turn.StunServer">
-          <constructor-arg index="0" value="stun:{{ .Env.TURN_HOST }}:3479"/>
+          <constructor-arg index="0" value="stun:{{ .Env.TURN_HOST }}:${BBB_TURN_PORT:-3479}"/>
         </bean>
         <bean id="turn0" class="org.bigbluebutton.web.services.turn.TurnServer">
           <constructor-arg index="0" value="{{ .Env.TURN_SECRET }}"/>
-          <constructor-arg index="1" value="turn:{{ .Env.TURN_HOST }}:3479"/>
+          <constructor-arg index="1" value="turn:{{ .Env.TURN_HOST }}:${BBB_TURN_PORT:-3479}"/>
           <constructor-arg index="2" value="86400"/>
         </bean>
         <bean id="turn1" class="org.bigbluebutton.web.services.turn.TurnServer">
           <constructor-arg index="0" value="{{ .Env.TURN_SECRET }}"/>
-          <constructor-arg index="1" value="turn:{{ .Env.TURN_HOST }}:3479?transport=tcp"/>
+          <constructor-arg index="1" value="turn:{{ .Env.TURN_HOST }}:${BBB_TURN_PORT:-3479}?transport=tcp"/>
           <constructor-arg index="2" value="86400"/>
         </bean>
         <bean id="stunTurnService" class="org.bigbluebutton.web.services.turn.StunTurnService">
@@ -798,7 +800,7 @@ configs:
       rtc:
         port_range_start: 0
         port_range_end: 0
-        udp_port: 7882
+        udp_port: ${BBB_MEDIA_PORT:-7882}
         tcp_port: 0
         allow_tcp_fallback: false
         use_external_ip: false
@@ -827,7 +829,7 @@ configs:
   # (the platform holds 443), and relaying only to LiveKit's fixed address.
   turnserver:
     content: |
-      listening-port=3479
+      listening-port=${BBB_TURN_PORT:-3479}
       min-port=32769
       max-port=65535
       log-file=stdout
@@ -863,7 +865,7 @@ x-casaos:
   main: bigbluebutton-router
   store_app_id: bigbluebutton
   category: Chat
-  # `needs-public-ip`: LiveKit publishes 7882/udp and coturn 3479/udp+tcp, which every
+  # `needs-public-ip`: LiveKit publishes a UDP media port and coturn a TURN port, which every
   # participant's browser dials directly. Mirror of `requires: [public-ip]`.
   tags: ["communication", "video", "education", "business", "needs-public-ip"]
   developer: BigBlueButton Inc.
@@ -902,7 +904,8 @@ x-casaos:
       phone dial-in and webhooks are not included.
 
       **Requires a public IP address**: browsers send audio and video directly to your
-      server on UDP 7882 and, as a fallback, TCP/UDP 3479.
+      server on a UDP port and, as a fallback, a TCP/UDP TURN port (both listed in
+      Settings › Ports).
     ko_kr: |
       **BigBlueButton**은 온라인 수업과 회의를 위해 만들어진 오픈소스 화상회의 시스템입니다.
       모두 브라우저로 참여합니다. 앱 설치가 필요 없고, 게스트는 계정도 필요 없습니다.
@@ -922,8 +925,8 @@ x-casaos:
       이 버전은 실시간 회의용입니다. 녹화, 오피스 문서(Word, PowerPoint), 전화 참여,
       웹훅은 포함되지 않습니다.
 
-      **공인 IP 주소가 필요합니다**: 브라우저가 음성과 영상을 서버의 UDP 7882로, 대체 경로로
-      TCP/UDP 3479로 직접 보냅니다.
+      **공인 IP 주소가 필요합니다**: 브라우저가 음성과 영상을 서버의 UDP 포트로, 대체 경로로
+      TCP/UDP TURN 포트로 직접 보냅니다(둘 다 Settings › Ports에 표시).
     fr_fr: |
       **BigBlueButton** est un système de visioconférence open source conçu pour les cours
       et les réunions en ligne. Tout le monde rejoint depuis le navigateur : aucune
@@ -945,7 +948,8 @@ x-casaos:
       bureautiques (Word, PowerPoint), l'accès par téléphone et les webhooks ne sont pas inclus.
 
       **Nécessite une adresse IP publique** : les navigateurs envoient l'audio et la vidéo
-      directement à votre serveur sur UDP 7882 et, en secours, TCP/UDP 3479.
+      directement à votre serveur sur un port UDP et, en secours, un port TURN TCP/UDP
+      (tous deux affichés dans Paramètres › Ports).
     es_es: |
       **BigBlueButton** es un sistema de videoconferencia de código abierto pensado para
       clases y reuniones en línea. Todos se unen desde el navegador: sin aplicaciones que
@@ -967,7 +971,8 @@ x-casaos:
       (Word, PowerPoint), acceso telefónico ni webhooks.
 
       **Requiere una dirección IP pública**: los navegadores envían el audio y el vídeo
-      directamente a tu servidor por UDP 7882 y, como alternativa, TCP/UDP 3479.
+      directamente a tu servidor por un puerto UDP y, como alternativa, un puerto TURN
+      TCP/UDP (ambos en Settings › Ports).
     zh_cn: |
       **BigBlueButton** 是一个为在线课堂和会议打造的开源网络会议系统。所有人都通过浏览器
       加入：无需安装应用，访客也无需账户。
@@ -985,13 +990,14 @@ x-casaos:
 
       此版本用于实时会议，不包含录制、Office 文档（Word、PowerPoint）、电话拨入和 Webhook。
 
-      **需要公网 IP 地址**：浏览器会将音视频直接发送到服务器的 UDP 7882 端口，备用路径为
-      TCP/UDP 3479。
+      **需要公网 IP 地址**：浏览器会将音视频直接发送到服务器的一个 UDP 端口，备用路径为
+      一个 TCP/UDP TURN 端口（均列于 设置 › 端口）。
   tips:
     before_install: &tips
       en_us: |
-        **Requirements.** This app needs the server's **public IP address**, with **UDP 7882**
-        and **TCP + UDP 3479** reachable from the internet (open them in your provider's
+        **Requirements.** This app needs the server's **public IP address**, with its **media
+        port (UDP)** and **TURN port (TCP + UDP)** — both picked by Maison and listed in
+        Settings › Ports — reachable from the internet (open them in your provider's
         firewall if it has one). Recommended: **4 vCPU and 8 GB of RAM**. The first start
         takes a few minutes.
 
@@ -1012,8 +1018,8 @@ x-casaos:
         gateway. Recording, office documents (present PDF or images instead), phone dial-in
         and webhooks are not included.
       ko_kr: |
-        **요구 사항.** 이 앱은 서버의 **공인 IP 주소**가 필요하며, 인터넷에서 **UDP 7882**와
-        **TCP + UDP 3479**에 접근할 수 있어야 합니다 (호스팅 업체 방화벽이 있다면 열어 주세요).
+        **요구 사항.** 이 앱은 서버의 **공인 IP 주소**가 필요하며, 인터넷에서 **미디어 포트(UDP)**와
+        **TURN 포트(TCP + UDP)**에 접근할 수 있어야 합니다(둘 다 Settings › Ports에 표시) (호스팅 업체 방화벽이 있다면 열어 주세요).
         권장 사양은 **vCPU 4개, RAM 8GB**입니다. 첫 시작은 몇 분 걸립니다.
 
         **첫 로그인.** 앱을 열고 **Sign In**을 누르세요. 관리자 이메일과 비밀번호는 타일 메뉴의
@@ -1031,7 +1037,8 @@ x-casaos:
         오피스 문서(PDF나 이미지로 발표하세요), 전화 참여, 웹훅은 포함되지 않습니다.
       fr_fr: |
         **Prérequis.** Cette application a besoin de l'**adresse IP publique** du serveur, avec
-        **UDP 7882** et **TCP + UDP 3479** accessibles depuis Internet (ouvrez-les dans le
+        son **port média (UDP)** et son **port TURN (TCP + UDP)** — choisis par Maison et
+        affichés dans Paramètres › Ports — accessibles depuis Internet (ouvrez-les dans le
         pare-feu de votre hébergeur s'il en a un). Recommandé : **4 vCPU et 8 Go de RAM**. Le
         premier démarrage prend quelques minutes.
 
@@ -1054,7 +1061,8 @@ x-casaos:
         ne sont pas inclus.
       es_es: |
         **Requisitos.** Esta app necesita la **dirección IP pública** del servidor, con
-        **UDP 7882** y **TCP + UDP 3479** accesibles desde Internet (ábrelos en el cortafuegos
+        su **puerto de medios (UDP)** y su **puerto TURN (TCP + UDP)** — elegidos por Maison
+        y listados en Settings › Ports — accesibles desde Internet (ábrelos en el cortafuegos
         de tu proveedor si tiene uno). Recomendado: **4 vCPU y 8 GB de RAM**. El primer
         arranque tarda unos minutos.
 
@@ -1075,8 +1083,8 @@ x-casaos:
         web compartida del servidor. No incluye grabación, documentos de oficina (presenta PDF
         o imágenes), acceso telefónico ni webhooks.
       zh_cn: |
-        **要求。** 本应用需要服务器的**公网 IP 地址**，并且互联网可以访问 **UDP 7882** 和
-        **TCP + UDP 3479**（如果服务商有防火墙，请开放这些端口）。推荐配置：**4 个 vCPU、
+        **要求。** 本应用需要服务器的**公网 IP 地址**，并且互联网可以访问其**媒体端口（UDP）**和
+        **TURN 端口（TCP + UDP）**（均由 Maison 选择，列于 设置 › 端口；如果服务商有防火墙，请开放这些端口）。推荐配置：**4 个 vCPU、
         8 GB 内存**。首次启动需要几分钟。
 
         **首次登录。** 打开应用并点击 **Sign In**。管理员邮箱和密码在磁贴菜单的
@@ -1102,8 +1110,20 @@ x-compose-app:
   # setting decides. The first route is the web UI.
   routes:
     - { service: bigbluebutton-router, name: bigbluebutton, upstream-port: 80 }
-  # LiveKit (7882/udp) and coturn (3479/udp+tcp) must be dialled from the internet.
+  # LiveKit (udp) and coturn (udp+tcp) must be dialled from the internet.
   requires: [public-ip]
+  # Those two ports: any free ones, picked by Maison and kept. Published by the
+  # services' own ports: entries, and handed to LiveKit (rtc.udp_port), coturn
+  # (listening-port) and bbb-web's STUN/TURN list, so nothing depends on their numbers.
+  host-ports:
+    BBB_MEDIA_PORT:
+      protocol: udp
+      label:
+        en_us: WebRTC media (LiveKit)
+    BBB_TURN_PORT:
+      protocol: tcp+udp
+      label:
+        en_us: TURN relay (coturn)
   resources:
     recommended: { cpu: 4, memory: 8G }
   secrets:

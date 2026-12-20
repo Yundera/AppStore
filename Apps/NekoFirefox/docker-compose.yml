@@ -26,10 +26,12 @@ services:
       NEKO_MEMBER_MULTIUSER_USER_PASSWORD: "${NEKO_USER_PASSWORD}"
       # Behind the platform's proxy: trust its X-Forwarded-* headers.
       NEKO_SERVER_PROXY: "true"
-      # WebRTC media: all peers multiplexed on one UDP port (and one TCP port for
-      # networks that block UDP), both published below.
-      NEKO_WEBRTC_UDPMUX: "52000"
-      NEKO_WEBRTC_TCPMUX: "52000"
+      # WebRTC media: all peers multiplexed on one UDP port (and the same TCP port for
+      # networks that block UDP), both published below. Any free port does: Maison
+      # picks one (x-compose-app.host-ports.NEKO_MEDIA_PORT); 52000 is what an older
+      # platform that does not pick one uses.
+      NEKO_WEBRTC_UDPMUX: "${NEKO_MEDIA_PORT:-52000}"
+      NEKO_WEBRTC_TCPMUX: "${NEKO_MEDIA_PORT:-52000}"
       NEKO_WEBRTC_ICELITE: "true"
       # The address browsers dial for the media. Maison provides the box's public IPv4;
       # when it is empty, neko looks its public address up itself.
@@ -43,8 +45,8 @@ services:
     expose:
       - 8080
     ports:
-      - "52000:52000/udp"   # WebRTC media (video, audio, input), all viewers multiplexed on one UDP port
-      - "52000:52000/tcp"   # WebRTC media over ICE-TCP, for viewers whose network blocks UDP (not HTTP)
+      - "${NEKO_MEDIA_PORT:-52000}:${NEKO_MEDIA_PORT:-52000}/udp"   # WebRTC media (video, audio, input), all viewers multiplexed on one UDP port
+      - "${NEKO_MEDIA_PORT:-52000}:${NEKO_MEDIA_PORT:-52000}/tcp"   # WebRTC media over ICE-TCP, for viewers whose network blocks UDP (not HTTP)
     # Firefox crashes tabs with Docker's 64M default /dev/shm.
     shm_size: "2gb"
     cpu_shares: 80
@@ -74,7 +76,7 @@ x-compose-app:
 
       Your Firefox profile (bookmarks, history, cookies, add-ons) and the files you download are kept in the app folder and survive restarts, updates and reinstalls.
 
-      The video stream reaches your browser directly on port 52000 (UDP, and TCP as a fallback), which this app publishes on your server, so it needs a server with a public IP address. Signing in takes a display name of your choice and the admin or viewer password Maison generates for the app.
+      The video stream reaches your browser directly on a media port of its own (UDP, and TCP as a fallback), which this app publishes on your server, so it needs a server with a public IP address. Signing in takes a display name of your choice and the admin or viewer password Maison generates for the app.
   developer: m1k1o
   category: Utilities
   icon: icon.png
@@ -85,6 +87,13 @@ x-compose-app:
     - arm64
   # The media port must be dialled from the internet by every viewer's browser.
   requires: [public-ip]
+  # That port: any free one, picked by Maison, published by the service's own
+  # ports: entries and handed to neko as NEKO_WEBRTC_UDPMUX / TCPMUX.
+  host-ports:
+    NEKO_MEDIA_PORT:
+      protocol: tcp+udp
+      label:
+        en_us: WebRTC media
   # 3G browser limit plus room for the OS; CPU-bound because every frame is encoded
   # on the server.
   resources:
@@ -95,7 +104,7 @@ x-compose-app:
 
       Click the video to take control of the browser, or use the keyboard icon under the video. Files Firefox downloads are kept in the app folder, `AppData/nekofirefox/downloads`.
 
-      The video needs port 52000 (UDP, or TCP as a fallback) to be reachable from the viewer's network. If the page loads but the video stays black, check that this port is open in your server's firewall.
+      The video needs the app's media port (UDP, or TCP as a fallback) to be reachable from the viewer's network. Maison picks it and lists it in Settings › Ports. If the page loads but the video stays black, check that this port is open in your server's firewall.
   routes:
     - { service: nekofirefox, name: nekofirefox, upstream-port: 8080 }
   secrets:
@@ -143,11 +152,11 @@ x-casaos:
 
       Your Firefox profile (bookmarks, history, cookies, add-ons) and the files you download are kept in the app folder and survive restarts, updates and reinstalls.
 
-      The video stream reaches your browser directly on port 52000 (UDP, and TCP as a fallback), which this app publishes on your server, so it needs a server with a public IP address. Signing in takes a display name of your choice and the admin or viewer password Maison generates for the app.
+      The video stream reaches your browser directly on a media port of its own (UDP, and TCP as a fallback), which this app publishes on your server, so it needs a server with a public IP address. Signing in takes a display name of your choice and the admin or viewer password Maison generates for the app.
   developer: m1k1o
   author: Yundera
   category: Utilities
-  # `needs-public-ip`: the WebRTC media port 52000 is dialled directly by every
+  # `needs-public-ip`: the WebRTC media port is dialled directly by every
   # viewer's browser. Mirror of `requires: [public-ip]`.
   tags: ["browser", "webrtc", "needs-public-ip"]
   icon: icon.png
@@ -163,4 +172,4 @@ x-casaos:
 
         Click the video to take control of the browser, or use the keyboard icon under the video. Files Firefox downloads are kept in the app folder, `AppData/nekofirefox/downloads`.
 
-        The video needs port 52000 (UDP, or TCP as a fallback) to be reachable from the viewer's network. If the page loads but the video stays black, check that this port is open in your server's firewall.
+        The video needs the app's media port (UDP, or TCP as a fallback) to be reachable from the viewer's network. Maison picks it and lists it in Settings › Ports. If the page loads but the video stays black, check that this port is open in your server's firewall.

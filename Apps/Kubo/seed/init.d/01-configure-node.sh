@@ -75,3 +75,13 @@ fi
 if [ -n "$IPFS_STORAGE_MAX" ]; then
   ipfs config Datastore.StorageMax "$IPFS_STORAGE_MAX"
 fi
+
+# The swarm port: the host port Maison picked for this app (IPFS_SWARM_PORT), on every
+# listener the node has. Only the port numbers of the configured addresses change, so
+# the transports this Kubo version enables (TCP, QUIC, WebTransport, WebRTC-direct, on
+# IPv4 and IPv6) stay as it defines them. Re-applied on every start because the port can
+# move (an operator pin in the app's .env, or a conflict Maison resolved).
+if [ -n "$IPFS_SWARM_PORT" ]; then
+  swarm=$(ipfs config Addresses.Swarm | tr -d '\n' | sed -E "s#/(tcp|udp)/[0-9]+#/\\1/$IPFS_SWARM_PORT#g")
+  ipfs config --json Addresses.Swarm "$swarm"
+fi
