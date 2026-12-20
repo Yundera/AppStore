@@ -53,7 +53,7 @@ services:
   # default-deny gate. See rationale.md. Holds no libp2p identity of its own —
   # it brokers to the peers below.
   metalisten-app:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-listen:1.13.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-listen:1.14.1
     container_name: metalisten-app
     hostname: metalisten-app
     restart: unless-stopped
@@ -278,7 +278,7 @@ services:
   # records. Shares the hull's /data (tmp/ → cache/ promote is one rename).
   # The listener (4240) is not published, so peers are dialled outbound only.
   metalisten-share-torrent:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.5
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.11
     container_name: metalisten-share-torrent
     hostname: metalisten-share-torrent
     restart: unless-stopped

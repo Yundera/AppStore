@@ -294,7 +294,7 @@ services:
   # hull's /data (tmp/ → cache/ promote is one rename). The listener (4240) is
   # not published, so peers are dialled outbound only.
   metawatch-share-torrent:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.5
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-transport-torrent:1.4.11
     container_name: metawatch-share-torrent
     hostname: metawatch-share-torrent
     restart: unless-stopped
