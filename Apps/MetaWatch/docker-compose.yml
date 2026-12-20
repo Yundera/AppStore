@@ -55,7 +55,7 @@ services:
   # an SSO page the TV has to clear first. See rationale.md. Holds no libp2p
   # identity of its own — it brokers to the peers below.
   metawatch-app:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.12.2
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-watch:1.12.5
     container_name: metawatch-app
     hostname: metawatch-app
     restart: unless-stopped
