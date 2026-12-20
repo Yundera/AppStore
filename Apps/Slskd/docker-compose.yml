@@ -1,0 +1,298 @@
+name: slskd
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── AppShield SSO gate ─────────────────────────────────────────────
+  # The only routed service. slskd's own web login is turned off below, so this
+  # gate is the app's login: the box's single sign-on, or the app password where
+  # the box has none.
+  slskd:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: slskd
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: slskd
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "slskd-backend"
+      BACKEND_PORT: "5030"
+      LISTEN_PORT: "80"
+      # SSO: this app's own OIDC client, registered by Maison from x-compose-app.oidc
+      # and written into the app's .env. Empty on a box without SSO, where the gate
+      # protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+      # No ALLOWED_PATHS: nothing in slskd is meant to be reachable without a session.
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/slskd/gate:/data
+    depends_on:
+      - slskd-backend
+    networks:
+      - pcs
+      - slskd-net
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # ── slskd daemon + web UI (protected) ──────────────────────────────
+  # Not routed and on the app's own network only: the web UI (HTTP :5030) is
+  # reachable solely through the gate above.
+  slskd-backend:
+    image: slskd/slskd:0.26.2
+    container_name: slskd-backend
+    user: $PUID:$PGID
+    restart: unless-stopped
+    expose:
+      - 5030
+    environment:
+      TZ: $TZ
+      SLSKD_HTTP_PORT: "5030"
+      # The gate terminates nothing itself; the platform proxy in front does TLS.
+      SLSKD_NO_HTTPS: "true"
+      # slskd's own web login (default slskd/slskd) is off: the gate is the login,
+      # and the backend is reachable only from it (slskd-net).
+      SLSKD_NO_AUTH: "true"
+      # Lets the web UI edit slskd.yml (System › Options), which is how a user adds
+      # shares, sets speed limits or changes any other setting without a shell.
+      SLSKD_REMOTE_CONFIGURATION: "true"
+      # The Soulseek peer port (incoming connections from other users). Read on
+      # every start, so a port Maison moves is the one slskd listens on. Without a
+      # published port slskd still works, in passive mode.
+      SLSKD_SLSK_LISTEN_PORT: "${SLSK_PORT:-50300}"
+      # The Soulseek network account (x-compose-app.inputs). Environment values win
+      # over slskd.yml, and are read on every start.
+      SLSKD_SLSK_USERNAME: "${SOULSEEK_USERNAME:-}"
+      SLSKD_SLSK_PASSWORD: "${SOULSEEK_PASSWORD:-}"
+      # slskd refuses to start on a missing directory and never creates one: both
+      # are declared under x-compose-app.folders.
+      SLSKD_DOWNLOADS_DIR: /downloads
+      SLSKD_INCOMPLETE_DIR: /downloads/.incomplete
+      # Nothing is shared as shipped. The music library is mounted read-only at
+      # /music so the user can share it (or a folder of it) from System › Options.
+    volumes:
+      # slskd.yml, its databases (transfers, searches, share cache) and logs.
+      - ${DATA_ROOT:-/DATA}/AppData/slskd/app:/app
+      - ${DATA_ROOT:-/DATA}/Downloads/slskd:/downloads
+      - ${DATA_ROOT:-/DATA}/Media/Music:/music:ro
+    networks:
+      - slskd-net
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  slskd-net:
+    name: slskd-net
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: slskd
+  webui_port: 80
+  architectures:
+    - amd64
+    - arm64
+  category: Downloader
+  tags: ["music", "files", "personal"]
+  developer: slskd
+  icon: icon.png
+  thumbnail: thumbnail.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  index: /
+  title:
+    en_us: slskd (Soulseek)
+  tagline:
+    en_us: Search and download music from the Soulseek peer-to-peer network, from your browser.
+    fr_fr: Cherchez et téléchargez de la musique sur le réseau pair-à-pair Soulseek, depuis votre navigateur.
+    es_es: Busca y descarga música de la red entre pares Soulseek, desde tu navegador.
+    zh_cn: 在浏览器中搜索并下载 Soulseek 点对点网络上的音乐。
+    ko_kr: 브라우저에서 Soulseek P2P 네트워크의 음악을 검색하고 다운로드하세요.
+  description:
+    en_us: slskd is a modern client for Soulseek, the long-running peer-to-peer network known for rare music and lossless albums. Search other users' shared folders, browse their libraries, queue downloads, chat and join rooms, all from a web interface. Downloads land in /DATA/Downloads/slskd. Your music library (/DATA/Media/Music) is mounted read-only and is not shared unless you choose to share it. You need a Soulseek account; there is no sign-up form, the username and password you enter at install create it on first login.
+    fr_fr: slskd est un client moderne pour Soulseek, le réseau pair-à-pair historique connu pour sa musique rare et ses albums sans perte. Cherchez dans les dossiers partagés des autres utilisateurs, parcourez leurs bibliothèques, mettez des téléchargements en file, discutez et rejoignez des salons, depuis une interface web. Les téléchargements arrivent dans /DATA/Downloads/slskd. Votre bibliothèque musicale (/DATA/Media/Music) est montée en lecture seule et n'est partagée que si vous le décidez. Un compte Soulseek est nécessaire ; il n'y a pas de formulaire d'inscription, le nom et le mot de passe saisis à l'installation le créent à la première connexion.
+    es_es: slskd es un cliente moderno para Soulseek, la veterana red entre pares conocida por su música rara y álbumes sin pérdida. Busca en las carpetas compartidas de otros usuarios, explora sus bibliotecas, pon descargas en cola, chatea y únete a salas, todo desde una interfaz web. Las descargas llegan a /DATA/Downloads/slskd. Tu biblioteca musical (/DATA/Media/Music) se monta en solo lectura y no se comparte a menos que lo decidas. Necesitas una cuenta de Soulseek; no hay formulario de registro, el usuario y la contraseña que introduces al instalar la crean en el primer inicio de sesión.
+    zh_cn: slskd 是 Soulseek 的现代客户端。Soulseek 是一个历史悠久的点对点网络，以稀有音乐和无损专辑著称。您可以在网页界面中搜索其他用户的共享文件夹、浏览他们的音乐库、排队下载、聊天和加入房间。下载内容保存在 /DATA/Downloads/slskd。您的音乐库（/DATA/Media/Music）以只读方式挂载，除非您主动选择，否则不会共享。需要一个 Soulseek 账号；没有注册表单，安装时填写的用户名和密码会在首次登录时自动创建账号。
+    ko_kr: slskd는 희귀 음악과 무손실 앨범으로 유명한 오래된 P2P 네트워크 Soulseek의 최신 클라이언트입니다. 다른 사용자의 공유 폴더를 검색하고, 라이브러리를 둘러보고, 다운로드를 대기열에 넣고, 채팅하고 대화방에 참여하는 모든 것을 웹 인터페이스에서 할 수 있습니다. 다운로드는 /DATA/Downloads/slskd에 저장됩니다. 음악 라이브러리(/DATA/Media/Music)는 읽기 전용으로 마운트되며 직접 선택하지 않는 한 공유되지 않습니다. Soulseek 계정이 필요합니다. 가입 양식은 없으며, 설치할 때 입력한 사용자 이름과 비밀번호로 첫 로그인 시 계정이 만들어집니다.
+  tips:
+    before_install:
+      en_us: |
+        🎵 **Your Soulseek account.** Soulseek has no sign-up page: pick a username
+        and a password at install and the account is created the first time slskd
+        logs in. If the name is already taken by someone else, the login fails with
+        an invalid-password error: choose another name in the app's settings.
+
+        🔐 **Protected by your server account (single sign-on).** The slskd web
+        interface sits behind the SSO gate, so your server login is the only one you
+        need. On a server without single sign-on, use the app password Maison shows
+        on first open (also in the tile menu under **Credentials**).
+
+        📂 **Downloads** land in `/DATA/Downloads/slskd`. Settings and history live in
+        `/DATA/AppData/slskd/`.
+
+        🤝 **Sharing.** Nothing is shared as installed. Many Soulseek users decline
+        to upload to someone who shares nothing, so sharing helps your downloads.
+        Your music library is mounted read-only at `/music`: to share it, open
+        **System › Options**, click **Edit**, replace the commented `# shares:` block
+        with `shares: { directories: [/music] }` (or a subfolder such as
+        `/music/Albums`), save, then **Rescan Shares** on the **System › Shares** tab.
+        Shared folders are visible to every Soulseek user.
+
+        📡 **Incoming peers.** On a server with a public IP address, Maison opens a
+        peer port for slskd (listed in Settings › Ports) so other users can connect
+        to you. Without it slskd still works, in passive mode.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every address
+  # of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET
+  # into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  version: "0.26.2"
+  routes:
+    - { service: slskd, name: slskd, upstream-port: 80 }
+  # The Soulseek peer port. Optional: picked and published (on the backend, which
+  # listens on it via SLSKD_SLSK_LISTEN_PORT) only on a server with a public IP
+  # address; elsewhere slskd works in passive mode.
+  host-ports:
+    SLSK_PORT:
+      protocol: tcp
+      service: slskd-backend
+      optional: true
+      label:
+        en_us: Soulseek peers
+  # The Soulseek network account. There is no sign-up: the server creates the
+  # account on the first login with an unused name.
+  accounts:
+    - provider: Soulseek
+      url: https://www.slsknet.org/
+  inputs:
+    - env: SOULSEEK_USERNAME
+      label:
+        en_us: Soulseek username
+      description:
+        en_us: Your Soulseek name. New to Soulseek? Pick any unused name; the account is created on first login.
+      required: true
+    - env: SOULSEEK_PASSWORD
+      label:
+        en_us: Soulseek password
+      description:
+        en_us: The password of that Soulseek account (or the one to create it with).
+      secret: true
+      required: true
+  id: slskd
+  title:
+    en_us: slskd (Soulseek)
+  tagline:
+    en_us: Search and download music from the Soulseek peer-to-peer network, from your browser.
+    fr_fr: Cherchez et téléchargez de la musique sur le réseau pair-à-pair Soulseek, depuis votre navigateur.
+    es_es: Busca y descarga música de la red entre pares Soulseek, desde tu navegador.
+    zh_cn: 在浏览器中搜索并下载 Soulseek 点对点网络上的音乐。
+    ko_kr: 브라우저에서 Soulseek P2P 네트워크의 음악을 검색하고 다운로드하세요.
+  description:
+    en_us: slskd is a modern client for Soulseek, the long-running peer-to-peer network known for rare music and lossless albums. Search other users' shared folders, browse their libraries, queue downloads, chat and join rooms, all from a web interface. Downloads land in /DATA/Downloads/slskd. Your music library (/DATA/Media/Music) is mounted read-only and is not shared unless you choose to share it. You need a Soulseek account; there is no sign-up form, the username and password you enter at install create it on first login.
+    fr_fr: slskd est un client moderne pour Soulseek, le réseau pair-à-pair historique connu pour sa musique rare et ses albums sans perte. Cherchez dans les dossiers partagés des autres utilisateurs, parcourez leurs bibliothèques, mettez des téléchargements en file, discutez et rejoignez des salons, depuis une interface web. Les téléchargements arrivent dans /DATA/Downloads/slskd. Votre bibliothèque musicale (/DATA/Media/Music) est montée en lecture seule et n'est partagée que si vous le décidez. Un compte Soulseek est nécessaire ; il n'y a pas de formulaire d'inscription, le nom et le mot de passe saisis à l'installation le créent à la première connexion.
+    es_es: slskd es un cliente moderno para Soulseek, la veterana red entre pares conocida por su música rara y álbumes sin pérdida. Busca en las carpetas compartidas de otros usuarios, explora sus bibliotecas, pon descargas en cola, chatea y únete a salas, todo desde una interfaz web. Las descargas llegan a /DATA/Downloads/slskd. Tu biblioteca musical (/DATA/Media/Music) se monta en solo lectura y no se comparte a menos que lo decidas. Necesitas una cuenta de Soulseek; no hay formulario de registro, el usuario y la contraseña que introduces al instalar la crean en el primer inicio de sesión.
+    zh_cn: slskd 是 Soulseek 的现代客户端。Soulseek 是一个历史悠久的点对点网络，以稀有音乐和无损专辑著称。您可以在网页界面中搜索其他用户的共享文件夹、浏览他们的音乐库、排队下载、聊天和加入房间。下载内容保存在 /DATA/Downloads/slskd。您的音乐库（/DATA/Media/Music）以只读方式挂载，除非您主动选择，否则不会共享。需要一个 Soulseek 账号；没有注册表单，安装时填写的用户名和密码会在首次登录时自动创建账号。
+    ko_kr: slskd는 희귀 음악과 무손실 앨범으로 유명한 오래된 P2P 네트워크 Soulseek의 최신 클라이언트입니다. 다른 사용자의 공유 폴더를 검색하고, 라이브러리를 둘러보고, 다운로드를 대기열에 넣고, 채팅하고 대화방에 참여하는 모든 것을 웹 인터페이스에서 할 수 있습니다. 다운로드는 /DATA/Downloads/slskd에 저장됩니다. 음악 라이브러리(/DATA/Media/Music)는 읽기 전용으로 마운트되며 직접 선택하지 않는 한 공유되지 않습니다. Soulseek 계정이 필요합니다. 가입 양식은 없으며, 설치할 때 입력한 사용자 이름과 비밀번호로 첫 로그인 시 계정이 만들어집니다.
+  developer: slskd
+  category: Downloader
+  icon: icon.png
+  thumbnail: thumbnail.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🎵 **Your Soulseek account.** Soulseek has no sign-up page: pick a username
+      and a password at install and the account is created the first time slskd
+      logs in. If the name is already taken by someone else, the login fails with
+      an invalid-password error: choose another name in the app's settings.
+
+      🔐 **Protected by your server account (single sign-on).** The slskd web
+      interface sits behind the SSO gate, so your server login is the only one you
+      need. On a server without single sign-on, use the app password Maison shows
+      on first open (also in the tile menu under **Credentials**).
+
+      📂 **Downloads** land in `/DATA/Downloads/slskd`. Settings and history live in
+      `/DATA/AppData/slskd/`.
+
+      🤝 **Sharing.** Nothing is shared as installed. Many Soulseek users decline
+      to upload to someone who shares nothing, so sharing helps your downloads.
+      Your music library is mounted read-only at `/music`: to share it, open
+      **System › Options**, click **Edit**, replace the commented `# shares:` block
+      with `shares: { directories: [/music] }` (or a subfolder such as
+      `/music/Albums`), save, then **Rescan Shares** on the **System › Shares** tab.
+      Shared folders are visible to every Soulseek user.
+
+      📡 **Incoming peers.** On a server with a public IP address, Maison opens a
+      peer port for slskd (listed in Settings › Ports) so other users can connect
+      to you. Without it slskd still works, in passive mode.
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates and chowns before every `up`. slskd runs as
+  # $PUID:$PGID and refuses to start on a missing downloads or incomplete dir.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/slskd/app
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Downloads/slskd
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Downloads/slskd/.incomplete
+      user: $PUID
+      group: $PGID
+    # Mounted read-only; declared so Docker does not create it as root on a box
+    # that has no music folder yet.
+    - path: /DATA/Media/Music
+      user: $PUID
+      group: $PGID
