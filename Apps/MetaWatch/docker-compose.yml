@@ -88,6 +88,10 @@ services:
       # one sign-in covers every app of the box.
       META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-app.key"
+      # Optional: a MyAnimeList API Client ID (myanimelist.net/apiconfig) for the
+      # MAL score pill on anime title pages. Empty → MAL scores come from Jikan,
+      # a free mirror that is often down. AniList needs no key.
+      META_WATCH_MAL_CLIENT_ID: "${META_WATCH_MAL_CLIENT_ID:-}"
       TZ: "$TZ"
     depends_on:
       metawatch-search:
@@ -589,6 +593,13 @@ x-casaos:
           `/DATA/AppData/metawatch/share-data`. It grows with what you watch;
           budget accordingly and clear it if space gets tight.
 
+        **Anime scores (optional).** Anime title pages show the AniList score
+        out of the box. For the MyAnimeList score too, create a free MAL API
+        client (myanimelist.net/apiconfig, App Type *other*), put its **Client
+        ID** (never the secret) in `META_WATCH_MAL_CLIENT_ID` (the box's `.env`
+        or a `docker-compose.override.yml`), and restart `metawatch-app`. Without
+        it MAL scores come from Jikan, a free mirror that is often down.
+
         **An empty wall on a fresh install is normal.** MetaWatch is a client:
         until it discovers gateways on the network that publish records, there
         is nothing to show. Give it a few minutes after first start.
@@ -734,6 +745,13 @@ x-compose-app:
       - Everything the app fetches is cached in
         `/DATA/AppData/metawatch/share-data`. It grows with what you watch;
         budget accordingly and clear it if space gets tight.
+
+      **Anime scores (optional).** Anime title pages show the AniList score
+      out of the box. For the MyAnimeList score too, create a free MAL API
+      client (myanimelist.net/apiconfig, App Type *other*), put its **Client
+      ID** (never the secret) in `META_WATCH_MAL_CLIENT_ID` (the box's `.env`
+      or a `docker-compose.override.yml`), and restart `metawatch-app`. Without
+      it MAL scores come from Jikan, a free mirror that is often down.
 
       **An empty wall on a fresh install is normal.** MetaWatch is a client:
       until it discovers gateways on the network that publish records, there
