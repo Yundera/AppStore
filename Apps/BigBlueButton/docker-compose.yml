@@ -165,10 +165,24 @@ services:
       SHARED_SECRET: ${BBB_SHARED_SECRET}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     configs:
+      # The entrypoint (USER bigbluebutton) copies this template to bbb-apps-akka.conf on
+      # every start, and `cp` gives the copy the template's mode. At compose's default
+      # 0444 the copy is read-only, so any second start of the container (a restart after
+      # a slow first boot, Stop/Start, a reboot) fails to overwrite it and loops.
       - source: bbb-apps-akka
         target: /etc/bigbluebutton/bbb-apps-akka.conf.tmpl
+        mode: 0644
       - source: bbb-html5
         target: /etc/bigbluebutton/bbb-html5.yml
+    # Ready once its HTTP API (8901, which Hasura's auth hook and bbb-web rely on)
+    # answers: any HTTP reply counts. The JVM takes a while on a busy box, and Greenlight
+    # waits for this so the first meeting is not started against a half-booted backend.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -so /dev/null http://127.0.0.1:8901/healthz || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 3m
     depends_on:
       bigbluebutton-redis:
         condition: service_healthy
@@ -481,10 +495,19 @@ services:
       SMTP_TLS: "false"
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/greenlight/storage/:/usr/src/app/storage/
+    # Greenlight is what the user opens, so it starts only once the meeting backend
+    # answers: bbb-web (the API it calls), akka-apps (the meeting state) and Hasura (the
+    # client's GraphQL). Otherwise the first Start Meeting after install can time out.
     depends_on:
       bigbluebutton-postgres:
         condition: service_healthy
       bigbluebutton-redis:
+        condition: service_healthy
+      bigbluebutton-web:
+        condition: service_healthy
+      bigbluebutton-akka:
+        condition: service_healthy
+      bigbluebutton-graphql-server:
         condition: service_healthy
     networks:
       # On pcs only to reach the box's mail relay (smtp); the router is the way in.
