@@ -84,7 +84,7 @@ services:
     logging: *logging
 
   appwrite-api:
-    image: appwrite/appwrite:2.8.1
+    image: appwrite/appwrite:2.8.2
     container_name: appwrite-api
     restart: unless-stopped
     # Runs as the image's root user, writing only to its own app folder.
@@ -117,7 +117,7 @@ services:
       - 3000
     environment:
       VITE_CONSOLE_PROFILE: self-hosted
-      VITE_APPWRITE_VERSION: 2.8.1
+      VITE_APPWRITE_VERSION: 2.8.2
       APPWRITE_ENDPOINT_SAME_ORIGIN: "true"
     deploy:
       resources:
@@ -127,7 +127,7 @@ services:
     logging: *logging
 
   appwrite-realtime:
-    image: appwrite/appwrite:2.8.1
+    image: appwrite/appwrite:2.8.2
     container_name: appwrite-realtime
     entrypoint: realtime
     restart: unless-stopped
@@ -148,7 +148,7 @@ services:
 
   # Runs the PHP queues (databases, deletes, audits, messaging, migrations...).
   appwrite-worker:
-    image: appwrite/appwrite:2.8.1
+    image: appwrite/appwrite:2.8.2
     container_name: appwrite-worker
     entrypoint: worker
     restart: unless-stopped
@@ -167,14 +167,14 @@ services:
     logging: *logging
 
   appwrite-worker-mails:
-    image: appwrite/appwrite:2.8.1-worker-mails
+    image: appwrite/appwrite:2.8.2-worker-mails
     container_name: appwrite-worker-mails
     restart: unless-stopped
     networks:
       - appwrite-internal
     environment:
       _APP_ENV: production
-      _APP_VERSION: 2.8.1
+      _APP_VERSION: 2.8.2
       _APP_CONSOLE_DOMAIN: ${APP_HOST:-appwrite-${APP_DOMAIN}}
       _APP_OPTIONS_FORCE_HTTPS: disabled
       _APP_REDIS_HOST: appwrite-redis
@@ -190,7 +190,7 @@ services:
     logging: *logging
 
   appwrite-task-scheduler:
-    image: appwrite/appwrite:2.8.1
+    image: appwrite/appwrite:2.8.2
     container_name: appwrite-task-scheduler
     entrypoint: schedule
     restart: unless-stopped
@@ -208,7 +208,7 @@ services:
     logging: *logging
 
   appwrite-task-maintenance:
-    image: appwrite/appwrite:2.8.1
+    image: appwrite/appwrite:2.8.2
     container_name: appwrite-task-maintenance
     entrypoint: maintenance
     restart: unless-stopped
@@ -226,7 +226,7 @@ services:
     logging: *logging
 
   appwrite-task-interval:
-    image: appwrite/appwrite:2.8.1
+    image: appwrite/appwrite:2.8.2
     container_name: appwrite-task-interval
     entrypoint: interval
     restart: unless-stopped
@@ -472,7 +472,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "2.8.1"
+  version: "2.8.2"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI.
   routes:
