@@ -141,7 +141,9 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 2m
+      # Greenlight waits for this and one "unhealthy" aborts the install, so leave a
+      # busy box time. A check that passes earlier ends the wait at once.
+      start_period: 5m
     depends_on:
       bigbluebutton-redis:
         condition: service_healthy
@@ -213,7 +215,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 1m
+      # As for bbb-web: Greenlight waits for this too.
+      start_period: 5m
     depends_on:
       bigbluebutton-postgres:
         condition: service_healthy
@@ -770,6 +773,14 @@ configs:
   bbb-apps-akka:
     content: |
       include "/bbb-apps-akka/conf/application.conf"
+
+      # Pekko exits the JVM when its logger or an extension is not up in time (5s and 20s
+      # by default). On an install all 15 services start at once and a busy box misses
+      # that; the exit makes the container unhealthy, which aborts the whole install.
+      pekko {
+        logger-startup-timeout = 120s
+        actor.creation-timeout = 120s
+      }
 
       redis {
           host="redis"
