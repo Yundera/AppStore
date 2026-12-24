@@ -25,7 +25,7 @@ services:
   # signalling, shared notes, Greenlight). This one only adapts to the platform proxy:
   # forwarded scheme, websockets, no body limit, no buffering.
   bigbluebutton-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: bigbluebutton-router
     restart: unless-stopped
     cpu_shares: 80
