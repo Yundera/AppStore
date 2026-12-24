@@ -411,7 +411,7 @@ services:
       - bigbluebutton
 
   bigbluebutton-redis:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.2-alpine
     container_name: bigbluebutton-redis
     restart: unless-stopped
     cpu_shares: 70
