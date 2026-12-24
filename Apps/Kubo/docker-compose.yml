@@ -158,7 +158,7 @@ services:
   # It is answered from the gateway port, which serves only what the node already
   # holds -- the same content the kubo-gateway host shows anyone.
   kubo-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: kubo-router
     restart: unless-stopped
     cpu_shares: 50
@@ -541,13 +541,17 @@ x-compose-app:
     # Gateway.NoFetch=true" page. Pinning the bundle puts it in the local repo, where
     # NoFetch is happy to serve it, and keeps garbage collection off it.
     #
-    # `pin add` goes over bitswap rather than through the gateway, so NoFetch does not
-    # block it -- verified on 0.43.1, 29 MB in 7 s. It is the API's own view of which
-    # bundle it wants that is read here, rather than a CID written into this file, so a
-    # future image bump carries its matching WebUI with it instead of silently pinning
-    # last version's. The raw socket is not decoration: the page that names the CID is
-    # served as 503 until the pin exists, and busybox wget discards the body of an error
-    # response.
+    # The blocks come from the CAR file the WebUI project attaches to its release, because
+    # fetching them from peers alone can stall for good on the last few. `dag import`
+    # checks every block against its hash. `pin add` then completes the bundle over
+    # bitswap (which NoFetch does not block) if anything is missing, with a time limit
+    # and retries: a new request asks other peers where a stalled one waits forever.
+    #
+    # Bump WEBUI with the kubo image: it is the version named beside WebUIPath in Kubo's
+    # core/corehttp/webui.go. The CID itself is read from the API, so a forgotten bump
+    # never pins last version's WebUI, it only falls back to peers. The raw socket is
+    # not decoration: the page that names the CID is served as 503 until the pin
+    # exists, and busybox wget discards the body of an error response.
     #
     # Idempotent and cheap once satisfied (an already-pinned CID returns at once), and
     # re-running is what makes an image bump pick up its own WebUI. It never fails the
@@ -578,9 +582,15 @@ x-compose-app:
         ipfs --api=$API pin ls --type=recursive --names 2>/dev/null |
           awk -v keep="$cid" '$3 == "ipfs-webui" && $1 != keep { print $1 }' |
           while read -r old; do ipfs --api=$API pin rm "$old" >/dev/null 2>&1 || true; done
-        if ! ipfs --api=$API pin add --name ipfs-webui "/ipfs/$cid"; then
-          echo "could not fetch the WebUI bundle; retrying on the next start"
-          exit 0
-        fi
+        if ipfs --api=$API pin ls --type=recursive "$cid" >/dev/null 2>&1; then exit 0; fi
+        WEBUI=v4.13.0
+        # At most 6 minutes, on top of the 3 above: inside Maison's 10-minute limit.
+        for try in 1 2 3; do
+          timeout 60 wget -q -T 20 -O - "https://github.com/ipfs/ipfs-webui/releases/download/$WEBUI/ipfs-webui%40$WEBUI.car" |
+            ipfs --api=$API dag import --pin-roots=false || true
+          if timeout 60 ipfs --api=$API pin add --name ipfs-webui "/ipfs/$cid"; then exit 0; fi
+        done
+        echo "could not fetch the WebUI bundle; retrying on the next start"
         SH
+
 
