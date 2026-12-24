@@ -245,7 +245,7 @@ services:
 
   # IP-to-country lookups for sessions and audit logs.
   appwrite-geo:
-    image: appwrite/geo:0.3.16
+    image: appwrite/geo:0.3.17
     container_name: appwrite-geo
     restart: unless-stopped
     networks:
