@@ -274,7 +274,7 @@ services:
     logging: *logging
 
   appwrite-postgres:
-    image: appwrite/postgres:0.1.0
+    image: appwrite/postgres:0.3.6
     container_name: appwrite-postgres
     restart: unless-stopped
     shm_size: 1g
