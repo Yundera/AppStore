@@ -295,7 +295,7 @@ services:
 
   # Usage statistics and execution logs.
   appwrite-clickhouse:
-    image: clickhouse/clickhouse-server:26.4.3-alpine
+    image: clickhouse/clickhouse-server:26.12.6-alpine
     container_name: appwrite-clickhouse
     restart: unless-stopped
     networks:
