@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   ollama:
-    image: ghcr.io/open-webui/open-webui:0.13.4
+    image: ghcr.io/open-webui/open-webui:0.14.3
     user: 0:0
     container_name: ollama
     restart: unless-stopped
@@ -34,7 +34,7 @@ services:
           memory: 1G
 
   ollama-api:
-    image: ollama/ollama:0.40.18
+    image: ollama/ollama:0.40.26
     user: 0:0
     container_name: ollama-api
     restart: unless-stopped
@@ -159,7 +159,7 @@ x-casaos:
 
         **How to use:**
         1. Open the app and create your account (first sign-up = admin)
-        2. Go to **Admin Panel → Settings → Models** and pull a model (e.g. `llama3.2:1b`)
+        2. Go to **Settings → Models → Actions → Manage** and pull a model (e.g. `llama3.2:1b`)
         3. Start a new chat and select your model
 
         **Note:** There is no email-based password reset — keep your credentials safe. Runs on CPU by default; start with small models (1–3B).
@@ -170,7 +170,7 @@ x-casaos:
 
         **Comment utiliser :**
         1. Ouvrez l'app et créez votre compte (première inscription = admin)
-        2. Allez dans **Panneau d'administration → Paramètres → Modèles** et téléchargez un modèle (ex. `llama3.2:1b`)
+        2. Allez dans **Paramètres → Modèles → Actions → Gérer** et téléchargez un modèle (ex. `llama3.2:1b`)
         3. Démarrez une nouvelle conversation et sélectionnez votre modèle
 
         **Remarque :** Il n'y a pas de réinitialisation de mot de passe par e-mail — conservez vos identifiants en lieu sûr. Fonctionne sur CPU par défaut ; commencez par de petits modèles (1–3B).
@@ -181,7 +181,7 @@ x-casaos:
 
         **Cómo usar:**
         1. Abre la app y crea tu cuenta (primer registro = admin)
-        2. Ve a **Panel de administración → Configuración → Modelos** y descarga un modelo (ej. `llama3.2:1b`)
+        2. Ve a **Ajustes → Modelos → Acciones → Gestionar** y descarga un modelo (ej. `llama3.2:1b`)
         3. Inicia un nuevo chat y selecciona tu modelo
 
         **Nota:** No hay restablecimiento de contraseña por correo — guarda bien tus credenciales. Funciona en CPU por defecto; empieza con modelos pequeños (1–3B).
@@ -192,7 +192,7 @@ x-casaos:
 
         **使用方法：**
         1. 打开应用并创建账户（首次注册 = 管理员）
-        2. 进入 **管理面板 → 设置 → 模型** 并下载一个模型（例如 `llama3.2:1b`）
+        2. 进入 **设置 → 模型 → 操作 → 管理** 并下载一个模型（例如 `llama3.2:1b`）
         3. 开始新对话并选择您的模型
 
         **注意：** 没有基于邮箱的密码重置功能——请妥善保管您的凭据。默认使用 CPU 运行；请从小模型（1–3B）开始。
@@ -203,14 +203,14 @@ x-casaos:
 
         **사용 방법:**
         1. 앱을 열고 계정을 생성하세요 (첫 가입 = 관리자)
-        2. **관리자 패널 → 설정 → 모델**로 이동하여 모델을 다운로드하세요 (예: `llama3.2:1b`)
+        2. **설정 → 모델 → 작업 → 관리**로 이동하여 모델을 다운로드하세요 (예: `llama3.2:1b`)
         3. 새 대화를 시작하고 모델을 선택하세요
 
         **참고:** 이메일 기반 비밀번호 재설정이 없습니다 — 자격 증명을 안전하게 보관하세요. 기본적으로 CPU에서 실행되며, 작은 모델(1–3B)부터 시작하세요.
 
 x-compose-app:
   schema_version: 2
-  version: "0.40.18"
+  version: "0.40.26"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -316,7 +316,7 @@ x-compose-app:
 
       **How to use:**
       1. Open the app and create your account (first sign-up = admin)
-      2. Go to **Admin Panel → Settings → Models** and pull a model (e.g. `llama3.2:1b`)
+      2. Go to **Settings → Models → Actions → Manage** and pull a model (e.g. `llama3.2:1b`)
       3. Start a new chat and select your model
 
       **Note:** There is no email-based password reset — keep your credentials safe. Runs on CPU by default; start with small models (1–3B).
@@ -327,7 +327,7 @@ x-compose-app:
 
       **Comment utiliser :**
       1. Ouvrez l'app et créez votre compte (première inscription = admin)
-      2. Allez dans **Panneau d'administration → Paramètres → Modèles** et téléchargez un modèle (ex. `llama3.2:1b`)
+      2. Allez dans **Paramètres → Modèles → Actions → Gérer** et téléchargez un modèle (ex. `llama3.2:1b`)
       3. Démarrez une nouvelle conversation et sélectionnez votre modèle
 
       **Remarque :** Il n'y a pas de réinitialisation de mot de passe par e-mail — conservez vos identifiants en lieu sûr. Fonctionne sur CPU par défaut ; commencez par de petits modèles (1–3B).
@@ -338,7 +338,7 @@ x-compose-app:
 
       **Cómo usar:**
       1. Abre la app y crea tu cuenta (primer registro = admin)
-      2. Ve a **Panel de administración → Configuración → Modelos** y descarga un modelo (ej. `llama3.2:1b`)
+      2. Ve a **Ajustes → Modelos → Acciones → Gestionar** y descarga un modelo (ej. `llama3.2:1b`)
       3. Inicia un nuevo chat y selecciona tu modelo
 
       **Nota:** No hay restablecimiento de contraseña por correo — guarda bien tus credenciales. Funciona en CPU por defecto; empieza con modelos pequeños (1–3B).
@@ -349,7 +349,7 @@ x-compose-app:
 
       **使用方法：**
       1. 打开应用并创建账户（首次注册 = 管理员）
-      2. 进入 **管理面板 → 设置 → 模型** 并下载一个模型（例如 `llama3.2:1b`）
+      2. 进入 **设置 → 模型 → 操作 → 管理** 并下载一个模型（例如 `llama3.2:1b`）
       3. 开始新对话并选择您的模型
 
       **注意：** 没有基于邮箱的密码重置功能——请妥善保管您的凭据。默认使用 CPU 运行；请从小模型（1–3B）开始。
@@ -360,7 +360,7 @@ x-compose-app:
 
       **사용 방법:**
       1. 앱을 열고 계정을 생성하세요 (첫 가입 = 관리자)
-      2. **관리자 패널 → 설정 → 모델**로 이동하여 모델을 다운로드하세요 (예: `llama3.2:1b`)
+      2. **설정 → 모델 → 작업 → 관리**로 이동하여 모델을 다운로드하세요 (예: `llama3.2:1b`)
       3. 새 대화를 시작하고 모델을 선택하세요
 
       **참고:** 이메일 기반 비밀번호 재설정이 없습니다 — 자격 증명을 안전하게 보관하세요. 기본적으로 CPU에서 실행되며, 작은 모델(1–3B)부터 시작하세요.
