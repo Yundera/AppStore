@@ -25,11 +25,11 @@ dns:
   port: 53
   upstream_dns:
     - https://dns.cloudflare.com/dns-query
-    - https://dns.quad9.net/dns-query
+    - https://unfiltered.adguard-dns.com/dns-query
   bootstrap_dns:
     - 1.1.1.1
     - 1.0.0.1
-    - 9.9.9.9
+    - 94.140.14.140
   # The proxy in front reaches the container over the box's private Docker network:
   # trust its X-Forwarded-For so DNS-over-HTTPS clients show up with their own address.
   trusted_proxies:
