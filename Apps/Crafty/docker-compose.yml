@@ -49,7 +49,7 @@ services:
   # scheme kept. It also makes the self-signed HTTPS hop to 8443 itself, so the
   # route is plain HTTP.
   crafty-router:
-    image: nginx:1.31.8-alpine
+    image: nginx:1.31.11-alpine
     container_name: crafty-router
     restart: unless-stopped
     cpu_shares: 50
