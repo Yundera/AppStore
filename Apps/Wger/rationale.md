@@ -17,7 +17,9 @@ either way, and putting AppShield in front adds a *second* credential in front o
 login the user still has to pass. The store's checklist accepts "the app's own
 built-in auth (e.g. Jellyfin, Immich onboarding)" as an alternative, which is what
 this is: the login gate is on by default, on every route, and the shipped credential
-is the app's own generated `WGER_ADMIN_PASSWORD` secret, not a published default.
+is the app's own generated `WGER_ADMIN_PASSWORD` secret. Upstream's published default is
+replaced before the web server first starts, so it never works on the app's address (see
+*Security mitigations*).
 
 Two settings that would weaken that gate are turned off explicitly, because upstream's
 own defaults enable them:
@@ -93,11 +95,14 @@ slot resumes from where it stopped; deleting the slot is both lossier and needs
   PowerSync's role owns only its own sync-bucket schema; it is not the app's database
   user.
 - wger seeds its first admin from a fixture as `admin` / `adminadmin` — a published
-  upstream default — with no environment variable to change it. The
-  `rotate-admin-password` step replaces it once the app is up, and only when the
-  password is still that default, so it cannot overwrite a password the owner has
-  since chosen. It compares the stored hash directly rather than attempting a login,
-  so it never contributes to a `django-axes` lockout.
+  upstream default — with no environment variable to change it. `wger-web`'s
+  `command` therefore runs `wger bootstrap` itself, sets the generated password with
+  Django's own `manage.py changepassword`, and only then hands over to the image's
+  entrypoint, which starts gunicorn. Nothing answers until the default is gone, and if
+  any part fails the container exits rather than serving with it. It acts only when the
+  password is still that default, so it cannot overwrite a password the owner has since
+  chosen, and it compares the stored hash rather than attempting a login, so it never
+  contributes to a `django-axes` lockout.
 - Both nginx mounts (`static`, `media`) are read-only, and nothing outside
   `/DATA/AppData/wger` is mounted into any container.
 - Resource limits are set on all seven services (64M … 1G, ~3.1G in total).
@@ -159,6 +164,13 @@ slot resumes from where it stopped; deleting the slot is both lossier and needs
   fetches set no HTTP timeout, and a hand-run `download-exercise-images` was seen
   wedged on one request for over ten minutes. Unbounded, that would hold the only
   worker process — and every job behind it — until the app was restarted.
+
+- **Setting the admin password in a `started` step.** Rejected: that runs once the app is
+  already answering, which left the published default working for most of a minute.
+- **Setting it in a one-shot init service.** Tried and rejected: with a service that has
+  exited, Maison keeps the app's status at `partial` instead of `running`. The cost of
+  doing it in `wger-web` is that the password is in that container's environment, so
+  changing it in Maison restarts the app.
 
 ## Data protection
 

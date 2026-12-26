@@ -66,6 +66,47 @@ services:
     image: docker.io/wger/server:2.7.0
     container_name: wger-web
     restart: unless-stopped
+    # wger creates its first admin as `admin` / `adminadmin`, a published default
+    # with no variable to change it. So the account is created and given the
+    # generated password here, before the image's own entrypoint starts gunicorn:
+    # nothing answers while the default works, and a failure stops the start (`-e`)
+    # instead of serving with it. `wger bootstrap` leaves a set-up database alone
+    # (the entrypoint repeats it, as a no-op), and the password is set only while it
+    # is still the default, so a later choice is never overwritten.
+    # Exit code 3 of the check means "still the default"; any other failure aborts.
+    command:
+      - bash
+      - -euc
+      - |
+        wger bootstrap --no-process-static
+        rc=0
+        python3 - <<'PY' || rc=$$?
+        import os
+
+        import django
+
+        django.setup()
+
+        from django.contrib.auth.models import User
+
+        admin = User.objects.filter(username='admin').first()
+        if admin is None or not admin.check_password('adminadmin'):
+            raise SystemExit(0)
+        if not admin.email and os.environ['WGER_ADMIN_EMAIL']:
+            admin.email = os.environ['WGER_ADMIN_EMAIL']
+            admin.save(update_fields=['email'])
+        raise SystemExit(3)
+        PY
+        case $$rc in
+          0) ;;
+          3)
+            : "$${WGER_ADMIN_PASSWORD:?no generated password to set}"
+            printf '%s\n%s\n' "$$WGER_ADMIN_PASSWORD" "$$WGER_ADMIN_PASSWORD" \
+              | python3 manage.py changepassword admin
+            ;;
+          *) exit "$$rc" ;;
+        esac
+        exec /home/wger/entrypoint.sh
     environment:
       TZ: $TZ
       TIME_ZONE: $TZ
@@ -107,6 +148,10 @@ services:
       USE_CELERY: "True"
       CELERY_BROKER: redis://wger-cache:6379/2
       CELERY_BACKEND: redis://wger-cache:6379/2
+
+      # The first admin's login, applied by `command` above on the first start only.
+      WGER_ADMIN_PASSWORD: ${WGER_ADMIN_PASSWORD}
+      WGER_ADMIN_EMAIL: ${APP_EMAIL}
 
       # Accounts. Registration is off so the app is not an open sign-up form on
       # a public URL; the admin adds people from the app's own user management.
@@ -1180,7 +1225,7 @@ x-compose-app:
     # Alphanumeric for the same reason as the one above -- it is substituted
     # into a postgres:// URL.
     WGER_PS_STORAGE_PASSWORD: alnum:32
-    # The admin login, set by the rotate-admin-password step below. Seeded:
+    # The admin login, set by wger-web's `command` before it first serves. Seeded:
     # an installed app's admin was rotated to the former shared password, which it
     # keeps; a fresh install gets its own.
     WGER_ADMIN_PASSWORD: ${APP_DEFAULT_PASSWORD}|password:24
@@ -1190,27 +1235,16 @@ x-compose-app:
       username: admin
       password: ${WGER_ADMIN_PASSWORD}
       # A hook, not env: the password lives hashed in wger's user table, and
-      # rotate-admin-password below only ever moves it off the upstream default,
-      # once. The hook sets it through Django in the running app container, the
-      # same set_password call that step makes.
+      # wger-web's `command` only ever moves it off the upstream default. The hook
+      # runs the same `manage.py changepassword` in the running app container.
       change:
         apply: script
         script: |
-          compose exec -e WGER_ADMIN_PASSWORD wger-web python3 - <<'PY'
-          import os
-
-          import django
-
-          django.setup()
-
-          from django.contrib.auth.models import User
-
-          new = os.environ['WGER_ADMIN_PASSWORD']
-          assert new, 'empty password'
-          admin = User.objects.get(username='admin')
-          admin.set_password(new)
-          admin.save(update_fields=['password'])
-          PY
+          compose exec -T -e WGER_ADMIN_PASSWORD wger-web bash -euc '
+            : "${WGER_ADMIN_PASSWORD:?empty password}"
+            printf "%s\n%s\n" "$WGER_ADMIN_PASSWORD" "$WGER_ADMIN_PASSWORD" \
+              | python3 manage.py changepassword admin
+          '
   files:
     # These two are declared rather than left to the seed tree, which is
     # create-if-absent: an app update that changes the sync rules has to reach
@@ -1350,80 +1384,4 @@ x-compose-app:
         # Queued last so it caches the exercises the two syncs just wrote.
         cache_api_exercises_task.delay()
         print('wger: queued the exercise API cache warm-up')
-        PY
-
-    # wger seeds its first admin from a fixture during `wger bootstrap`, with the
-    # username `admin` and the published upstream password `adminadmin`
-    # (wger/tasks.py, create_or_reset_admin). There is no environment variable
-    # that changes it, so the rotation happens here, once the app is up and the
-    # user exists.
-    #
-    # It rotates only when the password is still the upstream default, so a
-    # re-run over an install whose owner has already changed it does nothing --
-    # and django-axes, which locks an account out after 10 failures, never sees a
-    # wrong password from this step because it checks the hash directly rather
-    # than logging in.
-    #
-    # A run that never finds the user exits non-zero. A failing `started` step is
-    # logged and swallowed rather than taking a healthy stack down, and the `once`
-    # marker stays unwritten, so the next start tries again.
-    - name: rotate-admin-password
-      at: started
-      run: once
-      script: |
-        docker run --rm -i --entrypoint python3 --network wger-internal --user "$PUID:$PGID" \
-          -e PS_DATABASE_URI="postgres://wger:$WGER_DB_PASSWORD@wger-db:5432/wger" \
-          -e SECRET_KEY="$WGER_SECRET_KEY" \
-          -e DJANGO_DEBUG=False \
-          -e DJANGO_CACHE_BACKEND=django_redis.cache.RedisCache \
-          -e DJANGO_CACHE_LOCATION=redis://wger-cache:6379/1 \
-          -e DJANGO_CACHE_CLIENT_CLASS=django_redis.client.DefaultClient \
-          -e WGER_ADMIN_PASSWORD \
-          -e WGER_ADMIN_EMAIL="$APP_EMAIL" \
-          -e WGER_SEED_PASSWORD=adminadmin \
-          docker.io/wger/server:2.7.0 - <<'PY'
-        import os
-        import sys
-        import time
-
-        import django
-
-        django.setup()
-
-        from django.contrib.auth.models import User
-        from django.db import connections
-
-        seed = os.environ['WGER_SEED_PASSWORD']
-        new = os.environ['WGER_ADMIN_PASSWORD']
-        email = os.environ['WGER_ADMIN_EMAIL']
-
-        if not new:
-            sys.exit('wger: no generated password to set, leaving the admin alone')
-
-        # The first boot runs migrations, collectstatic and the exercise sync
-        # before the fixture user is there to find, which is appreciably longer
-        # than the container takes to appear.
-        admin = None
-        for _ in range(150):
-            try:
-                admin = User.objects.filter(username='admin').first()
-            except Exception:
-                connections.close_all()
-                admin = None
-            if admin is not None:
-                break
-            time.sleep(4)
-
-        if admin is None:
-            sys.exit('wger: the admin user did not appear within 10 minutes')
-
-        if not admin.check_password(seed):
-            print('wger: the admin password is not the shipped default, leaving it alone')
-            sys.exit(0)
-
-        admin.set_password(new)
-        if not admin.email and email:
-            admin.email = email
-        admin.save(update_fields=['password', 'email'])
-        print('wger: rotated the default admin password to the generated one')
         PY
