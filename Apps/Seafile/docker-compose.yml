@@ -297,6 +297,12 @@ configs:
 
         location = /_router/health { access_log off; return 204; }
 
+        # The web UI opens its websocket on exactly /notification. With only the prefix
+        # location below, nginx answers 301 to /notification/, which a websocket cannot follow.
+        location = /notification {
+          rewrite ^ / break;
+          proxy_pass http://$$notification;
+        }
         location /notification/ {
           rewrite ^/notification/(.*)$$ /$$1 break;
           proxy_pass http://$$notification;
@@ -590,3 +596,4 @@ x-compose-app:
       at: unclean-boot
       timeout: 3h
       file: scripts/repair-after-crash.sh
+

@@ -48,7 +48,7 @@ Seafile is one web address served by three programs: seahub (and its file server
 
 | Path | Goes to |
 |---|---|
-| `/notification/…` | `seafile-notification-server:8083`, prefix stripped |
+| `/notification` (the web UI's websocket) and `/notification/…` | `seafile-notification-server:8083`, prefix stripped |
 | `/socket.io/…` | `seafile-seadoc:80`, path kept |
 | `/sdoc-server/…` | `seafile-seadoc:80`, prefix stripped |
 | everything else | `seafile:80` |
