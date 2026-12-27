@@ -208,8 +208,8 @@ services:
       HTTPS_CERT_FULLCHAIN: /app/certs/fullchain.pem
       HTTPS_CERT_PRIVKEY: /app/certs/privkey.pem
       INTERACTIVE: "false"
-      MEDIASOUP_MIN_PORT: 40000
-      MEDIASOUP_MAX_PORT: 40050
+      MEDIASOUP_MIN_PORT: 31000
+      MEDIASOUP_MAX_PORT: 31050
       MEDIASOUP_ANNOUNCED_IP: "${APP_PUBLIC_IPV4}"
       DEBUG: "*INFO* *WARN* *ERROR*"
       PUID: $PUID
@@ -220,9 +220,15 @@ services:
     command: ["node", "index.js"]
     expose:
       - 4443
+    # WebRTC media (voice, video). dialog takes a new port of this range for every
+    # transport, so it needs a contiguous block, which `x-compose-app.host-ports`
+    # (one port per key) cannot pick. The block is fixed where nothing else on the
+    # box is handed a port: below Linux's ephemeral range (32768-60999), whose
+    # outgoing connections took ports of the former 40000-40050 and stopped this
+    # service from starting, and above the 20000-29999 Maison picks host ports from.
     ports:
-      - "40000-40050:40000-40050/udp"
-      - "40000-40050:40000-40050/tcp"
+      - "31000-31050:31000-31050/udp"
+      - "31000-31050:31000-31050/tcp"
     networks:
       - hubs-net
       - pcs
@@ -289,7 +295,7 @@ x-casaos:
   author: Hubs Foundation
   developer: Hubs Foundation
   category: Communication
-  # `needs-public-ip`: hubs-dialog publishes the mediasoup 40000-40050 range that
+  # `needs-public-ip`: hubs-dialog publishes the mediasoup 31000-31050 range that
   # remote participants dial in on directly. See the ports: block on that service.
   tags: ["personal", "family", "games", "needs-public-ip"]
 
@@ -331,7 +337,7 @@ x-casaos:
         - [Admin panel](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)
         - [Spoke scene editor](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)
 
-        **Voice / video** needs UDP ports 40000-40050 reachable on the server's public IP. HTTPS-only tunnels leave signaling working but audio silent.
+        **Voice / video** needs UDP ports 31000-31050 reachable on the server's public IP. HTTPS-only tunnels leave signaling working but audio silent.
 
         **Resources:** ~3 GB RAM, ~2 vCPU. Suitable for rooms up to ~10 concurrent users.
         **More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)
@@ -342,7 +348,7 @@ x-casaos:
         - [Panneau admin](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)
         - [Éditeur de scène Spoke](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)
 
-        **Voix / vidéo** : les ports UDP 40000-40050 doivent être joignables sur l'IP publique du serveur. Un tunnel HTTPS uniquement laisse la signalisation fonctionnelle mais coupe le média.
+        **Voix / vidéo** : les ports UDP 31000-31050 doivent être joignables sur l'IP publique du serveur. Un tunnel HTTPS uniquement laisse la signalisation fonctionnelle mais coupe le média.
 
         **Ressources :** ~3 Go de RAM, ~2 vCPU. Adapté aux salons jusqu'à ~10 utilisateurs simultanés.
         **More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)
@@ -353,7 +359,7 @@ x-casaos:
         - [Panel de admin](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)
         - [Editor de escenas Spoke](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)
 
-        **Voz / vídeo:** los puertos UDP 40000-40050 deben estar accesibles en la IP pública del servidor. Un túnel solo HTTPS deja la señalización funcionando pero corta el audio.
+        **Voz / vídeo:** los puertos UDP 31000-31050 deben estar accesibles en la IP pública del servidor. Un túnel solo HTTPS deja la señalización funcionando pero corta el audio.
 
         **Recursos:** ~3 GB de RAM, ~2 vCPU. Adecuado para salas de hasta ~10 usuarios simultáneos.
         **More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)
@@ -364,7 +370,7 @@ x-casaos:
         - [管理面板](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)
         - [Spoke 场景编辑器](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)
 
-        **语音 / 视频**：服务器公网 IP 的 UDP 端口 40000-40050 必须开放。仅 HTTPS 隧道可保持信令但会丢失媒体。
+        **语音 / 视频**：服务器公网 IP 的 UDP 端口 31000-31050 必须开放。仅 HTTPS 隧道可保持信令但会丢失媒体。
 
         **资源：** 约 3 GB 内存、~2 vCPU。适合 ~10 名以下并发用户的房间。
       ko_kr: |
@@ -374,7 +380,7 @@ x-casaos:
         - [관리 패널](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)
         - [Spoke 씬 에디터](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)
 
-        **음성 / 영상**: 서버의 공인 IP에서 UDP 40000-40050 포트가 열려 있어야 합니다. HTTPS 전용 터널 환경에서는 시그널링만 동작하고 미디어는 끊깁니다.
+        **음성 / 영상**: 서버의 공인 IP에서 UDP 31000-31050 포트가 열려 있어야 합니다. HTTPS 전용 터널 환경에서는 시그널링만 동작하고 미디어는 끊깁니다.
 
         **리소스:** RAM 약 3 GB, vCPU 약 2개. 동시 접속 ~10명 이하 룸에 적합합니다.
         **More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)
@@ -429,11 +435,11 @@ x-compose-app:
   resources:
     recommended: { cpu: 2, memory: 4G }
   tips:
-    en_us: "**\U0001F511 Initial admin: `${APP_EMAIL}`** — the only account with admin rights. Sign in with this email at ${APP_URL:-https://hubs-${APP_DOMAIN}} to receive a magic-link.\n\n**Operator surfaces** (after admin sign-in):\n- [Admin panel](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Spoke scene editor](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**Voice / video** needs UDP ports 40000-40050 reachable on the server's public IP. HTTPS-only tunnels leave signaling working but audio silent.\n\n**Resources:** ~3 GB RAM, ~2 vCPU. Suitable for rooms up to ~10 concurrent users.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
-    fr_fr: "**\U0001F511 Administrateur initial : `${APP_EMAIL}`** — seul compte avec les droits admin. Connectez-vous avec cet email sur ${APP_URL:-https://hubs-${APP_DOMAIN}} pour recevoir un lien magique.\n\n**Interfaces d'administration** (après connexion admin) :\n- [Panneau admin](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Éditeur de scène Spoke](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**Voix / vidéo** : les ports UDP 40000-40050 doivent être joignables sur l'IP publique du serveur. Un tunnel HTTPS uniquement laisse la signalisation fonctionnelle mais coupe le média.\n\n**Ressources :** ~3 Go de RAM, ~2 vCPU. Adapté aux salons jusqu'à ~10 utilisateurs simultanés.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
-    es_es: "**\U0001F511 Administrador inicial: `${APP_EMAIL}`** — la única cuenta con permisos de admin. Inicia sesión con ese correo en ${APP_URL:-https://hubs-${APP_DOMAIN}} para recibir un enlace mágico.\n\n**Interfaces de administración** (tras iniciar sesión como admin):\n- [Panel de admin](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Editor de escenas Spoke](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**Voz / vídeo:** los puertos UDP 40000-40050 deben estar accesibles en la IP pública del servidor. Un túnel solo HTTPS deja la señalización funcionando pero corta el audio.\n\n**Recursos:** ~3 GB de RAM, ~2 vCPU. Adecuado para salas de hasta ~10 usuarios simultáneos.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
-    zh_cn: "**\U0001F511 初始管理员：`${APP_EMAIL}`** —— 唯一拥有管理员权限的账户。在 ${APP_URL:-https://hubs-${APP_DOMAIN}} 使用该邮箱登录以接收魔法链接。\n\n**管理员界面**（管理员登录后）：\n- [管理面板](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Spoke 场景编辑器](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**语音 / 视频**：服务器公网 IP 的 UDP 端口 40000-40050 必须开放。仅 HTTPS 隧道可保持信令但会丢失媒体。\n\n**资源：** 约 3 GB 内存、~2 vCPU。适合 ~10 名以下并发用户的房间。\n"
-    ko_kr: "**\U0001F511 초기 관리자: `${APP_EMAIL}`** — 관리자 권한을 가진 유일한 계정입니다. ${APP_URL:-https://hubs-${APP_DOMAIN}} 에서 이 이메일로 로그인하면 매직 링크를 받게 됩니다.\n\n**운영자 화면** (관리자 로그인 후):\n- [관리 패널](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Spoke 씬 에디터](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**음성 / 영상**: 서버의 공인 IP에서 UDP 40000-40050 포트가 열려 있어야 합니다. HTTPS 전용 터널 환경에서는 시그널링만 동작하고 미디어는 끊깁니다.\n\n**리소스:** RAM 약 3 GB, vCPU 약 2개. 동시 접속 ~10명 이하 룸에 적합합니다.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
+    en_us: "**\U0001F511 Initial admin: `${APP_EMAIL}`** — the only account with admin rights. Sign in with this email at ${APP_URL:-https://hubs-${APP_DOMAIN}} to receive a magic-link.\n\n**Operator surfaces** (after admin sign-in):\n- [Admin panel](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Spoke scene editor](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**Voice / video** needs UDP ports 31000-31050 reachable on the server's public IP. HTTPS-only tunnels leave signaling working but audio silent.\n\n**Resources:** ~3 GB RAM, ~2 vCPU. Suitable for rooms up to ~10 concurrent users.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
+    fr_fr: "**\U0001F511 Administrateur initial : `${APP_EMAIL}`** — seul compte avec les droits admin. Connectez-vous avec cet email sur ${APP_URL:-https://hubs-${APP_DOMAIN}} pour recevoir un lien magique.\n\n**Interfaces d'administration** (après connexion admin) :\n- [Panneau admin](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Éditeur de scène Spoke](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**Voix / vidéo** : les ports UDP 31000-31050 doivent être joignables sur l'IP publique du serveur. Un tunnel HTTPS uniquement laisse la signalisation fonctionnelle mais coupe le média.\n\n**Ressources :** ~3 Go de RAM, ~2 vCPU. Adapté aux salons jusqu'à ~10 utilisateurs simultanés.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
+    es_es: "**\U0001F511 Administrador inicial: `${APP_EMAIL}`** — la única cuenta con permisos de admin. Inicia sesión con ese correo en ${APP_URL:-https://hubs-${APP_DOMAIN}} para recibir un enlace mágico.\n\n**Interfaces de administración** (tras iniciar sesión como admin):\n- [Panel de admin](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Editor de escenas Spoke](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**Voz / vídeo:** los puertos UDP 31000-31050 deben estar accesibles en la IP pública del servidor. Un túnel solo HTTPS deja la señalización funcionando pero corta el audio.\n\n**Recursos:** ~3 GB de RAM, ~2 vCPU. Adecuado para salas de hasta ~10 usuarios simultáneos.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
+    zh_cn: "**\U0001F511 初始管理员：`${APP_EMAIL}`** —— 唯一拥有管理员权限的账户。在 ${APP_URL:-https://hubs-${APP_DOMAIN}} 使用该邮箱登录以接收魔法链接。\n\n**管理员界面**（管理员登录后）：\n- [管理面板](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Spoke 场景编辑器](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**语音 / 视频**：服务器公网 IP 的 UDP 端口 31000-31050 必须开放。仅 HTTPS 隧道可保持信令但会丢失媒体。\n\n**资源：** 约 3 GB 内存、~2 vCPU。适合 ~10 名以下并发用户的房间。\n"
+    ko_kr: "**\U0001F511 초기 관리자: `${APP_EMAIL}`** — 관리자 권한을 가진 유일한 계정입니다. ${APP_URL:-https://hubs-${APP_DOMAIN}} 에서 이 이메일로 로그인하면 매직 링크를 받게 됩니다.\n\n**운영자 화면** (관리자 로그인 후):\n- [관리 패널](${APP_URL:-https://hubs-${APP_DOMAIN}}/admin)\n- [Spoke 씬 에디터](${APP_URL:-https://hubs-${APP_DOMAIN}}/spoke/projects)\n\n**음성 / 영상**: 서버의 공인 IP에서 UDP 31000-31050 포트가 열려 있어야 합니다. HTTPS 전용 터널 환경에서는 시그널링만 동작하고 미디어는 끊깁니다.\n\n**리소스:** RAM 약 3 GB, vCPU 약 2개. 동시 접속 ~10명 이하 룸에 적합합니다.\n**More info:** [Hubs Community setup guide](https://yundera.com/blog/best-apps-1/hubs-community-available-in-one-click-40)\n"
   # postgres 14 reaches end-of-life in Nov 2026; the store moved to 17.11 on
   # 2026-10-16. postgres:17 will not start on a 14 cluster, so every earlier install
   # needs pg_upgrade once. Installs predate .data-version and arrive at data version
@@ -468,11 +474,15 @@ x-compose-app:
     turkeyCfg_DASHBOARD_ACCESS_KEY: hex:24
     turkeyCfg_POSTGREST_PASSWORD: hex:24
   # reticulum's config template: hubs-seed 2.0.0's templates/config.toml.template,
-  # with one change. Its CSP script_src adds the hashes of the Google Analytics
+  # with two changes. Its CSP script_src adds the hashes of the Google Analytics
   # loader inline in the hubs-client stable-3121 pages; reticulum's built-in list
   # holds only older builds' hashes, so the browser refused the script and logged an
-  # error on every page. `always` so a template change in the store reaches
-  # installed apps, as the former bootstrap step's rewrite on every run did.
+  # error on every page. And its connect_src, img_src and media_src no longer repeat
+  # the app, assets and dialog hosts, which reticulum adds to those lists itself: the
+  # repeats took a room page's response headers past 4 KiB, nginx's default buffer
+  # for them, so a box with nginx in front answered 502. `always` so a template
+  # change in the store reaches installed apps, as the former bootstrap step's
+  # rewrite on every run did.
   files:
     - path: /DATA/AppData/hubs/config.toml.template
       from: config.toml.template
@@ -518,6 +528,56 @@ x-compose-app:
           -e RET_PUBLIC_URL="${APP_URL:-https://hubs-${APP_DOMAIN}}" \
           -e APP_EMAIL \
           ghcr.io/worph/hubs-seed:2.0.0
+    # Every page links /favicon.ico and /app-icon.png, which reticulum answers with
+    # 404 until the images|favicon and images|app_icon settings hold a file. The seed
+    # step above sets neither, so this one gives them the logo it uploads, through the
+    # same admin API. An icon that is already set (admin panel) is left alone.
+    - name: site-icons
+      at: started
+      run: once
+      images: [ghcr.io/worph/hubs-seed:2.0.0]
+      script: |
+        DASHBOARD_ACCESS_KEY="$turkeyCfg_DASHBOARD_ACCESS_KEY" \
+        docker run --rm -i --network hubs-net \
+          -e DASHBOARD_ACCESS_KEY \
+          -e APP_EMAIL \
+          -e NODE_TLS_REJECT_UNAUTHORIZED=0 \
+          --entrypoint node ghcr.io/worph/hubs-seed:2.0.0 - <<'JS'
+        const RET = "https://hubs-reticulum:4000";
+        const json = { "Content-Type": "application/json" };
+        const call = async (path, init) => {
+          const r = await fetch(RET + path, init);
+          if (!r.ok) throw new Error(path + " " + r.status);
+          return r;
+        };
+        (async () => {
+          for (let i = 0; ; i++) {
+            try { await call("/health"); break; } catch (e) { if (i >= 60) throw e; }
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+          const token = (await (await call("/api-internal/v1/make_auth_token_for_email", {
+            method: "POST",
+            headers: { ...json, "x-ret-dashboard-access-key": process.env.DASHBOARD_ACCESS_KEY },
+            body: JSON.stringify({ email: process.env.APP_EMAIL }),
+          })).text()).trim();
+          const auth = { Authorization: "Bearer " + token };
+          const current = (await (await call("/api/v1/app_configs", { headers: auth })).json()).images || {};
+          const logo = new Blob([require("node:fs").readFileSync("/app/assets/logo.png")], { type: "image/png" });
+          const images = {};
+          for (const key of ["favicon", "app_icon"]) {
+            if (current[key]) continue;
+            const form = new FormData();
+            form.append("media", logo, key + ".png");
+            form.append("promotion_mode", "with_token");
+            const { file_id, meta } = await (await call("/api/v1/media", { method: "POST", headers: auth, body: form })).json();
+            images[key] = { file_id, meta: { access_token: meta.access_token, promotion_token: meta.promotion_token } };
+          }
+          if (Object.keys(images).length) {
+            await call("/api/v1/app_configs", { method: "POST", headers: { ...auth, ...json }, body: JSON.stringify({ images }) });
+          }
+          console.log("icons set: " + (Object.keys(images).join(", ") || "none, already there"));
+        })().catch((e) => { console.error(e.message); process.exit(1); });
+        JS
   # Created and owned by Maison before images are pulled, before any step runs and
   # before any container starts - on the first boot and every one after it.
   folders:

@@ -64,7 +64,7 @@ Forcing these images to run unprivileged would require maintaining a downstream 
 ## Security mitigations in place
 
 - **All bind mounts stay inside `/DATA/AppData/hubs/`.** No service mounts `/DATA/Documents`, `/DATA/Downloads`, `/DATA/Media`, or `/DATA/Gallery`. A root-process escape from any Hubs container can only reach the app's own AppData tree, not user-owned content.
-- **No `ports:` on the user-facing services.** Only `dialog` exposes host ports (UDP/TCP 40000-40050), required by the Mediasoup SFU for WebRTC media. Everything else is reachable solely via the internal `hubs-net` network and the `pcs` network through Caddy reverse-proxy labels.
+- **No `ports:` on the user-facing services.** Only `dialog` exposes host ports (UDP/TCP 31000-31050), required by the Mediasoup SFU for WebRTC media. Everything else is reachable solely via the internal `hubs-net` network and the `pcs` network through Caddy reverse-proxy labels.
 - **Caddy gateway termination.** All HTTP/HTTPS traffic is terminated by the PCS's `mesh-router-caddy`, not the Hubs containers themselves. Public Caddy labels point at internal `expose:` ports on the `pcs` network, so direct host-port exposure is limited to the SFU media range.
 - **Per-service `cpu_shares`** prevent a runaway service (e.g. compromised `nearspark` thumbnail proxy) from starving the host.
 - **Internal secrets are generated per app** under `x-compose-app.secrets` and kept in the app's `.env` (mode `0600`). The RSA permissions keypair (`perms.key.pem`, mode `0600`, and `perms.pub.pem`) is written by the `perms-keypair` step running as `PUID:PGID`.
