@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   hubs-client:
-    image: hubsfoundation/hubs:stable-3121
+    image: hubsfoundation/hubs:stable-3124
     container_name: hubs-client
     restart: unless-stopped
     user: "0:0"
@@ -261,7 +261,7 @@ services:
       pcs: {}
 
   photomnemonic:
-    image: hubsfoundation/photomnemonic:stable-88
+    image: hubsfoundation/photomnemonic:stable-91
     container_name: hubs-photomnemonic
     restart: unless-stopped
     cpu_shares: 30
@@ -475,7 +475,7 @@ x-compose-app:
     turkeyCfg_POSTGREST_PASSWORD: hex:24
   # reticulum's config template: hubs-seed 2.0.0's templates/config.toml.template,
   # with two changes. Its CSP script_src adds the hashes of the Google Analytics
-  # loader inline in the hubs-client stable-3121 pages; reticulum's built-in list
+  # loader inline in the hubs-client stable-3124 pages; reticulum's built-in list
   # holds only older builds' hashes, so the browser refused the script and logged an
   # error on every page. And its connect_src, img_src and media_src no longer repeat
   # the app, assets and dialog hosts, which reticulum adds to those lists itself: the
