@@ -302,6 +302,23 @@ x-compose-app:
     COOLIFY_PUSHER_APP_ID: hex:16
     COOLIFY_PUSHER_APP_KEY: hex:16
     COOLIFY_PUSHER_APP_SECRET: hex:32
+  # Coolify registers the machine it runs on as its "localhost" server and reads that
+  # server's SSH key from this file at start; its own installer creates it the same way.
+  # Without it every use of localhost (the Terminal page) is a 404 until Coolify's checks
+  # mark the server unreachable. No `secrets` generator makes a key pair. Coolify imports
+  # the file into its database once, then removes it, and ignores a later one.
+  steps:
+    - name: localhost-ssh-key
+      at: setup
+      run: once
+      script: |
+        [ -e "$APP_DIR/ssh/keys/id.root@host.docker.internal" ] && exit 0
+        docker run --rm -i --entrypoint sh -v "$APP_DIR/ssh:/ssh" \
+          ghcr.io/coollabsio/coolify:4.7.9 -s <<'SH'
+        set -e
+        mkdir -p /ssh/keys
+        ssh-keygen -q -t ed25519 -N "" -C coolify -f /ssh/keys/id.root@host.docker.internal
+        SH
   # The coolify image runs as www-data (uid/gid 9999, as Coolify's own installer
   # chowns /data/coolify). Postgres and Redis start as root and own their folders.
   folders:
