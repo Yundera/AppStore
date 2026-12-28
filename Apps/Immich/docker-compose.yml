@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   immich:
-    image: ghcr.io/immich-app/immich-server:v3.4.3
+    image: ghcr.io/immich-app/immich-server:v4.0.1
     container_name: immich
     user: $PUID:$PGID
     cpu_shares: 70
@@ -20,6 +20,8 @@ services:
           memory: 2G
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/immich/upload/:/data/
+      # Files Immich can download again (upstream asks for this mount since v4)
+      - ${DATA_ROOT:-/DATA}/AppData/immich/cache/:/cache/
       # Read-only access to the gallery directory used to import media files from the host directly (Immich external library)
       - ${DATA_ROOT:-/DATA}/Gallery/:/import/:ro
     environment:
@@ -43,7 +45,7 @@ services:
       - pcs
 
   immich-machine-learning:
-    image: ghcr.io/immich-app/immich-machine-learning:v3.4.3
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
     container_name: immich_machine_learning
     cpu_shares: 20
     logging: *logging
@@ -57,9 +59,6 @@ services:
       TZ: Etc/UTC
       PGID: 0
       PUID: 0
-      # Immich v3.3.0's optimized re-export of the same models (upstream compose default since then);
-      # numerically equivalent outputs, so no job needs re-running. The model cache refills itself.
-      MACHINE_LEARNING_MODEL_REVISION: v2
     restart: unless-stopped
     healthcheck:
       disable: false
@@ -69,7 +68,7 @@ services:
       - immich
 
   redis:
-    image: docker.io/valkey/valkey:9@sha256:4963247afc4cd33c7d3b2d2816b9f7f8eeebab148d29056c2ca4d7cbc966f2d9
+    image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
     container_name: immich-redis
     cpu_shares: 70
     logging: *logging
@@ -235,7 +234,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "3.4.3"
+  version: "4.0.1"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -499,6 +498,9 @@ x-compose-app:
     - path: /DATA/AppData/immich/upload
       user: $PUID
       group: $PGID
+    - path: /DATA/AppData/immich/cache
+      user: $PUID
+      group: $PGID
     - path: /DATA/Gallery
       user: $PUID
       group: $PGID
@@ -512,3 +514,4 @@ x-compose-app:
     # Regenerable data: restored empty, rebuilt by the app. Declared in folders above.
     exclude:
       - model-cache/
+      - cache/

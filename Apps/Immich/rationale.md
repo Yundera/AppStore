@@ -156,3 +156,22 @@ against that temporary server, and the `ALTER` then hit the gap while the real o
 to server on socket … failed"), so the step failed on a fresh install. It now asks for readiness over TCP
 (`pg_isready -h 127.0.0.1`, which only the real server answers) and retries the `ALTER` itself until it
 succeeds, running the last try unguarded so a real failure still reports its own error.
+
+## Postgres stays on 14 with Immich v4
+
+Upstream recommends Postgres 19 with v4 but does not require it: v4 needs VectorChord 0.4 or later, and
+the pinned image has 0.4.3. Moving to 19 converts the database files in place and keeps a full copy of the
+old ones (`14.bak`), so it is a change of its own, with its own backup and free-space questions. Upstream
+plans to deprecate versions below 18 in v5, so it has to be done before then.
+
+## `/cache` in the server (`cache/`)
+
+Upstream asks for this mount since v4, for files Immich can download again (reverse-geocoding data first).
+v4.0.1 does not write there yet. The server runs as `$PUID:$PGID`, so the folder is declared under
+`folders` to be writable from the first use, and it is left out of backups like `model-cache/`.
+
+## Search model on fresh installs
+
+v4 gives a fresh install a newer smart-search model (`ViT-B-16-SigLIP2__webli`) and keeps the model an
+existing install already uses, so an update re-indexes nothing. The new model fits the 2G limit: raising
+it to 3G did not make indexing faster (about 3.5 s a photo at `cpus: '0.5'`, on holyhorse, 2026-12-28).
