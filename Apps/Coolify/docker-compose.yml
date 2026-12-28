@@ -13,7 +13,7 @@ services:
   # websocket 6002); its own proxy config sends /app/* and /terminal/ws to the last
   # two, and this does the same, so the browser reaches all of them on one host.
   coolify-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: coolify-router
     restart: unless-stopped
     cpu_shares: 80
