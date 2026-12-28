@@ -39,7 +39,7 @@ services:
       retries: 3
 
   coolify:
-    image: ghcr.io/coollabsio/coolify:4.7.9
+    image: ghcr.io/coollabsio/coolify:4.7.13
     container_name: coolify-app
     restart: unless-stopped
     cpu_shares: 80
@@ -265,7 +265,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "4.7.9"
+  version: "4.7.13"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -314,7 +314,7 @@ x-compose-app:
       script: |
         [ -e "$APP_DIR/ssh/keys/id.root@host.docker.internal" ] && exit 0
         docker run --rm -i --entrypoint sh -v "$APP_DIR/ssh:/ssh" \
-          ghcr.io/coollabsio/coolify:4.7.9 -s <<'SH'
+          ghcr.io/coollabsio/coolify:4.7.13 -s <<'SH'
         set -e
         mkdir -p /ssh/keys
         ssh-keygen -q -t ed25519 -N "" -C coolify -f /ssh/keys/id.root@host.docker.internal
