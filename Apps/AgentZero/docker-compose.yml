@@ -98,7 +98,7 @@ x-casaos:
 
         **Your files:** the agent's working directory and everything it keeps (chats, memory, knowledge, skills, settings) are in the app folder under `usr/`.
 
-        Access via: `${APP_URL:-https://agentzero-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://agentzero.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

@@ -40,7 +40,7 @@ services:
       # environment.yaml (documented), so no config file is shipped. The entrypoint
       # sets applications.files.dataPath to /app/data itself.
       # The address used in notification links and share links.
-      SYNCIN_SERVER_PUBLICURL: ${APP_URL:-https://syncin-${APP_DOMAIN}}
+      SYNCIN_SERVER_PUBLICURL: ${APP_URL:-https://syncin.${APP_DOMAIN}}
       SYNCIN_MYSQL_URL: mysql://syncin:${SYNCIN_DB_PASSWORD}@syncin-db:3306/sync_in
       # Token and cookie signing keys (access and refresh), and the key that
       # encrypts MFA secrets at rest. Never change the last one once MFA is in use.

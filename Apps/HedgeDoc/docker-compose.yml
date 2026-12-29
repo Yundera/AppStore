@@ -68,8 +68,8 @@ services:
       # /config/hedgedoc.sqlite, next to config.json and the uploads.
       # The address HedgeDoc builds its links and checks its origins against:
       # served over HTTPS on the standard port by the platform's proxy.
-      CMD_DOMAIN: "${APP_HOST:-hedgedoc-${APP_DOMAIN}}"
-      CMD_ALLOW_ORIGIN: "${APP_HOSTS:-hedgedoc-${APP_DOMAIN}}"
+      CMD_DOMAIN: "${APP_HOST:-hedgedoc.${APP_DOMAIN}}"
+      CMD_ALLOW_ORIGIN: "${APP_HOSTS:-hedgedoc.${APP_DOMAIN}}"
       CMD_PROTOCOL_USESSL: "true"
       CMD_URL_ADDPORT: "false"
       # Signs HedgeDoc's session cookie. Without it HedgeDoc picks a random one on

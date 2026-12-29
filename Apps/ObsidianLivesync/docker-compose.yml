@@ -81,7 +81,7 @@ x-casaos:
 
         1. In Obsidian, install the community plugin **Self-hosted LiveSync**.
         2. In its setup, choose a CouchDB server and enter:
-           - **URI:** `${APP_URL:-https://obsidianlivesync-${APP_DOMAIN}}`
+           - **URI:** `${APP_URL:-https://obsidianlivesync.${APP_DOMAIN}}`
            - **Username:** `admin`
            - **Password:** the one shown in this app's **Credentials** (tile menu)
            - **Database name:** any lowercase name, e.g. `obsidiannotes` (the plugin creates it)

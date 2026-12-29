@@ -47,7 +47,7 @@ Supporting the gate:
 - `APP_SECRET` comes from `x-compose-app.secrets` (`DOCMOST_APP_SECRET: hex:32`), so the
   session-signing key is generated once per install into the app's `.env` — never baked
   into the store, and never regenerated (a rotated key logs every user out).
-- `APP_URL` is pinned to `https://docmost-${APP_DOMAIN}`, so invitation and
+- `APP_URL` is pinned to `https://docmost.${APP_DOMAIN}`, so invitation and
   password-reset links are issued against the gateway hostname rather than an
   attacker-supplied `Host` header.
 - Nothing is published to the host: the app uses `expose: "80"` only and is reached

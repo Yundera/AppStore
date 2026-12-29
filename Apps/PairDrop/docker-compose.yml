@@ -153,7 +153,7 @@ x-casaos:
 
         **Getting started:** open the app on two devices on the same network; each shows the other. Click (or tap) a device to send it files; right-click (or long-press) it to send a text. For a device on another network, use **Pair device** (top right) and enter the code shown on the other one.
 
-        Access via: `${APP_URL:-https://pairdrop-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://pairdrop.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

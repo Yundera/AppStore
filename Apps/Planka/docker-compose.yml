@@ -52,7 +52,7 @@ services:
     environment:
       # A comma list: the first entry builds links, every entry is an allowed
       # CORS and websocket origin.
-      BASE_URL: ${APP_URLS:-https://planka-${APP_DOMAIN}}
+      BASE_URL: ${APP_URLS:-https://planka.${APP_DOMAIN}}
       DATABASE_URL: postgresql://planka:${PLANKA_DB_PASSWORD}@planka-db:5432/planka
       SECRET_KEY: ${PLANKA_SECRET_KEY}
       TRUST_PROXY: "true"

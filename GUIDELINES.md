@@ -163,7 +163,7 @@ references it.
 | `APP_NET` | The shared network apps join (`pcs` on a PCS). Always write `${APP_NET:-pcs}`. |
 | `DATA_ROOT` | The data folder as the **Docker host** sees it, normally `/DATA`. Always write `${DATA_ROOT:-/DATA}` as the prefix of every bind source. |
 | `APP_DOMAIN` | The domain root, e.g. `alice.nsl.sh`. Use it for what is really the domain (`admin@${APP_DOMAIN}`), not to spell the app's own address. |
-| `APP_URL` / `APP_HOST` | The app's own address: an origin (`https://myapp-alice.nsl.sh`, no trailing slash) and its host. Set by a Maison that knows the app's routes, so always write it with today's spelling as the fallback: `${APP_URL:-https://myapp-${APP_DOMAIN}}`. See `own-address` in CONTRIBUTING. |
+| `APP_URL` / `APP_HOST` | The app's own address: an origin (`https://myapp.alice.nsl.sh`, no trailing slash) and its host. Set by a Maison that knows the app's routes, so always write it with the dot form as the fallback: `${APP_URL:-https://myapp.${APP_DOMAIN}}`. See `own-address` in CONTRIBUTING. |
 | `ROUTE_<NAME>_URL` / `ROUTE_<NAME>_HOST` | The same for each further host the app routes (`hubsassets` → `ROUTE_HUBSASSETS_HOST`). |
 | `APP_PUBLIC_IP_DASH` | The public IPv4 with dashes, as the box's IP-based domains spell it. |
 | `APP_EMAIL` | The admin email, `admin@<domain>`. |
@@ -181,7 +181,7 @@ In a bind source, always write the variable.
 services:
   myapp:
     environment:
-      BASE_URL: ${APP_URL:-https://myapp-${APP_DOMAIN}}
+      BASE_URL: ${APP_URL:-https://myapp.${APP_DOMAIN}}
       TZ: $TZ
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data
@@ -346,7 +346,7 @@ x-casaos:
 | Field | Meaning |
 |---|---|
 | `service` | The service that answers. Default: the only service. |
-| `name` | The host's leading label (`immich` → `immich-alice.nsl.sh` on a PCS). Default: the app id. |
+| `name` | The host's leading label (`immich` → `immich.alice.nsl.sh` on a PCS). Default: the app id. |
 | `upstream-port` | The port **inside** the container. Must be in its `expose:`. |
 | `path` | Where the web UI opens (`/webui/`), for the first route. Default `/`. |
 | `upstream-scheme`, `insecure-upstream` | `https` and `true` for a backend that only speaks self-signed HTTPS. |
@@ -616,7 +616,7 @@ x-casaos:
 | `OIDC_SCOPES` | yes | `openid,profile,email,groups`: AppShield 5 no longer asks for `groups` by default. |
 | `PASSWORD` | yes | `"${APPSHIELD_PASSWORD:-}"`, a `password:24` secret: the login while SSO is unavailable, and the only one without SSO. |
 | `PUBLIC_URL` | yes | `"${APP_URLS:-}"`: every address the app is served at, canonical first (the OAuth issuer, and where a login from an unrecognised host is sent). Never list the platform's zones by hand. |
-| `OAUTH_RESOURCE` | optional | Enables AppShield's OAuth 2.1 broker on exactly the path in the URL (e.g. `${APP_URL:-https://myapp-${APP_DOMAIN}}/mcp`). This is the machine/API path for MCP servers. |
+| `OAUTH_RESOURCE` | optional | Enables AppShield's OAuth 2.1 broker on exactly the path in the URL (e.g. `${APP_URL:-https://myapp.${APP_DOMAIN}}/mcp`). This is the machine/API path for MCP servers. |
 | `OAUTH_SCOPE` | optional | The scope the resource advertises (default `access`; MCP apps use `mcp`). |
 | `OAUTH_DATA_DIR` | optional | Set to `/data/oauth` and bind-mount `${DATA_ROOT:-/DATA}/AppData/<app>/oauth` there, so registered clients survive redeploys. |
 
@@ -749,7 +749,7 @@ x-compose-app:
     MYAPP_ADMIN_PASSWORD: password:24               # a person logs in with it
     MYAPP_ADMIN_HASH: bcrypt:${MYAPP_ADMIN_PASSWORD}
   variables:                                        # re-rendered on every up
-    MYAPP_URL: ${APP_URL:-https://myapp-${APP_DOMAIN}}
+    MYAPP_URL: ${APP_URL:-https://myapp.${APP_DOMAIN}}
 ```
 
 The generators are `hex:N`, `base64:N`, `alnum:N`, `password:N`, `uuid` and `bcrypt:TEXT`.

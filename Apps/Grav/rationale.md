@@ -2,7 +2,7 @@
 
 ## What exception is requested
 
-The website Grav serves is public: its pages at `https://grav-<domain>/` are readable without
+The website Grav serves is public: its pages at `https://grav.<domain>/` are readable without
 signing in. Only the admin panel, `/admin`, which the tile opens, requires a login.
 
 ## Why it is necessary

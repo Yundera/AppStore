@@ -117,7 +117,7 @@ services:
       # used for the built-in calendar.
       MAILHUB_PASSWORD: "${MAILHUB_PASSWORD}"
       MAILHUB_IMAPS_HOST: "${APP_TLS_HOST:-}"
-      MAILHUB_DAV_URL: "${ROUTE_MAILHUBDAV_URL:-https://mailhubdav-${APP_DOMAIN}}/dav.php"
+      MAILHUB_DAV_URL: "${ROUTE_MAILHUBDAV_URL:-https://mailhubdav.${APP_DOMAIN}}/dav.php"
       TZ: Etc/UTC
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/roundcube/db:/var/roundcube/db
@@ -220,7 +220,7 @@ services:
       # encrypted for each device). The subject is the push contact the browser
       # vendors' push services ask for: the app's address.
       MAILHUB_IDLE: "${MAILHUB_IDLE:-1}"
-      MAILHUB_PUSH_SUBJECT: "${ROUTE_MAILHUB_URL:-https://mailhub-${APP_DOMAIN}}"
+      MAILHUB_PUSH_SUBJECT: "${ROUTE_MAILHUB_URL:-https://mailhub.${APP_DOMAIN}}"
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/mail:/srv/vmail
       # Read-write only to move a 0.4 install's account files under admin/ once.
@@ -669,7 +669,7 @@ x-compose-app:
       | IMAP server | `${APP_TLS_HOST}`, port 993, SSL/TLS |
       | IMAP user and password | in the webmail, Settings → *Phones & computers* |
       | Email address, if the app asks for one | `<IMAP user>@${APP_TLS_HOST}` (e.g. `admin@${APP_TLS_HOST}`) |
-      | Calendar & contacts (CalDAV / CardDAV) | `${ROUTE_MAILHUBDAV_URL:-https://mailhubdav-${APP_DOMAIN}}/dav.php`, same login |
+      | Calendar & contacts (CalDAV / CardDAV) | `${ROUTE_MAILHUBDAV_URL:-https://mailhubdav.${APP_DOMAIN}}/dav.php`, same login |
       | SMTP server | `${APP_TLS_HOST}`, port 465, SSL/TLS (or 587, STARTTLS), same login |
 
       That address is not a real one: it only fills the form. With one of your own
@@ -686,7 +686,7 @@ x-compose-app:
 
       Android: DAVx⁵ → *Login with URL and user name*. iPhone: Settings → Calendar →
       Accounts → Other → *Add CalDAV Account* (and CardDAV under Contacts), server
-      `${ROUTE_MAILHUBDAV_HOST:-mailhubdav-${APP_DOMAIN}}`.
+      `${ROUTE_MAILHUBDAV_HOST:-mailhubdav.${APP_DOMAIN}}`.
 
       **Adding your mail accounts**
       Webmail → Settings → *Mail accounts*: pick the provider (Gmail, Namecheap
@@ -736,7 +736,7 @@ x-compose-app:
       | Serveur IMAP | `${APP_TLS_HOST}`, port 993, SSL/TLS |
       | Utilisateur et mot de passe IMAP | dans le webmail, Paramètres → *Téléphones et ordinateurs* |
       | Adresse mail, si l'appli en demande une | `<utilisateur IMAP>@${APP_TLS_HOST}` (ex. `admin@${APP_TLS_HOST}`) |
-      | Agenda et contacts (CalDAV / CardDAV) | `${ROUTE_MAILHUBDAV_URL:-https://mailhubdav-${APP_DOMAIN}}/dav.php`, même identifiant |
+      | Agenda et contacts (CalDAV / CardDAV) | `${ROUTE_MAILHUBDAV_URL:-https://mailhubdav.${APP_DOMAIN}}/dav.php`, même identifiant |
       | Serveur SMTP | `${APP_TLS_HOST}`, port 465, SSL/TLS (ou 587, STARTTLS), même identifiant |
 
       Cette adresse n'existe pas : elle ne sert qu'à remplir le formulaire. Avec une de
@@ -754,7 +754,7 @@ x-compose-app:
 
       Android : DAVx⁵ → *Connexion avec URL et nom d'utilisateur*. iPhone : Réglages →
       Calendrier → Comptes → Autre → *Ajouter un compte CalDAV* (et CardDAV dans
-      Contacts), serveur `${ROUTE_MAILHUBDAV_HOST:-mailhubdav-${APP_DOMAIN}}`.
+      Contacts), serveur `${ROUTE_MAILHUBDAV_HOST:-mailhubdav.${APP_DOMAIN}}`.
 
       **Ajouter vos comptes mail**
       Webmail → Paramètres → *Comptes mail* : choisissez le fournisseur (Gmail,

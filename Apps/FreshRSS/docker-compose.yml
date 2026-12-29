@@ -78,7 +78,7 @@ x-casaos:
 
         | | |
         | --- | --- |
-        | Address | `${APP_URL:-https://freshrss-${APP_DOMAIN}}` |
+        | Address | `${APP_URL:-https://freshrss.${APP_DOMAIN}}` |
         | User | `admin` |
         | Password | shown when you open the app (tile menu → Credentials) |
 
@@ -139,7 +139,7 @@ x-compose-app:
 
       | | |
       | --- | --- |
-      | Address | `${APP_URL:-https://freshrss-${APP_DOMAIN}}` |
+      | Address | `${APP_URL:-https://freshrss.${APP_DOMAIN}}` |
       | User | `admin` |
       | Password | shown when you open the app (tile menu → Credentials) |
 
@@ -204,7 +204,7 @@ x-compose-app:
         <?php
         return ['suppress_csp_warning' => true];
         PHP
-          compose exec -T -u abc -e FRESHRSS_BASE_URL="${APP_URL:-https://freshrss-${APP_DOMAIN}}" freshrss sh -c '
+          compose exec -T -u abc -e FRESHRSS_BASE_URL="${APP_URL:-https://freshrss.${APP_DOMAIN}}" freshrss sh -c '
             php /app/www/cli/do-install.php --default-user admin --auth-type form \
               --environment production --base-url "$FRESHRSS_BASE_URL" \
               --db-type sqlite --disable-update'

@@ -49,7 +49,7 @@ services:
       # inert for the entrypoint and is what the configure-redis-and-cron step reads.
       - REDIS_HOST_PASSWORD=${NEXTCLOUD_REDIS_PASSWORD}
       # Install-time only; the trusted-domains step keeps the list current afterwards.
-      - NEXTCLOUD_TRUSTED_DOMAINS=localhost $APP_DOMAIN ${APP_HOST:-nextcloud-${APP_DOMAIN}}
+      - NEXTCLOUD_TRUSTED_DOMAINS=localhost $APP_DOMAIN ${APP_HOST:-nextcloud.${APP_DOMAIN}}
       # No OVERWRITEHOST: it would pin every link and redirect to one host, sending
       # visitors of the app's other addresses (dot name, sslip.io) back to it. The
       # proxy passes the Host through and trusted-domains vouches for each address.
@@ -246,7 +246,7 @@ services:
       - "${TALK_TURN_PORT:-3478}:${TALK_TURN_PORT:-3478}/udp"   # TURN over UDP
     environment:
       - TZ=$TZ
-      - NC_DOMAIN=${APP_HOST:-nextcloud-${APP_DOMAIN}}
+      - NC_DOMAIN=${APP_HOST:-nextcloud.${APP_DOMAIN}}
       # Same as AIO: TALK_HOST is the container itself, so TURN relays on the
       # container address and Janus (same container) reaches TURN without hairpin.
       - TALK_HOST=nextcloud-talk
@@ -295,9 +295,9 @@ services:
       - TZ=$TZ
       # WOPI hosts allowed to open documents here: every address Nextcloud is
       # served at, since the callback URL is the one the browser used.
-      - aliasgroup1=${APP_URLS:-https://nextcloud-${APP_DOMAIN},https://nextcloud-${APP_PUBLIC_IP_DASH}.sslip.io}
+      - aliasgroup1=${APP_URLS:-https://nextcloud.${APP_DOMAIN},https://nextcloud-${APP_PUBLIC_IP_DASH}.sslip.io}
       # The public host the editor URLs in /hosting/discovery are built on.
-      - server_name=${ROUTE_NEXTCLOUDOFFICE_HOST:-nextcloudoffice-${APP_DOMAIN}}
+      - server_name=${ROUTE_NEXTCLOUDOFFICE_HOST:-nextcloudoffice.${APP_DOMAIN}}
       # TLS ends at the platform's proxy. mount_jail_tree=false skips the bind
       # mount it cannot do without SYS_ADMIN. No admin console on the public host
       # (nothing to sign in with), no experimental features (they request an
@@ -935,7 +935,7 @@ x-compose-app:
           *) echo "Nextcloud is not installed yet; Talk backend not configured" >&2; exit 1 ;;
         esac
         compose exec \
-          -e SIG_URL="${ROUTE_NEXTCLOUD_SIGNALING_URL:-https://nextcloud-signaling-$APP_DOMAIN}" \
+          -e SIG_URL="${ROUTE_NEXTCLOUD_SIGNALING_URL:-https://nextcloud-signaling.$APP_DOMAIN}" \
           -e SIG_SECRET="$TALK_SIGNALING_SECRET" \
           -e TURN_HOST="$APP_PUBLIC_IPV4:${TALK_TURN_PORT:-3478}" \
           -e OLD_TURN_HOST="$APP_PUBLIC_IPV4:3478" \
@@ -991,7 +991,7 @@ x-compose-app:
         # Installs from before OVERWRITEHOST was dropped keep it in config.php.
         compose exec nextcloud php occ config:system:delete overwritehost >/dev/null || true
         i=2
-        for host in $(printf '%s' "${APP_HOSTS:-nextcloud-$APP_DOMAIN,nextcloud-$APP_PUBLIC_IP_DASH.sslip.io}" | tr ',' ' '); do
+        for host in $(printf '%s' "${APP_HOSTS:-nextcloud.$APP_DOMAIN,nextcloud-$APP_PUBLIC_IP_DASH.sslip.io}" | tr ',' ' '); do
           compose exec nextcloud php occ config:system:set trusted_domains "$i" --value "$host" >/dev/null
           i=$((i + 1))
         done

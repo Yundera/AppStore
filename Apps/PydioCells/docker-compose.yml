@@ -22,7 +22,7 @@ services:
       PGID: $PGID
       TZ: $TZ
       # The address Cells builds its links and share URLs from.
-      EXTERNALURL: ${APP_URL:-https://pydiocells-${APP_DOMAIN}}
+      EXTERNALURL: ${APP_URL:-https://pydiocells.${APP_DOMAIN}}
       # Plain HTTP on 8080: TLS is the platform proxy's job. Without it the
       # image serves a self-signed certificate.
       CELLS_SITE_NO_TLS: "true"

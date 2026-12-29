@@ -124,7 +124,7 @@ services:
       # Machine/API auth for the MCP endpoint: AppShield gates exactly the path
       # named by the resource URL (/mcp) on Bearer tokens; everything else stays
       # behind the SSO gate.
-      OAUTH_RESOURCE: "${APP_URL:-https://uptimekumamcp-${APP_DOMAIN}}/mcp"
+      OAUTH_RESOURCE: "${APP_URL:-https://uptimekumamcp.${APP_DOMAIN}}/mcp"
       OAUTH_SCOPE: "mcp"
       OAUTH_DATA_DIR: "/data/oauth"
     volumes:
@@ -158,7 +158,7 @@ x-casaos:
   main: uptimekumamcp-proxy
   webui_port: 80
   store_app_id: uptimekumamcp
-  hostname: ${APP_HOST:-uptimekumamcp-${APP_DOMAIN}}
+  hostname: ${APP_HOST:-uptimekumamcp.${APP_DOMAIN}}
   scheme: https
   port_map: "443"
   developer: David Fuchs
@@ -218,7 +218,7 @@ x-casaos:
 
         1. Install the **Uptime Kuma** app and create its admin account (or have another Uptime Kuma 2 reachable from this server).
         2. Install this app and enter that Uptime Kuma **username** and **password** when asked. Leave the address blank to use the Uptime Kuma app on this server.
-        3. Check it is answering: **${APP_URL:-https://uptimekumamcp-${APP_DOMAIN}}/api/status** (single sign-on, or the app password on a server without it) shows `"upstreamHealthy": true` and the number of tools.
+        3. Check it is answering: **${APP_URL:-https://uptimekumamcp.${APP_DOMAIN}}/api/status** (single sign-on, or the app password on a server without it) shows `"upstreamHealthy": true` and the number of tools.
 
         This app has no web interface: it sits in **Services**, and it is used from an AI assistant through the addresses below.
 
@@ -239,13 +239,13 @@ x-casaos:
           "mcpServers": {
             "uptime-kuma-mcp": {
               "type": "http",
-              "url": "${APP_URL:-https://uptimekumamcp-${APP_DOMAIN}}/mcp"
+              "url": "${APP_URL:-https://uptimekumamcp.${APP_DOMAIN}}/mcp"
             }
           }
         }
         ```
         For clients that need a pre-created client_id/client_secret (n8n, custom
-        scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://uptimekumamcp-${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://uptimekumamcp-${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
+        scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://uptimekumamcp.${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://uptimekumamcp.${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
 
         **Option 2: Local Docker connection (no auth required)**
 

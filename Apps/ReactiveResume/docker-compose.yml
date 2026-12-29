@@ -62,7 +62,7 @@ services:
       TZ: $TZ
       # Must be the address in the browser: sign-in redirects, cookies and absolute
       # upload URLs are built from it.
-      APP_URL: ${APP_URL:-https://reactiveresume-${APP_DOMAIN}}
+      APP_URL: ${APP_URL:-https://reactiveresume.${APP_DOMAIN}}
       DATABASE_URL: postgresql://reactiveresume:${REACTIVERESUME_DB_PASSWORD}@reactiveresume-db:5432/reactiveresume
       # Keys sessions, auth tokens and signed links.
       AUTH_SECRET: ${REACTIVERESUME_AUTH_SECRET}
@@ -160,7 +160,7 @@ configs:
       map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
       # 0 on the app's primary host, 1 on any other.
       map $$http_host $$rr_other_host {
-        "${APP_HOST:-reactiveresume-${APP_DOMAIN}}" 0;
+        "${APP_HOST:-reactiveresume.${APP_DOMAIN}}" 0;
         default 1;
       }
 
@@ -188,7 +188,7 @@ configs:
         location = /_router/health { access_log off; return 204; }
         location / {
           if ($$rr_other_host) {
-            return 302 ${APP_URL:-https://reactiveresume-${APP_DOMAIN}}$$request_uri;
+            return 302 ${APP_URL:-https://reactiveresume.${APP_DOMAIN}}$$request_uri;
           }
           proxy_pass http://$$app;
         }

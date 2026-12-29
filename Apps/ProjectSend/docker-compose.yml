@@ -222,7 +222,7 @@ x-compose-app:
         done
         [ "$code" = 303 ] && exit 0
         [ "$code" = 200 ] || { echo "ProjectSend's installer did not answer (HTTP $code)" >&2; exit 1; }
-        PROJECTSEND_URL="${APP_URL:-https://projectsend-${APP_DOMAIN}}/"
+        PROJECTSEND_URL="${APP_URL:-https://projectsend.${APP_DOMAIN}}/"
         export PROJECTSEND_URL
         loc=$(compose exec -e PROJECTSEND_URL -e PROJECTSEND_ADMIN_PASSWORD projectsend sh -c '
           printf "%s" "$PROJECTSEND_ADMIN_PASSWORD" |

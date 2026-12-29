@@ -66,7 +66,7 @@ services:
       DB_FILE: /data/answer.db
       LANGUAGE: en_US
       SITE_NAME: Answer
-      SITE_URL: "${APP_URL:-https://answer-${APP_DOMAIN}}"
+      SITE_URL: "${APP_URL:-https://answer.${APP_DOMAIN}}"
       CONTACT_EMAIL: admin@answer.local
       ADMIN_NAME: admin
       ADMIN_EMAIL: admin@answer.local

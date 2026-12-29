@@ -34,7 +34,7 @@ services:
       SYMFONY__ENV__DATABASE_PASSWORD: ${WALLABAG_DB_PASSWORD}
       SYMFONY__ENV__DATABASE_CHARSET: utf8mb4
       SYMFONY__ENV__SECRET: ${WALLABAG_SECRET}
-      SYMFONY__ENV__DOMAIN_NAME: ${APP_URL:-https://wallabag-${APP_DOMAIN}}
+      SYMFONY__ENV__DOMAIN_NAME: ${APP_URL:-https://wallabag.${APP_DOMAIN}}
       SYMFONY__ENV__SERVER_NAME: Wallabag
       # Public sign-up stays off: accounts are created by the administrator.
       SYMFONY__ENV__FOSUSER_REGISTRATION: "false"
@@ -137,7 +137,7 @@ x-casaos:
 
         | | |
         | --- | --- |
-        | Address | `${APP_URL:-https://wallabag-${APP_DOMAIN}}` |
+        | Address | `${APP_URL:-https://wallabag.${APP_DOMAIN}}` |
         | User | `wallabag` |
         | Password | shown when you open the app (tile menu → Credentials) |
 
@@ -203,7 +203,7 @@ x-compose-app:
 
       | | |
       | --- | --- |
-      | Address | `${APP_URL:-https://wallabag-${APP_DOMAIN}}` |
+      | Address | `${APP_URL:-https://wallabag.${APP_DOMAIN}}` |
       | User | `wallabag` |
       | Password | shown when you open the app (tile menu → Credentials) |
 

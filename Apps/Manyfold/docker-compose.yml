@@ -162,7 +162,7 @@ x-casaos:
 
         Then add models with **Add content → Upload models** (STL, 3MF, OBJ, images or ZIP archives).
 
-        Access via: `${APP_URL:-https://manyfold-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://manyfold.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

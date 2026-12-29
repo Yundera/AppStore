@@ -87,7 +87,7 @@ services:
       PUBLIC_URL: "${APP_URLS:-}"
       # Machine/API auth for the MCP endpoint: AppShield gates exactly /mcp on
       # Bearer tokens; everything else stays behind the SSO gate.
-      OAUTH_RESOURCE: "${APP_URL:-https://discordmcp-${APP_DOMAIN}}/mcp"
+      OAUTH_RESOURCE: "${APP_URL:-https://discordmcp.${APP_DOMAIN}}/mcp"
       OAUTH_SCOPE: "mcp"
       OAUTH_DATA_DIR: "/data/oauth"
     volumes:
@@ -112,7 +112,7 @@ x-casaos:
   # point at and the one users actually reach.
   main: discordmcp-proxy
   webui_port: 80
-  hostname: ${APP_HOST:-discordmcp-${APP_DOMAIN}}
+  hostname: ${APP_HOST:-discordmcp.${APP_DOMAIN}}
   scheme: https
   port_map: "443"
   index: /
@@ -191,14 +191,14 @@ x-casaos:
           "mcpServers": {
             "discord": {
               "type": "http",
-              "url": "${APP_URL:-https://discordmcp-${APP_DOMAIN}}/mcp"
+              "url": "${APP_URL:-https://discordmcp.${APP_DOMAIN}}/mcp"
             }
           }
         }
         ```
 
         For clients that need a pre-created client_id/client_secret (n8n, custom
-        scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://discordmcp-${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://discordmcp-${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
+        scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://discordmcp.${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://discordmcp.${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
 
         **Option 2: Local Docker connection (no auth required)**
 
@@ -345,14 +345,14 @@ x-compose-app:
         "mcpServers": {
           "discord": {
             "type": "http",
-            "url": "${APP_URL:-https://discordmcp-${APP_DOMAIN}}/mcp"
+            "url": "${APP_URL:-https://discordmcp.${APP_DOMAIN}}/mcp"
           }
         }
       }
       ```
 
       For clients that need a pre-created client_id/client_secret (n8n, custom
-      scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://discordmcp-${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://discordmcp-${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
+      scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://discordmcp.${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://discordmcp.${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
 
       **Option 2: Local Docker connection (no auth required)**
 

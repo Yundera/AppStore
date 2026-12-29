@@ -61,7 +61,7 @@ services:
       PUID: $PUID
       PGID: $PGID
       # Homepage answers only on the host names listed here (it refuses any other Host).
-      HOMEPAGE_ALLOWED_HOSTS: "${APP_HOSTS:-homepage-${APP_DOMAIN}}"
+      HOMEPAGE_ALLOWED_HOSTS: "${APP_HOSTS:-homepage.${APP_DOMAIN}}"
     expose:
       - 3000
     volumes:
@@ -119,7 +119,7 @@ x-casaos:
 
         **Your dashboard:** it starts with a few sample services, bookmarks and widgets. To make it yours, edit the YAML files in the app's `config` folder (`/DATA/AppData/homepage/config/`) with the Files app (from the App Store), then reload the page. The options are documented at https://gethomepage.dev/configs/
 
-        Access via: `${APP_URL:-https://homepage-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://homepage.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

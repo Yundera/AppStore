@@ -17,7 +17,7 @@ GL_ADMIN_EMAIL="${APP_EMAIL:-admin@$APP_DOMAIN}"
 # Greenlight requires a lower-case letter, a capital, a digit and a symbol; the suffix
 # guarantees them (same value as the `credentials` entry).
 GL_ADMIN_PASSWORD="$GREENLIGHT_ADMIN_PASSWORD-Aa1"
-GL_HOST="${APP_HOST:-bigbluebutton-$APP_DOMAIN}"
+GL_HOST="${APP_HOST:-bigbluebutton.$APP_DOMAIN}"
 export GL_ADMIN_EMAIL GL_ADMIN_PASSWORD GL_HOST
 
 # Greenlight precompiles its assets and migrates its database on every start: retry

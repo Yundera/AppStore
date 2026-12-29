@@ -31,8 +31,8 @@ services:
       # The image's own health check calls localhost with this Host header.
       ALLOWED_HOST: localhost
       # Every address the box serves the app at (Django host and CSRF checks).
-      NETBOX_ALLOWED_HOSTS: ${APP_HOSTS:-netbox-${APP_DOMAIN},netbox.${APP_DOMAIN}}
-      NETBOX_CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://netbox-${APP_DOMAIN},https://netbox.${APP_DOMAIN}}
+      NETBOX_ALLOWED_HOSTS: ${APP_HOSTS:-netbox.${APP_DOMAIN}}
+      NETBOX_CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://netbox.${APP_DOMAIN}}
       NETBOX_SECRET_KEY: ${NETBOX_SECRET_KEY}
       SUPERUSER_EMAIL: ${APP_EMAIL:-admin@${APP_DOMAIN}}
       SUPERUSER_PASSWORD: ${NETBOX_ADMIN_PASSWORD}

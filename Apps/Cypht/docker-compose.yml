@@ -513,8 +513,8 @@ x-compose-app:
       username: admin
       password: ${CYPHT_PASSWORD}
       note:
-        en_us: The same login opens the webmail (after your server sign-in) and calendar & contacts sync on ${ROUTE_CYPHTDAV_URL:-https://cyphtdav-${APP_DOMAIN}}/dav.php. It also unlocks the mail accounts stored in Cypht, so it cannot be changed here.
-        fr_fr: Le même identifiant ouvre le webmail (après la connexion au serveur) et la synchro agenda et contacts sur ${ROUTE_CYPHTDAV_URL:-https://cyphtdav-${APP_DOMAIN}}/dav.php. Il déverrouille aussi les comptes mail enregistrés dans Cypht, il ne peut donc pas être changé ici.
+        en_us: The same login opens the webmail (after your server sign-in) and calendar & contacts sync on ${ROUTE_CYPHTDAV_URL:-https://cyphtdav.${APP_DOMAIN}}/dav.php. It also unlocks the mail accounts stored in Cypht, so it cannot be changed here.
+        fr_fr: Le même identifiant ouvre le webmail (après la connexion au serveur) et la synchro agenda et contacts sur ${ROUTE_CYPHTDAV_URL:-https://cyphtdav.${APP_DOMAIN}}/dav.php. Il déverrouille aussi les comptes mail enregistrés dans Cypht, il ne peut donc pas être changé ici.
     - label:
         en_us: App password
       username: admin
@@ -546,7 +546,7 @@ x-compose-app:
 
       | | |
       | --- | --- |
-      | CalDAV / CardDAV | `${ROUTE_CYPHTDAV_URL:-https://cyphtdav-${APP_DOMAIN}}/dav.php`, user `admin` + the app password |
+      | CalDAV / CardDAV | `${ROUTE_CYPHTDAV_URL:-https://cyphtdav.${APP_DOMAIN}}/dav.php`, user `admin` + the app password |
 
       Android: DAVx⁵ → *Login with URL and user name*. iPhone: Settings → Calendar →
       Accounts → Other → *Add CalDAV Account* (and CardDAV under Contacts).
@@ -576,7 +576,7 @@ x-compose-app:
 
       | | |
       | --- | --- |
-      | CalDAV / CardDAV | `${ROUTE_CYPHTDAV_URL:-https://cyphtdav-${APP_DOMAIN}}/dav.php`, utilisateur `admin` + le mot de passe de l'app |
+      | CalDAV / CardDAV | `${ROUTE_CYPHTDAV_URL:-https://cyphtdav.${APP_DOMAIN}}/dav.php`, utilisateur `admin` + le mot de passe de l'app |
 
       Android : DAVx⁵ → *Connexion avec URL et nom d'utilisateur*. iPhone : Réglages →
       Calendrier → Comptes → Autre → *Ajouter un compte CalDAV* (et CardDAV dans Contacts).

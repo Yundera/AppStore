@@ -67,7 +67,7 @@ services:
     user: "$PUID:$PGID"
     environment:
       # The app's primary address: links in notifications, exports and imports.
-      VIKUNJA_SERVICE_PUBLICURL: "${APP_URL:-https://vikunja-${APP_DOMAIN}}/"
+      VIKUNJA_SERVICE_PUBLICURL: "${APP_URL:-https://vikunja.${APP_DOMAIN}}/"
       # Signs sessions and tokens; generated once per install and kept in .env.
       VIKUNJA_SERVICE_SECRET: "${VIKUNJA_SECRET}"
       # SQLite: no database service. The image already defaults to this path;

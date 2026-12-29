@@ -24,7 +24,7 @@ services:
       DISPLAY_TIMEZONE: ${TZ:-UTC}
       # Laravel's encryption key (sessions, stored secrets): generated once per install.
       APP_KEY: ${SPEEDTEST_APP_KEY}
-      APP_URL: ${APP_URL:-https://speedtesttracker-${APP_DOMAIN}}
+      APP_URL: ${APP_URL:-https://speedtesttracker.${APP_DOMAIN}}
       # Root-relative asset URLs (/img/…, /js/…). The admin panel builds its favicon URL
       # before the proxy's X-Forwarded-Proto is read, so without this it came out as
       # http:// behind the box's TLS proxy and the browser blocked it as mixed content.

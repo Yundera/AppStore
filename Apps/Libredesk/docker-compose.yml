@@ -157,7 +157,7 @@ x-compose-app:
   # the generated secret plus "!1". Derived on every up, so it follows the secret.
   variables:
     LIBREDESK_ADMIN_PASSWORD: ${LIBREDESK_SYSTEM_PASSWORD}!1
-    LIBREDESK_URL: ${APP_URL:-https://libredesk-${APP_DOMAIN}}
+    LIBREDESK_URL: ${APP_URL:-https://libredesk.${APP_DOMAIN}}
   steps:
     # Libredesk keeps its Root URL in its database, and its schema ships it as
     # http://localhost:9000: attachment and image links, email links and the

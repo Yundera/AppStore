@@ -109,7 +109,7 @@ services:
       PWP__DISABLE_LOGINS: "true"
       PWP__DISABLE_SIGNUPS: "true"
       # The secret links it hands out use the app's own address.
-      PWP__OVERRIDE_BASE_URL: ${APP_URL:-https://passwordpusher-${APP_DOMAIN}}
+      PWP__OVERRIDE_BASE_URL: ${APP_URL:-https://passwordpusher.${APP_DOMAIN}}
       PWP__HOST_PROTOCOL: https
       # No update check calling home to github.com from the box.
       PWP__CHECK_FOR_UPDATES: "false"

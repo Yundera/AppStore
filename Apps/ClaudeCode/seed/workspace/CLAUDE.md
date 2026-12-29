@@ -21,7 +21,7 @@ This container includes an **MCP (Model Context Protocol) server** so other agen
 - **Endpoint:** `/mcp` on port 9090 (Bearer auth)
 - **Auth:** `Authorization: Bearer <AUTH_PASSWORD>` header
 - **Internal endpoint** (from other containers on the `pcs` network): `http://claude:9090/mcp`
-- **External endpoint** (via Caddy): `https://claude-<domain>/mcp`
+- **External endpoint** (via Caddy): `https://claude.<domain>/mcp`
 
 ### Available MCP Tools
 

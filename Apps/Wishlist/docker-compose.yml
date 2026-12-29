@@ -60,7 +60,7 @@ services:
     environment:
       # The address users open, used for the session cookie's Secure flag and for
       # links in invitation and password-reset e-mails.
-      ORIGIN: ${APP_URL:-https://wishlist-${APP_DOMAIN}}
+      ORIGIN: ${APP_URL:-https://wishlist.${APP_DOMAIN}}
       # Hours until sign-up and password-reset links expire.
       TOKEN_TIME: "72"
       # Currency used when a product lookup returns none.

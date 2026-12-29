@@ -123,7 +123,7 @@ x-casaos:
 
         **Customise:** edit `startup/startup-template.yml` (the file the editor opens with) and `custom-templates/custom-templates.yml` (quick-insert templates) in `/DATA/AppData/composetoolbox/data`, then reload the page.
 
-        Access via: `${APP_URL:-https://composetoolbox-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://composetoolbox.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -183,7 +183,7 @@ x-compose-app:
 
       **Customise:** edit `startup/startup-template.yml` (the file the editor opens with) and `custom-templates/custom-templates.yml` (quick-insert templates) in `/DATA/AppData/composetoolbox/data`, then reload the page.
 
-      Access via: `${APP_URL:-https://composetoolbox-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://composetoolbox.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

@@ -136,7 +136,7 @@ x-casaos:
 
         **Decoy redirect:** in a browser that has not opened `/pwndrop`, any address that is not one of your files is redirected to pwndrop's decoy page. Open the tile (or `/pwndrop`) to reach the admin panel; the decoy address is set in pwndrop's settings (gear icon).
 
-        Access via: `${APP_URL:-https://pwndrop-${APP_DOMAIN}}/pwndrop`
+        Access via: `${APP_URL:-https://pwndrop.${APP_DOMAIN}}/pwndrop`
 
 x-compose-app:
   schema_version: 2

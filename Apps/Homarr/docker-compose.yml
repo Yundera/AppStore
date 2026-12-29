@@ -22,7 +22,7 @@ services:
       # (x-compose-app.secrets) and kept in the app's .env, which is archived and
       # restored with the data: losing it makes those credentials unreadable.
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY}
-      BASE_URL: ${APP_URL:-https://homarr-${APP_DOMAIN}}
+      BASE_URL: ${APP_URL:-https://homarr.${APP_DOMAIN}}
     expose:
       - "7575"
     volumes:
@@ -76,7 +76,7 @@ x-casaos:
 
         **Your encryption key** (`SECRET_ENCRYPTION_KEY`) is generated at install and kept in the app's settings. It encrypts the credentials of your integrations; keep it with your data.
 
-        Access via: `${APP_URL:-https://homarr-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://homarr.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -121,4 +121,4 @@ x-compose-app:
 
       **Your encryption key** (`SECRET_ENCRYPTION_KEY`) is generated at install and kept in the app's settings. It encrypts the credentials of your integrations; keep it with your data.
 
-      Access via: `${APP_URL:-https://homarr-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://homarr.${APP_DOMAIN}}`

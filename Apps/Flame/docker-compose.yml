@@ -121,7 +121,7 @@ x-casaos:
 
         **Editing your startpage:** open **Settings** (the gear at the bottom left), then **App**, and log in with the **Flame editor password** from the tile menu's **Credentials**. Then add your applications and bookmarks from the **Applications** and **Bookmarks** pages.
 
-        Access via: `${APP_URL:-https://flame-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://flame.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -192,7 +192,7 @@ x-compose-app:
 
       **Editing your startpage:** open **Settings** (the gear at the bottom left), then **App**, and log in with the **Flame editor password** from the tile menu's **Credentials**. Then add your applications and bookmarks from the **Applications** and **Bookmarks** pages.
 
-      Access via: `${APP_URL:-https://flame-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://flame.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

@@ -87,7 +87,7 @@ x-casaos:
 
         | | |
         | --- | --- |
-        | Address | `${APP_URL:-https://writefreely-${APP_DOMAIN}}` |
+        | Address | `${APP_URL:-https://writefreely.${APP_DOMAIN}}` |
         | User | `writer` |
         | Password | shown when you open the app (tile menu → Credentials) |
 
@@ -150,7 +150,7 @@ x-compose-app:
 
       | | |
       | --- | --- |
-      | Address | `${APP_URL:-https://writefreely-${APP_DOMAIN}}` |
+      | Address | `${APP_URL:-https://writefreely.${APP_DOMAIN}}` |
       | User | `writer` |
       | Password | shown when you open the app (tile menu → Credentials) |
 
@@ -175,7 +175,7 @@ x-compose-app:
     WRITEFREELY_ADMIN_PASSWORD: alnum:24
   variables:
     # writefreely.ini `host`: the address WriteFreely builds every blog and post link from.
-    WRITEFREELY_URL: ${APP_URL:-https://writefreely-${APP_DOMAIN}}
+    WRITEFREELY_URL: ${APP_URL:-https://writefreely.${APP_DOMAIN}}
   credentials:
     - label:
         en_us: Administrator

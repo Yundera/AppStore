@@ -61,7 +61,7 @@ services:
       TZ: $TZ
       # Django checks the browser's Origin on every form post: every address the
       # app is served at, comma separated, as the image expects.
-      CSRF_TRUSTED_ORIGINS: "${APP_URLS:-https://babybuddy-${APP_DOMAIN}}"
+      CSRF_TRUSTED_ORIGINS: "${APP_URLS:-https://babybuddy.${APP_DOMAIN}}"
     volumes:
       # All state: the SQLite database (data/), uploaded child photos (media/)
       # and the Django secret key the image generates on first start (.secretkey).

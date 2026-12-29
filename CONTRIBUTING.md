@@ -149,25 +149,26 @@ speaks self-signed HTTPS. Anything beyond host → one port is the app's own job
 
 Where an app is reached is the deployment's choice: the box's domain today, a published port
 or another router tomorrow. Maison tells each app its address, so a listing that names its
-own host reads that value and keeps today's spelling only as the fallback for a Maison
-that does not provide it yet.
+own host reads that value and keeps a spelled-out host only as the fallback for a Maison
+that does not provide it. The fallback is the dot form, `<app>.${APP_DOMAIN}`; the dash
+form, `<app>-${APP_DOMAIN}`, is deprecated.
 
 - **Pass:** every one of the app's own hosts — in `environment:`, `files` and their seed
   templates, steps and tips alike — is written as:
-  - the first route's: `${APP_URL:-https://<app>-${APP_DOMAIN}}` for a URL,
-    `${APP_HOST:-<app>-${APP_DOMAIN}}` for a bare host;
-  - any other route's: `${ROUTE_<NAME>_URL:-https://<name>-${APP_DOMAIN}}` /
-    `${ROUTE_<NAME>_HOST:-<name>-${APP_DOMAIN}}`, `<NAME>` being the route's name upper-cased
+  - the first route's: `${APP_URL:-https://<app>.${APP_DOMAIN}}` for a URL,
+    `${APP_HOST:-<app>.${APP_DOMAIN}}` for a bare host;
+  - any other route's: `${ROUTE_<NAME>_URL:-https://<name>.${APP_DOMAIN}}` /
+    `${ROUTE_<NAME>_HOST:-<name>.${APP_DOMAIN}}`, `<NAME>` being the route's name upper-cased
     with `-` as `_` (`hubsassets` → `ROUTE_HUBSASSETS_HOST`);
   - a list of all of them (CORS or CSRF origins, trusted hosts):
-    `${APP_URLS:-<today's addresses, comma-separated>}` or `${APP_HOSTS:-…}` (and
+    `${APP_URLS:-<the dot address, then the IP-based ones, comma-separated>}` or `${APP_HOSTS:-…}` (and
     `ROUTE_<NAME>_URLS` / `_HOSTS`), primary first. A consumer that wants another separator
     or a JSON array converts the comma list itself (`Apps/Kubo`, `Apps/Nextcloud`);
   - a step that passes these to a container names them with `-e`, or the container sees only
     the fallback (`Apps/SABnzbd`).
 
   `APP_URL` is an origin (`scheme://host[:port]`, no trailing slash): append the path after
-  the closing brace, `${APP_URL:-https://gitea-${APP_DOMAIN}}/`. `APP_DOMAIN` stays fine for
+  the closing brace, `${APP_URL:-https://gitea.${APP_DOMAIN}}/`. `APP_DOMAIN` stays fine for
   what is really the domain (`admin@${APP_DOMAIN}`), and another app's host is written as it
   is: nothing gives its address.
 
@@ -179,7 +180,8 @@ that does not provide it yet.
   Vaultwarden's `DOMAIN` (the WebAuthn RP ID passkeys are bound to) is
   `https://vaultwarden.${APP_DOMAIN}` (`Apps/Vaultwarden`).
   The URLs the app is *reached* at stay on the variables (`ROUTE_MATRIX_URL`).
-- **Fail:** an own host spelled `<app>-${APP_DOMAIN}` with no variable in front, or a list that
+- **Fail:** an own host spelled `<app>.${APP_DOMAIN}` with no variable in front, one spelled in
+  the dash form (`<app>-${APP_DOMAIN}`), fallbacks included, or a list that
   names the box's other domains (nip.io, sslip.io) outside a fallback.
 
 ### `in-app-router` — routing beyond one port lives in the app
@@ -573,7 +575,7 @@ has nothing to open, so only `install` applies to it; its auth and data are judg
 **Check:** functional · **Severity:** Major
 **n-a:** a service app.
 
-- **Pass:** the tile's open action reaches the app at its `<app>-<domain>` URL.
+- **Pass:** the tile's open action reaches the app at its `<app>.<domain>` URL.
 
 ### `works-immediately` — no setup before use
 

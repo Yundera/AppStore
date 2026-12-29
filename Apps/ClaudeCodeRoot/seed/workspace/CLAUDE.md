@@ -21,7 +21,7 @@ This container includes an **MCP (Model Context Protocol) server** that allows o
 - **Endpoint:** `/mcp` on port 8080 (same port as the web UI)
 - **Auth:** `Authorization: Bearer <AUTH_PASSWORD>` header
 - **Internal endpoint** (from other containers on the `pcs` network): `http://clauderoot:80/mcp`
-- **External endpoint** (via Caddy): `https://clauderoot-<domain>/mcp`
+- **External endpoint** (via Caddy): `https://clauderoot.<domain>/mcp`
 
 ### Available MCP Tools
 
@@ -259,19 +259,19 @@ Apps get secure HTTPS access via Caddy reverse proxy with Docker labels. Free su
 Caddy automatically discovers containers and routes traffic based on labels:
 - **Docker label discovery**: Containers with `caddy=` labels are automatically routed
 - **Automatic HTTPS**: All apps get valid SSL certificates via Let's Encrypt
-- **Clean URLs**: Apps accessible at `https://appname-username.nsl.sh/`
+- **Clean URLs**: Apps accessible at `https://appname.username.nsl.sh/`
 - **Free subdomains**: nsl.sh provides free `*.nsl.sh` subdomains for all Yundera users
 
 ### URL Patterns
 
 Apps are accessible via clean HTTPS URLs:
-- **Clean URL**: `https://appname-username.nsl.sh/`
+- **Clean URL**: `https://appname.username.nsl.sh/`
 
 ### Label Format
 
 ```yaml
 labels:
-  - "caddy=appname-${APP_DOMAIN}"
+  - "caddy=appname.${APP_DOMAIN}"
   - "caddy.reverse_proxy={{upstreams 80}}"
 ```
 

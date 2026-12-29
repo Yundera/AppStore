@@ -78,7 +78,7 @@ x-casaos:
 
         **Getting started:** after signing in, the setup wizard opens. Its **Authentication** step asks you to choose the admin username and password: enter the ones from **Credentials** to keep them, or new ones (Credentials then still shows the old ones; you can change the login later under Settings > Web Interface). Next, sign in with your Plex account (plex.tv) and pick your Plex Media Server or type its address (for the Plex app on this server, use the server's local IP and port 32400). Finish the wizard and Tautulli starts recording activity.
 
-        Access via: `${APP_URL:-https://tautulli-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://tautulli.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

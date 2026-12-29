@@ -50,9 +50,9 @@ services:
       PGID: $PGID
       TZ: $TZ
       # Written into the key file of the browser extension and mobile apps.
-      HOST_URL: "${APP_HOST:-sealskin-${APP_DOMAIN}}:443"
+      HOST_URL: "${APP_HOST:-sealskin.${APP_DOMAIN}}:443"
       # The address browsers reach the web app on (behind the platform's proxy).
-      SEALSKIN_PUBLIC_URL: "${APP_URL:-https://sealskin-${APP_DOMAIN}}"
+      SEALSKIN_PUBLIC_URL: "${APP_URL:-https://sealskin.${APP_DOMAIN}}"
       # Sessions open at /<session id>/ on the app's own address. Isolation
       # would put each on <session id>.<domain>, which needs wildcard DNS and a
       # wildcard certificate the platform does not route. See rationale.md.

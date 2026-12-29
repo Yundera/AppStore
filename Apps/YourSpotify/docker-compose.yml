@@ -66,8 +66,8 @@ services:
       TZ: $TZ
       # Where the web app is opened; the API is served at <APP_URL>/api, and the
       # Spotify redirect URI is <APP_URL>/api/oauth/spotify/callback.
-      APP_URL: "${APP_URL:-https://yourspotify-${APP_DOMAIN}}"
-      CORS: "${APP_URLS:-https://yourspotify-${APP_DOMAIN}}"
+      APP_URL: "${APP_URL:-https://yourspotify.${APP_DOMAIN}}"
+      CORS: "${APP_URLS:-https://yourspotify.${APP_DOMAIN}}"
       # The user's own Spotify developer app (x-compose-app.inputs).
       SPOTIFY_PUBLIC: "${SPOTIFY_PUBLIC:-}"
       SPOTIFY_SECRET: "${SPOTIFY_SECRET:-}"
@@ -180,13 +180,13 @@ x-casaos:
       en_us: &tips |
         **Before you start:** create an app on the Spotify developer dashboard (https://developer.spotify.com/dashboard). Add this Redirect URI to it:
 
-        `${APP_URL:-https://yourspotify-${APP_DOMAIN}}/api/oauth/spotify/callback`
+        `${APP_URL:-https://yourspotify.${APP_DOMAIN}}/api/oauth/spotify/callback`
 
         Give Maison the app's **Client ID** and **Client Secret** when it asks for them (install dialog, or the **Setup needed** form on the tile). While the Spotify app is in development mode, add every Spotify account that will use YourSpotify under its **User Management**.
 
         **Sign-in:** YourSpotify is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the app password in the tile menu under **Credentials**. Then click **Login with Spotify**. The first Spotify account to sign in is the admin; under Settings it can stop new registrations.
 
-        Access via: `${APP_URL:-https://yourspotify-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://yourspotify.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

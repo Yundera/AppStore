@@ -191,7 +191,7 @@ x-casaos:
 
         **No server data:** your PDFs are processed in your browser and never uploaded. Download each result when a tool is done: nothing is kept on the server.
 
-        Access via: `${APP_URL:-https://bentopdf-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://bentopdf.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -249,7 +249,7 @@ x-compose-app:
 
       **No server data:** your PDFs are processed in your browser and never uploaded. Download each result when a tool is done: nothing is kept on the server.
 
-      Access via: `${APP_URL:-https://bentopdf-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://bentopdf.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

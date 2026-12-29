@@ -26,7 +26,7 @@ services:
       # The first administrator, created with this password on the first start only.
       ARCANE_DEFAULT_ADMIN_USERNAME: arcane
       ARCANE_DEFAULT_ADMIN_PASSWORD: ${ARCANE_ADMIN_LOGIN}
-      ARCANE_APP_URL: ${APP_URL:-https://arcane-${APP_DOMAIN}}
+      ARCANE_APP_URL: ${APP_URL:-https://arcane.${APP_DOMAIN}}
       # Requests arrive through the box's proxy on a private network: trust its
       # X-Forwarded-* headers for the scheme and the client address.
       ARCANE_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"

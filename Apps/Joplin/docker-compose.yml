@@ -24,7 +24,7 @@ services:
     environment:
       APP_PORT: "22300"
       # The address Joplin builds its links from, and the sync URL the Joplin apps use.
-      APP_BASE_URL: ${APP_URL:-https://joplin-${APP_DOMAIN}}
+      APP_BASE_URL: ${APP_URL:-https://joplin.${APP_DOMAIN}}
       # Only read when the database is first created: the password of the built-in
       # administrator admin@localhost, instead of Joplin's well-known "admin".
       DEFAULT_ADMIN_PASSWORD: $JOPLIN_ADMIN_PASSWORD

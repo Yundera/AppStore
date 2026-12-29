@@ -31,7 +31,7 @@ services:
       PHOTOPRISM_AUTH_MODE: "password"
       PHOTOPRISM_ADMIN_USER: "admin"
       PHOTOPRISM_ADMIN_PASSWORD: $PHOTOPRISM_ADMIN_PASSWORD
-      PHOTOPRISM_SITE_URL: "${APP_URL:-https://photoprism-${APP_DOMAIN}}/"
+      PHOTOPRISM_SITE_URL: "${APP_URL:-https://photoprism.${APP_DOMAIN}}/"
       PHOTOPRISM_SITE_TITLE: "PhotoPrism"
       PHOTOPRISM_SITE_CAPTION: "AI-Powered Photos App"
       # TLS ends at the platform's proxy: serve plain HTTP on 2342 behind it.

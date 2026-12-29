@@ -134,9 +134,9 @@ x-casaos:
 
         **Running a test:** open the app and press **Start**. The test measures the link between your browser and this server, so results depend on the device and network you test from.
 
-        **Past results:** open `${APP_URL:-https://librespeed-${APP_DOMAIN}}/results/stats.php` and sign in with the **Results page password** (tile menu, **Credentials**).
+        **Past results:** open `${APP_URL:-https://librespeed.${APP_DOMAIN}}/results/stats.php` and sign in with the **Results page password** (tile menu, **Credentials**).
 
-        Access via: `${APP_URL:-https://librespeed-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://librespeed.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

@@ -72,8 +72,8 @@ services:
       PAPERCLIP_DEPLOYMENT_EXPOSURE: private
       # The board's own address (auth callbacks, links), and every host it answers on:
       # the private-host guard rejects any other Host header.
-      PAPERCLIP_PUBLIC_URL: "${APP_URL:-https://paperclip-${APP_DOMAIN}}"
-      PAPERCLIP_ALLOWED_HOSTNAMES: "${APP_HOSTS:-paperclip-${APP_DOMAIN}}"
+      PAPERCLIP_PUBLIC_URL: "${APP_URL:-https://paperclip.${APP_DOMAIN}}"
+      PAPERCLIP_ALLOWED_HOSTNAMES: "${APP_HOSTS:-paperclip.${APP_DOMAIN}}"
       # One generated secret per purpose (x-compose-app.secrets).
       BETTER_AUTH_SECRET: "${PAPERCLIP_AUTH_SECRET}"
       PAPERCLIP_AGENT_JWT_SECRET: "${PAPERCLIP_AGENT_JWT_SECRET}"

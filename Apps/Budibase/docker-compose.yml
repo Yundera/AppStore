@@ -58,7 +58,7 @@ services:
       # Encrypts stored datasource credentials and app exports.
       ENCRYPTION_KEY: ${BUDIBASE_ENCRYPTION_KEY}
       # The address Budibase writes into invitation and password-reset links.
-      PLATFORM_URL: ${APP_URL:-https://budibase-${APP_DOMAIN}}
+      PLATFORM_URL: ${APP_URL:-https://budibase.${APP_DOMAIN}}
       TZ: $TZ
       # The image's internal Postgres (LiteLLM's metadata, for the AI
       # features) is SQL_ASCII, which psycopg reads back as bytes: the LiteLLM

@@ -19,7 +19,7 @@ services:
       PGID: $PGID
       TZ: $TZ
       # BookStack builds every link and asset URL from this.
-      APP_URL: "${APP_URL:-https://bookstack-${APP_DOMAIN}}"
+      APP_URL: "${APP_URL:-https://bookstack.${APP_DOMAIN}}"
       # Laravel's encryption key (sessions, 2FA secrets); 32 characters, used as is.
       APP_KEY: "${BOOKSTACK_APP_KEY}"
       DB_HOST: bookstack-db

@@ -61,7 +61,7 @@ services:
       # this listing does not run one, so it is turned off as upstream documents
       # (help.penpot.app technical guide, "Upgrade to 2.19").
       PENPOT_FLAGS: &penpot-flags "enable-registration enable-login-with-password disable-email-verification disable-onboarding disable-admin-console"
-      PENPOT_PUBLIC_URI: &penpot-public-uri "${APP_URL:-https://penpot-${APP_DOMAIN}}"
+      PENPOT_PUBLIC_URI: &penpot-public-uri "${APP_URL:-https://penpot.${APP_DOMAIN}}"
       PENPOT_BACKEND_URI: "http://penpot-backend:6060"
       PENPOT_EXPORTER_URI: "http://penpot-exporter:6061"
       PENPOT_HTTP_SERVER_MAX_BODY_SIZE: "367001600"

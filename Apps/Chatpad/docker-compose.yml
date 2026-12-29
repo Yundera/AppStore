@@ -116,7 +116,7 @@ x-casaos:
 
         **Your data stays in your browser:** chats and the key are stored per browser, not on the server. Use **Database > Export Data** (the database icon at the bottom left) to keep a copy or move them to another device.
 
-        Access via: `${APP_URL:-https://chatpad-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://chatpad.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -184,7 +184,7 @@ x-compose-app:
 
       **Your data stays in your browser:** chats and the key are stored per browser, not on the server. Use **Database > Export Data** (the database icon at the bottom left) to keep a copy or move them to another device.
 
-      Access via: `${APP_URL:-https://chatpad-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://chatpad.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

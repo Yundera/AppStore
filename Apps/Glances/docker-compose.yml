@@ -132,7 +132,7 @@ x-casaos:
 
         **Host access:** Glances sees the server's processes and reads Docker container statistics through the Docker socket. It changes nothing and keeps no data of its own.
 
-        Access via: `${APP_URL:-https://glances-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://glances.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -191,7 +191,7 @@ x-compose-app:
 
       **Host access:** Glances sees the server's processes and reads Docker container statistics through the Docker socket. It changes nothing and keeps no data of its own.
 
-      Access via: `${APP_URL:-https://glances-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://glances.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

@@ -26,11 +26,11 @@ services:
       PGID: $PGID
       TZ: $TZ
       # The address Healthchecks builds ping URLs, links and emails from.
-      SITE_ROOT: ${APP_URL:-https://healthchecks-${APP_DOMAIN}}
+      SITE_ROOT: ${APP_URL:-https://healthchecks.${APP_DOMAIN}}
       SITE_NAME: Healthchecks
       # Every host the box serves the app at, plus loopback for the image's own
       # readiness probe (curl http://127.0.0.1:8000/health).
-      ALLOWED_HOSTS: ${APP_HOSTS:-healthchecks-${APP_DOMAIN}},localhost,127.0.0.1
+      ALLOWED_HOSTS: ${APP_HOSTS:-healthchecks.${APP_DOMAIN}},localhost,127.0.0.1
       # Django signing key; set here so the image does not have to generate one.
       SECRET_KEY: ${HEALTHCHECKS_SECRET_KEY}
       # Created on every start if no account with this email exists yet.
@@ -94,7 +94,7 @@ x-casaos:
         # Your first check
 
         1. Click **Add Check**, set its period and grace time.
-        2. Copy the check's ping URL (it starts with `${APP_URL:-https://healthchecks-${APP_DOMAIN}}/ping/`) and call it at the end of your job, for example in a crontab:
+        2. Copy the check's ping URL (it starts with `${APP_URL:-https://healthchecks.${APP_DOMAIN}}/ping/`) and call it at the end of your job, for example in a crontab:
 
            `0 3 * * * /usr/local/bin/backup.sh && curl -fsS -m 10 --retry 5 -o /dev/null <ping URL>`
 

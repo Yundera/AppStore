@@ -207,7 +207,7 @@ x-casaos:
 
         **Your documents live in your browser:** Dillinger saves them in the browser's local storage, not on the server. Clearing your browser data deletes them; use **Export as** to keep a copy.
 
-        Access via: `${APP_URL:-https://dillinger-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://dillinger.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -264,7 +264,7 @@ x-compose-app:
 
       **Your documents live in your browser:** Dillinger saves them in the browser's local storage, not on the server. Clearing your browser data deletes them; use **Export as** to keep a copy.
 
-      Access via: `${APP_URL:-https://dillinger-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://dillinger.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

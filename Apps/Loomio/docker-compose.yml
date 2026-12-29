@@ -16,7 +16,7 @@ x-loomio-env: &loomio-env
   # The address Loomio builds every link and email at. It is also the only origin its
   # realtime websocket (/cable, Action Cable) and its collaborative editor
   # (/collab_server) accept, so it must be the address the tile opens.
-  CANONICAL_HOST: ${APP_HOST:-loomio-${APP_DOMAIN}}
+  CANONICAL_HOST: ${APP_HOST:-loomio.${APP_DOMAIN}}
   # Links and cookies are https. The platform proxy terminates TLS, so Loomio is told
   # to treat every request as https (upstream's documented setting for this case)
   # instead of redirecting the proxy's plain-HTTP hop.
@@ -59,7 +59,7 @@ x-loomio-env: &loomio-env
   # Notification emails carry a reply-to on this host. Reply-by-email needs an
   # inbound mail server on port 25 (upstream's Haraka), which this listing does not
   # ship: replies bounce, and people answer on the site instead.
-  REPLY_HOSTNAME: ${APP_HOST:-loomio-${APP_DOMAIN}}
+  REPLY_HOSTNAME: ${APP_HOST:-loomio.${APP_DOMAIN}}
 
 services:
   # ── The app's own router ───────────────────────────────────────────

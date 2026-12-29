@@ -21,7 +21,7 @@ After installation:
 
 1. Navigate to `/DATA/AppData/nginx/www/`
 2. Upload your website files (HTML, CSS, JavaScript, images, etc.)
-3. Access your site at `https://nginx-username.nsl.sh/`
+3. Access your site at `https://nginx.username.nsl.sh/`
 
 ### File Structure
 

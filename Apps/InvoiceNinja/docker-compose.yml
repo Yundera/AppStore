@@ -43,7 +43,7 @@ services:
     container_name: invoiceninja-app
     restart: unless-stopped
     environment:
-      APP_URL: "${APP_URL:-https://invoiceninja-${APP_DOMAIN}}"
+      APP_URL: "${APP_URL:-https://invoiceninja.${APP_DOMAIN}}"
       # Laravel's encryption key: exactly 32 characters, the AES-256-CBC key length.
       APP_KEY: "${INVOICENINJA_APP_KEY}"
       APP_CIPHER: AES-256-CBC

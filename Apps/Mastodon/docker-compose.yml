@@ -36,7 +36,7 @@ services:
       LOCAL_DOMAIN: mastodon.${APP_DOMAIN}
       # Mastodon refuses any Host it does not know (Rails host authorization): every
       # address the box serves the app at is allowed.
-      ALTERNATE_DOMAINS: ${APP_HOSTS:-mastodon-${APP_DOMAIN},mastodon.${APP_DOMAIN}}
+      ALTERNATE_DOMAINS: ${APP_HOSTS:-mastodon.${APP_DOMAIN}}
       DB_HOST: mastodon-db
       DB_PORT: "5432"
       DB_NAME: mastodon

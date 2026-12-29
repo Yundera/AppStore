@@ -27,7 +27,7 @@ services:
       # One container runs both the API and the flow worker (upstream default).
       AP_CONTAINER_TYPE: WORKER_AND_APP
       AP_ENVIRONMENT: prod
-      AP_FRONTEND_URL: ${APP_URL:-https://activepieces-${APP_DOMAIN}}
+      AP_FRONTEND_URL: ${APP_URL:-https://activepieces.${APP_DOMAIN}}
       AP_ENGINE_EXECUTABLE_PATH: dist/packages/engine/main.js
       AP_ENCRYPTION_KEY: ${AP_ENCRYPTION_KEY}
       AP_JWT_SECRET: ${AP_JWT_SECRET}
@@ -235,7 +235,7 @@ x-casaos:
       en_us: &tips |
         **The first visit creates the administrator.** Open Activepieces right after installing and sign up: the first account becomes the platform admin. After that, sign-up is closed and other people join only through an invitation you send from the app.
 
-        **Webhooks** for your flows are served under `${APP_URL:-https://activepieces-${APP_DOMAIN}}/api/v1/webhooks/`; each webhook trigger shows its full URL.
+        **Webhooks** for your flows are served under `${APP_URL:-https://activepieces.${APP_DOMAIN}}/api/v1/webhooks/`; each webhook trigger shows its full URL.
 
         The first start sets up the database and can take a minute or two.
   index: /

@@ -37,7 +37,7 @@ services:
       # and its websocket (/api/v4/websocket) use the address the browser opened, and
       # the websocket only checks that the Origin matches that host, so it works
       # behind the platform proxy without any CORS setting.
-      MM_SERVICESETTINGS_SITEURL: ${APP_URL:-https://mattermost-${APP_DOMAIN}}
+      MM_SERVICESETTINGS_SITEURL: ${APP_URL:-https://mattermost.${APP_DOMAIN}}
       MM_SERVICESETTINGS_LISTENADDRESS: ":8065"
       # mmctl --local (healthcheck, admin-account step, password change). The image
       # already sets it; stated here because the listing depends on it.

@@ -84,7 +84,7 @@ x-casaos:
       - Store the data of your scripts, backup tools (restic, rclone, Kopia, Duplicati…) and apps
       - Point any S3 client (AWS CLI, `mc`, SDKs) at the S3 API address
 
-      The web console and the S3 API are separate addresses: the console opens from the tile, and the S3 API is at `${ROUTE_RUSTFS_API_URL:-https://rustfs-api-${APP_DOMAIN}}`. Everything is kept in the app's own folder.
+      The web console and the S3 API are separate addresses: the console opens from the tile, and the S3 API is at `${ROUTE_RUSTFS_API_URL:-https://rustfs-api.${APP_DOMAIN}}`. Everything is kept in the app's own folder.
   tips:
     before_install:
       en_us: &tips |
@@ -94,7 +94,7 @@ x-casaos:
 
         # Use it from an S3 client
 
-        The S3 API is at `${ROUTE_RUSTFS_API_URL:-https://rustfs-api-${APP_DOMAIN}}` (path-style addressing, region `us-east-1`). Create a separate access key for each app or backup tool in the console (Access Keys), rather than giving it the root account.
+        The S3 API is at `${ROUTE_RUSTFS_API_URL:-https://rustfs-api.${APP_DOMAIN}}` (path-style addressing, region `us-east-1`). Create a separate access key for each app or backup tool in the console (Access Keys), rather than giving it the root account.
 
 x-compose-app:
   schema_version: 2

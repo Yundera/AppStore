@@ -26,7 +26,7 @@ services:
     environment:
       # The address every link, the Wings node configuration and the daemon's callbacks
       # are built from: the address the tile opens.
-      APP_URL: ${APP_URL:-https://pterodactylpanel-${APP_DOMAIN}}
+      APP_URL: ${APP_URL:-https://pterodactylpanel.${APP_DOMAIN}}
       APP_ENV: production
       APP_TIMEZONE: UTC
       # Settings edited in the admin area are stored in the database.

@@ -135,7 +135,7 @@ x-casaos:
 
         **Settings** (site title, footer, table of contents, language) are in `/DATA/AppData/raneto/config/config/config.js`; restart the app after editing it.
 
-        Access via: `${APP_URL:-https://raneto-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://raneto.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

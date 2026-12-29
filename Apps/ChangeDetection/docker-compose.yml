@@ -64,7 +64,7 @@ services:
       # The app's public address, used for the links in notifications. USE_X_SETTINGS
       # stays off: the gate sends X-Forwarded-Port: 80, which ProxyFix would append to
       # the host (`https://<host>:80`) and fail every form's CSRF referrer check.
-      BASE_URL: "${APP_URL:-https://changedetection-${APP_DOMAIN}}"
+      BASE_URL: "${APP_URL:-https://changedetection.${APP_DOMAIN}}"
       TZ: $TZ
     expose:
       - 5000

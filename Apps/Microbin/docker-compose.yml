@@ -67,7 +67,7 @@ services:
       # Relative to the image's working directory: /app/microbin_data, the mapped volume.
       MICROBIN_DATA_DIR: "microbin_data"
       # The address MicroBin writes into the links and QR codes it shows.
-      MICROBIN_PUBLIC_PATH: "${APP_URL:-https://microbin-${APP_DOMAIN}}/"
+      MICROBIN_PUBLIC_PATH: "${APP_URL:-https://microbin.${APP_DOMAIN}}/"
       MICROBIN_QR: "true"
       # The /admin page: upstream's default password is a published constant, so it
       # gets a generated one (shown under Credentials in the tile menu).
@@ -135,7 +135,7 @@ x-casaos:
       en_us: |
         **Sign-in:** MicroBin has no accounts of its own, so it is protected by your server account (single sign-on). Links to pastes open for people signed in to this server; on a server without single sign-on, use the app password shown under **Credentials** in the tile menu.
 
-        **Admin page:** `${APP_URL:-https://microbin-${APP_DOMAIN}}/admin` lists and deletes every upload. Sign in there with the **Admin page** credentials from the tile menu.
+        **Admin page:** `${APP_URL:-https://microbin.${APP_DOMAIN}}/admin` lists and deletes every upload. Sign in there with the **Admin page** credentials from the tile menu.
 
         **Expiry:** uploads expire after 24 hours by default; choose another expiry when you create one. Uploads nobody opens for 90 days are removed.
 
@@ -200,7 +200,7 @@ x-compose-app:
     en_us: |
       **Sign-in:** MicroBin has no accounts of its own, so it is protected by your server account (single sign-on). Links to pastes open for people signed in to this server; on a server without single sign-on, use the app password shown under **Credentials** in the tile menu.
 
-      **Admin page:** `${APP_URL:-https://microbin-${APP_DOMAIN}}/admin` lists and deletes every upload. Sign in there with the **Admin page** credentials from the tile menu.
+      **Admin page:** `${APP_URL:-https://microbin.${APP_DOMAIN}}/admin` lists and deletes every upload. Sign in there with the **Admin page** credentials from the tile menu.
 
       **Expiry:** uploads expire after 24 hours by default; choose another expiry when you create one. Uploads nobody opens for 90 days are removed.
   secrets:

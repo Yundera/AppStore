@@ -26,7 +26,7 @@ services:
       MINIO_ROOT_USER: admin
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       # Where the console is reached, for its redirects.
-      MINIO_BROWSER_REDIRECT_URL: ${APP_URL:-https://minio-${APP_DOMAIN}}
+      MINIO_BROWSER_REDIRECT_URL: ${APP_URL:-https://minio.${APP_DOMAIN}}
     expose:
       - "9001" # web console
       - "9000" # S3 API (every request is signed with an access key)
@@ -76,7 +76,7 @@ x-casaos:
       - Store the data of your scripts, backup tools (restic, rclone, Kopia, Duplicati…) and apps
       - Point any S3 client (AWS CLI, `mc`, SDKs) at the S3 API address
 
-      The web console and the S3 API are separate addresses: the console opens from the tile, and the S3 API is at `${ROUTE_MINIO_API_URL:-https://minio-api-${APP_DOMAIN}}`. Everything is kept in the app's own folder.
+      The web console and the S3 API are separate addresses: the console opens from the tile, and the S3 API is at `${ROUTE_MINIO_API_URL:-https://minio-api.${APP_DOMAIN}}`. Everything is kept in the app's own folder.
   tips:
     before_install:
       en_us: &tips |
@@ -86,9 +86,9 @@ x-casaos:
 
         # Use it from an S3 client
 
-        The S3 API is at `${ROUTE_MINIO_API_URL:-https://minio-api-${APP_DOMAIN}}` (path-style addressing, region `us-east-1`). The console in this edition only browses buckets and objects, so create access keys with the MinIO client:
+        The S3 API is at `${ROUTE_MINIO_API_URL:-https://minio-api.${APP_DOMAIN}}` (path-style addressing, region `us-east-1`). The console in this edition only browses buckets and objects, so create access keys with the MinIO client:
 
-        1. `mc alias set mybox ${ROUTE_MINIO_API_URL:-https://minio-api-${APP_DOMAIN}} admin <the password>`
+        1. `mc alias set mybox ${ROUTE_MINIO_API_URL:-https://minio-api.${APP_DOMAIN}} admin <the password>`
         2. `mc admin accesskey create mybox` prints a new access key and secret key for your app or backup tool.
 
         You can also give a client the root account directly, though a separate key per client is safer.

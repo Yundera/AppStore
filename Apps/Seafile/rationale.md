@@ -55,8 +55,8 @@ Seafile is one web address served by three programs: seahub (and its file server
 
 That dispatch is the app's business, so it lives in the app: `seafile-router`, an nginx
 service whose config ships inline in this listing (`configs: seafile-router`). The
-platform only routes `seafile-<domain>` to the router's port 80 — the plain three-label
-shape every other app uses — and knows nothing of the paths behind it. (It used to be a
+platform only routes `seafile.<domain>` to the router's port 80 — the plain
+`<app>.<domain>` shape every other app uses — and knows nothing of the paths behind it. (It used to be a
 Caddy `handle_path` tree in the labels, which tied the listing to Caddy.)
 
 The router is configured for what Seafile needs and nginx does not do by default: no

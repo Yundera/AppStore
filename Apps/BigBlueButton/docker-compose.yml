@@ -113,13 +113,13 @@ services:
         limits:
           memory: 1G
     environment:
-      DOMAIN: ${APP_HOST:-bigbluebutton-${APP_DOMAIN}}
+      DOMAIN: ${APP_HOST:-bigbluebutton.${APP_DOMAIN}}
       SHARED_SECRET: ${BBB_SHARED_SECRET}
       PAGE_TOKEN_SECRET: ${BBB_PAGE_TOKEN_SECRET}
       TURN_SECRET: ${TURN_SECRET}
       # Where browsers find STUN/TURN (coturn below). The public IP, not the host name:
       # the name may resolve to a gateway that does not carry TURN.
-      TURN_HOST: ${APP_PUBLIC_IPV4:-${APP_HOST:-bigbluebutton-${APP_DOMAIN}}}
+      TURN_HOST: ${APP_PUBLIC_IPV4:-${APP_HOST:-bigbluebutton.${APP_DOMAIN}}}
       ENABLE_RECORDING: "false"
       ENABLE_HTTPS_PROXY: "false"
       # The v4.0.3 bbb-web template reads this unconditionally (`isTrue`) and crash-loops
@@ -163,7 +163,7 @@ services:
         limits:
           memory: 1G
     environment:
-      DOMAIN: ${APP_HOST:-bigbluebutton-${APP_DOMAIN}}
+      DOMAIN: ${APP_HOST:-bigbluebutton.${APP_DOMAIN}}
       SHARED_SECRET: ${BBB_SHARED_SECRET}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     configs:
@@ -337,7 +337,7 @@ services:
       LIVEKIT_HOST: http://livekit:7880
       LIVEKIT_KEY: bbb
       LIVEKIT_SECRET: ${LIVEKIT_SECRET}
-      LIVEKIT_BBB_DOMAIN: ${APP_HOST:-bigbluebutton-${APP_DOMAIN}}
+      LIVEKIT_BBB_DOMAIN: ${APP_HOST:-bigbluebutton.${APP_DOMAIN}}
       LIVEKIT_SIP_ENABLED: "false"
       # No FreeSWITCH, mediasoup or Kurento: LiveKit carries all media.
       MEDIA_SERVER_ADAPTERS: "[]"
@@ -479,12 +479,12 @@ services:
       SECRET_KEY_BASE: ${GREENLIGHT_SECRET_KEY_BASE}
       # The public API URL, not the internal nginx: Greenlight also hands browsers the
       # join links it builds from this, so it must be the address they reach.
-      BIGBLUEBUTTON_ENDPOINT: ${APP_URL:-https://bigbluebutton-${APP_DOMAIN}}/bigbluebutton/api/
+      BIGBLUEBUTTON_ENDPOINT: ${APP_URL:-https://bigbluebutton.${APP_DOMAIN}}/bigbluebutton/api/
       BIGBLUEBUTTON_SECRET: ${BBB_SHARED_SECRET}
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@bigbluebutton-postgres:5432/greenlight
       REDIS_URL: redis://bigbluebutton-redis:6379
       # Rails host authorization: every address the box serves the app at.
-      URL_HOST: ${APP_HOSTS:-bigbluebutton-${APP_DOMAIN}}
+      URL_HOST: ${APP_HOSTS:-bigbluebutton.${APP_DOMAIN}}
       LOG_LEVEL: info
       # Mail (account verification, invitations, password resets) through the PCS relay:
       # port 587, no authentication.

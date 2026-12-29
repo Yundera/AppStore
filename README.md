@@ -4,7 +4,7 @@
 The official curated app store for [Yundera](https://yundera.com) Personal Cloud Servers (PCS).
 Each app is a Docker Compose project that **Maison**, the PCS dashboard, installs and keeps up
 to date. Every app is reachable over HTTPS by default through Caddy, at addresses like
-`https://memos-alice.nsl.sh`, and can sit behind the PCS's single sign-on.
+`https://memos.alice.nsl.sh`, and can sit behind the PCS's single sign-on.
 
 The store uses the CasaOS store layout, and every app carries an `x-casaos` block, so it also
 loads in CasaOS. Maison reads each app's `x-compose-app` manifest.

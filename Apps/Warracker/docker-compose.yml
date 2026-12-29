@@ -66,8 +66,8 @@ services:
       # Flask session and JWT signing key.
       SECRET_KEY: ${WARRACKER_SECRET_KEY}
       # Public URL, used for login redirects and links in e-mails.
-      FRONTEND_URL: ${APP_URL:-https://warracker-${APP_DOMAIN}}
-      APP_BASE_URL: ${APP_URL:-https://warracker-${APP_DOMAIN}}
+      FRONTEND_URL: ${APP_URL:-https://warracker.${APP_DOMAIN}}
+      APP_BASE_URL: ${APP_URL:-https://warracker.${APP_DOMAIN}}
       FLASK_ENV: production
       WARRACKER_MEMORY_MODE: optimized
       MAX_UPLOAD_MB: "32"

@@ -141,7 +141,7 @@ x-casaos:
 
         **Getting started:** the dashboard starts empty. Click **Add an application here** (or the list icon at the bottom right, then **Add**) to add your first tile. The gear icon opens the settings: search provider, background, language and Heimdall's optional users.
 
-        Access via: `${APP_URL:-https://heimdall-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://heimdall.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

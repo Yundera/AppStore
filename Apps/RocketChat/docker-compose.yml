@@ -67,7 +67,7 @@ services:
       # (GridFS) by default; this holds anything switched to file-system storage.
       - ${DATA_ROOT:-/DATA}/AppData/rocketchat/uploads:/app/uploads
     environment:
-      ROOT_URL: ${APP_URL:-https://rocketchat-${APP_DOMAIN}}
+      ROOT_URL: ${APP_URL:-https://rocketchat.${APP_DOMAIN}}
       PORT: "3000"
       DEPLOY_METHOD: docker
       MONGO_URL: mongodb://rocketchat-db:27017/rocketchat?replicaSet=rs0

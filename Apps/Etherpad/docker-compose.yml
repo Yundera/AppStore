@@ -185,7 +185,7 @@ x-casaos:
         the `user` login. That login opens every pad on this server, so give it only to
         people you trust.
 
-        **Admin page:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) signs in
+        **Admin page:** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) signs in
         as `admin` with the admin password (Credentials): list and delete pads, install plugins.
       ko_kr: |
         **로그인:** 브라우저가 사용자 이름과 비밀번호를 묻습니다. `user`와 타일 메뉴 →
@@ -197,7 +197,7 @@ x-casaos:
         **공유:** 문서 주소(도구 모음의 공유 버튼)를 `user` 로그인 정보와 함께 보내세요.
         이 로그인으로 이 서버의 모든 문서를 열 수 있으니 믿을 수 있는 사람에게만 알려 주세요.
 
-        **관리자 페이지:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin)에서
+        **관리자 페이지:** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin)에서
         `admin`과 관리자 비밀번호(Credentials)로 로그인합니다. 문서 목록·삭제, 플러그인 설치.
       fr_fr: |
         **Connexion :** le navigateur demande un nom d'utilisateur et un mot de passe.
@@ -210,7 +210,7 @@ x-casaos:
         avec l'identifiant `user`. Il ouvre tous les pads de ce serveur : ne le donnez
         qu'à des personnes de confiance.
 
-        **Administration :** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) se
+        **Administration :** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) se
         connecte en `admin` avec le mot de passe admin (Credentials) : lister et supprimer
         des pads, installer des plugins.
       es_es: |
@@ -224,7 +224,7 @@ x-casaos:
         el acceso `user`. Ese acceso abre todos los pads de este servidor: dalo solo a
         personas de confianza.
 
-        **Administración:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) entra
+        **Administración:** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) entra
         como `admin` con la contraseña de administrador (Credentials): listar y borrar pads,
         instalar plugins.
       zh_cn: |
@@ -235,7 +235,7 @@ x-casaos:
         **分享：** 把文档地址（工具栏中的分享按钮）连同 `user` 登录信息一起发送。该登录可以打开
         本服务器上的所有文档，请只告诉信任的人。
 
-        **管理页面：** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) 使用 `admin`
+        **管理页面：** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) 使用 `admin`
         和管理员密码（Credentials）登录：列出和删除文档、安装插件。
 
 x-compose-app:
@@ -388,7 +388,7 @@ x-compose-app:
       the `user` login. That login opens every pad on this server, so give it only to
       people you trust.
 
-      **Admin page:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) signs in
+      **Admin page:** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) signs in
       as `admin` with the admin password (Credentials): list and delete pads, install plugins.
     ko_kr: |
       **로그인:** 브라우저가 사용자 이름과 비밀번호를 묻습니다. `user`와 타일 메뉴 →
@@ -400,7 +400,7 @@ x-compose-app:
       **공유:** 문서 주소(도구 모음의 공유 버튼)를 `user` 로그인 정보와 함께 보내세요.
       이 로그인으로 이 서버의 모든 문서를 열 수 있으니 믿을 수 있는 사람에게만 알려 주세요.
 
-      **관리자 페이지:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin)에서
+      **관리자 페이지:** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin)에서
       `admin`과 관리자 비밀번호(Credentials)로 로그인합니다. 문서 목록·삭제, 플러그인 설치.
     fr_fr: |
       **Connexion :** le navigateur demande un nom d'utilisateur et un mot de passe.
@@ -413,7 +413,7 @@ x-compose-app:
       avec l'identifiant `user`. Il ouvre tous les pads de ce serveur : ne le donnez
       qu'à des personnes de confiance.
 
-      **Administration :** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) se
+      **Administration :** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) se
       connecte en `admin` avec le mot de passe admin (Credentials) : lister et supprimer
       des pads, installer des plugins.
     es_es: |
@@ -427,7 +427,7 @@ x-compose-app:
       el acceso `user`. Ese acceso abre todos los pads de este servidor: dalo solo a
       personas de confianza.
 
-      **Administración:** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) entra
+      **Administración:** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) entra
       como `admin` con la contraseña de administrador (Credentials): listar y borrar pads,
       instalar plugins.
     zh_cn: |
@@ -438,5 +438,5 @@ x-compose-app:
       **分享：** 把文档地址（工具栏中的分享按钮）连同 `user` 登录信息一起发送。该登录可以打开
       本服务器上的所有文档，请只告诉信任的人。
 
-      **管理页面：** [/admin](${APP_URL:-https://etherpad-${APP_DOMAIN}}/admin) 使用 `admin`
+      **管理页面：** [/admin](${APP_URL:-https://etherpad.${APP_DOMAIN}}/admin) 使用 `admin`
       和管理员密码（Credentials）登录：列出和删除文档、安装插件。

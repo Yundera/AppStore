@@ -34,8 +34,8 @@ services:
       BETTER_AUTH_SECRET: ${GITEAMIRROR_AUTH_SECRET}
       ENCRYPTION_SECRET: ${GITEAMIRROR_ENCRYPTION_SECRET}
       # Better Auth refuses a sign-in from an origin it does not know.
-      BETTER_AUTH_URL: ${APP_URL:-https://giteamirror-${APP_DOMAIN}}
-      BETTER_AUTH_TRUSTED_ORIGINS: ${APP_URLS:-https://giteamirror-${APP_DOMAIN}}
+      BETTER_AUTH_URL: ${APP_URL:-https://giteamirror.${APP_DOMAIN}}
+      BETTER_AUTH_TRUSTED_ORIGINS: ${APP_URLS:-https://giteamirror.${APP_DOMAIN}}
       # Upstream's default, stated: once the first account exists, sign-up is refused.
       AUTH_ALLOW_SIGNUP: "false"
     deploy:

@@ -6,7 +6,7 @@ name: kopia
 #
 # Three containers, the same shape the Yundera platform stack uses, and a small router:
 #
-#   kopia         AppShield gate. The only public entrypoint (kopia-${APP_DOMAIN}).
+#   kopia         AppShield gate. The only public entrypoint (kopia.${APP_DOMAIN}).
 #   kopia-router  nginx between the gate and the UI. See its config below.
 #   kopia-app     `kopia server --ui` — kopia's own web UI, to browse and restore.
 #   kopia-engine  `maison-engine serve` — the container Maison `docker exec`s into.

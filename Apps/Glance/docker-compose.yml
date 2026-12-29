@@ -188,7 +188,7 @@ x-casaos:
 
         **Your dashboard:** it starts with a sample page (calendar, RSS feeds, Hacker News, Lobsters, weather). To make it yours, edit `config/glance.yml` in the app folder (`/DATA/AppData/glance/config/glance.yml`) with the Files app (from the App Store); Glance reloads it on save. The widgets are documented at https://github.com/glanceapp/glance/blob/main/docs/configuration.md
 
-        Access via: `${APP_URL:-https://glance-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://glance.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

@@ -29,12 +29,12 @@ services:
       PAPERLESS_DBUSER: paperless
       PAPERLESS_DBPASS: ${PAPERLESS_DB_PASSWORD}
       PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY}
-      PAPERLESS_URL: ${APP_URL:-https://paperlessngx-${APP_DOMAIN}}
+      PAPERLESS_URL: ${APP_URL:-https://paperlessngx.${APP_DOMAIN}}
       # Since 3.5.0, setting PAPERLESS_URL narrows the accepted Host headers to
       # that one hostname (plus localhost for the healthcheck). Every address
       # Maison serves the app at is listed here, primary first, so the box's
       # other name forms keep working instead of answering 400 Bad Request.
-      PAPERLESS_ALLOWED_HOSTS: ${APP_HOSTS:-paperlessngx-${APP_DOMAIN},paperlessngx-${APP_PUBLIC_IP_DASH}.sslip.io}
+      PAPERLESS_ALLOWED_HOSTS: ${APP_HOSTS:-paperlessngx.${APP_DOMAIN},paperlessngx-${APP_PUBLIC_IP_DASH}.sslip.io}
       PAPERLESS_TIKA_ENABLED: 1
       PAPERLESS_TIKA_ENDPOINT: http://tika:9998
       PAPERLESS_TIKA_GOTENBERG_ENDPOINT: http://gotenberg:3000

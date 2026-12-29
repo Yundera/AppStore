@@ -39,7 +39,7 @@ services:
       initial_email: admin@${APP_DOMAIN}
       # The address OneDev builds its links and clone URLs from (first setup only;
       # later under Administration > System Settings).
-      initial_server_url: ${APP_URL:-https://onedev-${APP_DOMAIN}}
+      initial_server_url: ${APP_URL:-https://onedev.${APP_DOMAIN}}
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/opt/onedev
     depends_on:

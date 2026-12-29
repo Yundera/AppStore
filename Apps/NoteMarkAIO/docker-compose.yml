@@ -63,7 +63,7 @@ services:
       # base64-encoded token-signing key, generated per install (x-compose-app.secrets).
       JWT_SECRET: "${NOTEMARK_JWT_SECRET}"
       # The address the browser uses; must not end in a slash.
-      PUBLIC_URL: "${APP_URL:-https://notemarkaio-${APP_DOMAIN}}"
+      PUBLIC_URL: "${APP_URL:-https://notemarkaio.${APP_DOMAIN}}"
       # Image defaults, stated for clarity: SQLite database and notes under /data.
       DB__TYPE: "sqlite"
       DB__URI: "/data/db.sqlite"

@@ -212,7 +212,7 @@ through a real CasaOS store registration rather than a hand-run `docker compose 
 
 - All four containers start; `odysseus-backend` reports healthy and AppShield reaches it
   on `http://odysseus-backend:7000/api/health` (200).
-- An unauthenticated request to `https://odysseus-<domain>/` 302s to
+- An unauthenticated request to `https://odysseus.<domain>/` 302s to
   `/nhl-auth/oidc/login` and on to Dex with `client_id=odysseus`, confirming the OIDC
   client registered under the right name.
 - "Log in with CasaOS" lands directly in the Odysseus chat UI — no second login prompt.
@@ -225,7 +225,7 @@ Earlier validation of the pre-AppShield packaging, on 2026-07-29/30:
 - All three containers start; `odysseus` reports healthy ~40 s after `up`.
 - ChromaDB connects and creates its collections; FastEmbed loads the MiniLM model
   (384 dimensions); SearXNG returns JSON results to the app.
-- `https://odysseus-<domain>/` redirects to `/login` and serves the UI; login with
+- `https://odysseus.<domain>/` redirects to `/login` and serves the UI; login with
   `admin` / the admin password (then the box-wide default, now `ODYSSEUS_ADMIN_PASSWORD`) returns 200 and sets a `Secure; HttpOnly`
   session cookie; authenticated requests to `/` and `/api/models` return 200.
 - Appears as a managed app tile in the CasaOS dashboard, with the `tips.before_install`

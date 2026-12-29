@@ -25,7 +25,7 @@ x-authentik-env: &authentik-env
   # The address authentik writes into links and shows its admins. It seeds the
   # base URL setting while that is empty and never overwrites it afterwards.
   # Required since 2026.11: without a base URL authentik does not start.
-  AUTHENTIK_WEB__BASE_URL: ${APP_URL:-https://authentik-${APP_DOMAIN}}
+  AUTHENTIK_WEB__BASE_URL: ${APP_URL:-https://authentik.${APP_DOMAIN}}
   AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
 
 services:

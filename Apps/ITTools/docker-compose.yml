@@ -188,7 +188,7 @@ x-casaos:
 
         **No server data:** the tools run in your browser. Favourites are kept in your browser, not on the server.
 
-        Access via: `${APP_URL:-https://ittools-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://ittools.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -248,7 +248,7 @@ x-compose-app:
 
       **No server data:** the tools run in your browser. Favourites are kept in your browser, not on the server.
 
-      Access via: `${APP_URL:-https://ittools-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://ittools.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

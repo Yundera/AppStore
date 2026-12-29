@@ -89,7 +89,7 @@ x-casaos:
 
         GoAway answers **DNS-over-HTTPS** on a second address of its own:
 
-        `${ROUTE_GOAWAY_DNS_URL:-https://goaway-dns-${APP_DOMAIN}}/dns-query`
+        `${ROUTE_GOAWAY_DNS_URL:-https://goaway-dns.${APP_DOMAIN}}/dns-query`
 
         - Browsers (Firefox, Chrome, Edge) accept that URL directly under *Secure DNS* / *Use secure DNS* with a custom provider.
         - **Android** (Private DNS) and **iOS/macOS** take DNS-over-HTTPS through a profile or an app such as Intra or DNSCloak.

@@ -99,7 +99,7 @@ services:
       # authorization server fronting Dex and gates exactly the path named by the
       # resource URL (/mcp) on Bearer tokens; everything else stays behind the
       # SSO gate.
-      OAUTH_RESOURCE: "${APP_URL:-https://browsermcp-${APP_DOMAIN}}/mcp"
+      OAUTH_RESOURCE: "${APP_URL:-https://browsermcp.${APP_DOMAIN}}/mcp"
       OAUTH_SCOPE: "mcp"
       OAUTH_DATA_DIR: "/data/oauth"
     volumes:
@@ -242,13 +242,13 @@ x-casaos:
           "mcpServers": {
             "browser-mcp": {
               "type": "http",
-              "url": "${APP_URL:-https://browsermcp-${APP_DOMAIN}}/mcp"
+              "url": "${APP_URL:-https://browsermcp.${APP_DOMAIN}}/mcp"
             }
           }
         }
         ```
         For clients that need a pre-created client_id/client_secret (n8n, custom
-        scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
+        scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
 
         **Option 2: Local Docker connection (no auth required)**
 
@@ -308,12 +308,12 @@ x-casaos:
           "mcpServers": {
             "browser-mcp": {
               "type": "http",
-              "url": "${APP_URL:-https://browsermcp-${APP_DOMAIN}}/mcp"
+              "url": "${APP_URL:-https://browsermcp.${APP_DOMAIN}}/mcp"
             }
           }
         }
         ```
-        对于需要预先创建 client_id/client_secret 的客户端（n8n、自定义脚本），请从已登录本应用的浏览器向 **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth/clients** 发送 `POST` 注册请求（包含 `client_name` 和 `redirect_uris` 的 JSON）来创建；**${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth** 页面可列出并撤销已有客户端。
+        对于需要预先创建 client_id/client_secret 的客户端（n8n、自定义脚本），请从已登录本应用的浏览器向 **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth/clients** 发送 `POST` 注册请求（包含 `client_name` 和 `redirect_uris` 的 JSON）来创建；**${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth** 页面可列出并撤销已有客户端。
 
         **选项 2：本地 Docker 连接（无需认证）**
         ```json
@@ -368,12 +368,12 @@ x-casaos:
           "mcpServers": {
             "browser-mcp": {
               "type": "http",
-              "url": "${APP_URL:-https://browsermcp-${APP_DOMAIN}}/mcp"
+              "url": "${APP_URL:-https://browsermcp.${APP_DOMAIN}}/mcp"
             }
           }
         }
         ```
-        client_id/client_secret를 미리 만들어야 하는 클라이언트(n8n, 커스텀 스크립트)는 이 앱에 로그인된 브라우저에서 **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth/clients** 로 등록 정보(`client_name`과 `redirect_uris`가 담긴 JSON)를 `POST`해서 만드세요. **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth** 에서 기존 클라이언트를 확인하고 폐기할 수 있습니다.
+        client_id/client_secret를 미리 만들어야 하는 클라이언트(n8n, 커스텀 스크립트)는 이 앱에 로그인된 브라우저에서 **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth/clients** 로 등록 정보(`client_name`과 `redirect_uris`가 담긴 JSON)를 `POST`해서 만드세요. **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth** 에서 기존 클라이언트를 확인하고 폐기할 수 있습니다.
 
         **옵션 2: 로컬 Docker 연결 (인증 불필요)**
 
@@ -548,13 +548,13 @@ x-compose-app:
         "mcpServers": {
           "browser-mcp": {
             "type": "http",
-            "url": "${APP_URL:-https://browsermcp-${APP_DOMAIN}}/mcp"
+            "url": "${APP_URL:-https://browsermcp.${APP_DOMAIN}}/mcp"
           }
         }
       }
       ```
       For clients that need a pre-created client_id/client_secret (n8n, custom
-      scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
+      scripts), create it with a `POST` of its registration (JSON with `client_name` and `redirect_uris`) to **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth/clients**, sent from a browser signed in to this app; **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth** lists the clients that exist and revokes them.
 
       **Option 2: Local Docker connection (no auth required)**
 
@@ -614,12 +614,12 @@ x-compose-app:
         "mcpServers": {
           "browser-mcp": {
             "type": "http",
-            "url": "${APP_URL:-https://browsermcp-${APP_DOMAIN}}/mcp"
+            "url": "${APP_URL:-https://browsermcp.${APP_DOMAIN}}/mcp"
           }
         }
       }
       ```
-      对于需要预先创建 client_id/client_secret 的客户端（n8n、自定义脚本），请从已登录本应用的浏览器向 **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth/clients** 发送 `POST` 注册请求（包含 `client_name` 和 `redirect_uris` 的 JSON）来创建；**${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth** 页面可列出并撤销已有客户端。
+      对于需要预先创建 client_id/client_secret 的客户端（n8n、自定义脚本），请从已登录本应用的浏览器向 **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth/clients** 发送 `POST` 注册请求（包含 `client_name` 和 `redirect_uris` 的 JSON）来创建；**${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth** 页面可列出并撤销已有客户端。
 
       **选项 2：本地 Docker 连接（无需认证）**
       ```json
@@ -674,12 +674,12 @@ x-compose-app:
         "mcpServers": {
           "browser-mcp": {
             "type": "http",
-            "url": "${APP_URL:-https://browsermcp-${APP_DOMAIN}}/mcp"
+            "url": "${APP_URL:-https://browsermcp.${APP_DOMAIN}}/mcp"
           }
         }
       }
       ```
-      client_id/client_secret를 미리 만들어야 하는 클라이언트(n8n, 커스텀 스크립트)는 이 앱에 로그인된 브라우저에서 **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth/clients** 로 등록 정보(`client_name`과 `redirect_uris`가 담긴 JSON)를 `POST`해서 만드세요. **${APP_URL:-https://browsermcp-${APP_DOMAIN}}/AppShield/oauth** 에서 기존 클라이언트를 확인하고 폐기할 수 있습니다.
+      client_id/client_secret를 미리 만들어야 하는 클라이언트(n8n, 커스텀 스크립트)는 이 앱에 로그인된 브라우저에서 **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth/clients** 로 등록 정보(`client_name`과 `redirect_uris`가 담긴 JSON)를 `POST`해서 만드세요. **${APP_URL:-https://browsermcp.${APP_DOMAIN}}/AppShield/oauth** 에서 기존 클라이언트를 확인하고 폐기할 수 있습니다.
 
       **옵션 2: 로컬 Docker 연결 (인증 불필요)**
 

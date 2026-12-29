@@ -139,7 +139,7 @@ x-casaos:
 
         **Languages:** English, French, Spanish, German, Italian and Portuguese. To change them, edit `LT_LOAD_ONLY` (comma-separated language codes such as `en,ja,zh`) in the app's **Settings → Compose** and save; new models download on the next start.
 
-        **API:** the API is served at `${APP_URL:-https://libretranslate-${APP_DOMAIN}}/translate`, behind the same sign-in as the web page.
+        **API:** the API is served at `${APP_URL:-https://libretranslate.${APP_DOMAIN}}/translate`, behind the same sign-in as the web page.
 
 x-compose-app:
   schema_version: 2
@@ -199,7 +199,7 @@ x-compose-app:
 
       **Languages:** English, French, Spanish, German, Italian and Portuguese. To change them, edit `LT_LOAD_ONLY` (comma-separated language codes such as `en,ja,zh`) in the app's **Settings → Compose** and save; new models download on the next start.
 
-      **API:** the API is served at `${APP_URL:-https://libretranslate-${APP_DOMAIN}}/translate`, behind the same sign-in as the web page.
+      **API:** the API is served at `${APP_URL:-https://libretranslate.${APP_DOMAIN}}/translate`, behind the same sign-in as the web page.
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

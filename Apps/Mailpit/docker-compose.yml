@@ -168,7 +168,7 @@ x-casaos:
 
         **Sign-in:** the web interface is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-        Access via: `${APP_URL:-https://mailpit-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://mailpit.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -227,7 +227,7 @@ x-compose-app:
 
       **Sign-in:** the web interface is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-      Access via: `${APP_URL:-https://mailpit-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://mailpit.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

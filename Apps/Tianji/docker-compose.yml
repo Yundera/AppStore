@@ -129,7 +129,7 @@ services:
       DATABASE_URL: postgresql://tianji:${TIANJI_DB_PASSWORD}@tianji-db:5432/tianji
       # Signs Tianji's session tokens; generated once and kept in .env.
       JWT_SECRET: ${TIANJI_JWT_SECRET}
-      PUBLIC_URL: ${APP_URL:-https://tianji-${APP_DOMAIN}}
+      PUBLIC_URL: ${APP_URL:-https://tianji.${APP_DOMAIN}}
       ALLOW_REGISTER: "false"
       ALLOW_OPENAPI: "true"
       # No anonymous usage reports to the Tianji project.

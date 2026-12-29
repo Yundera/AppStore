@@ -205,7 +205,7 @@ x-casaos:
         **Before you start:** jfa-go manages a Jellyfin server. Install **Jellyfin** from the App Store and finish its own setup (create its admin account) first.
 
         **First visit = setup:** open jfa-go right after install. Its setup wizard asks:
-        - **External jfa-go URL** (General page): `${APP_URL:-https://jfago-${APP_DOMAIN}}`
+        - **External jfa-go URL** (General page): `${APP_URL:-https://jfago.${APP_DOMAIN}}`
         - **Admin login:** choose *Authorize with Jellyfin* to sign in with your Jellyfin admin account, or set a separate jfa-go username and password.
         - **Jellyfin server:** server type *Jellyfin*, address `http://jellyfin:8096`, and your Jellyfin admin username and password. Use *Test connection*, then continue.
           *Server Address (External)* is optional: your Jellyfin address as users open it, so new users are sent there after signing up.

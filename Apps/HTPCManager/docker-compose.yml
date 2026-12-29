@@ -133,7 +133,7 @@ x-casaos:
 
         Settings live in `/DATA/AppData/htpcmanager/`.
 
-        Access via: `${APP_URL:-https://htpcmanager-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://htpcmanager.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

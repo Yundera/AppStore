@@ -34,7 +34,7 @@ services:
       - -http
       - ":8443"
       - -turn
-      - "${APP_PUBLIC_IPV4:-${APP_HOST:-galene-${APP_DOMAIN}}}:${GALENE_TURN_PORT:-1194}"
+      - "${APP_PUBLIC_IPV4:-${APP_HOST:-galene.${APP_DOMAIN}}}:${GALENE_TURN_PORT:-1194}"
     volumes:
       # config.json (seeded) and tokens (invitation links, data/var/tokens.jsonl).
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/galene/data
@@ -151,7 +151,7 @@ x-casaos:
         **Joining:** the tile opens the *main* room. Type `admin` and the password from
         the tile menu → Credentials, pick **Camera and microphone** (or **Nothing** to
         just watch), and press **Connect**. The room's address is
-        [${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/).
+        [${APP_URL:-https://galene.${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene.${APP_DOMAIN}}/group/main/).
 
         **Inviting people:** click your own name at the top of the user list and choose
         **Invite user**, or type `/invite` in the chat. Send the link: whoever opens it
@@ -170,7 +170,7 @@ x-casaos:
         **입장:** 타일을 열면 *main* 방이 나옵니다. `admin`과 타일 메뉴 → Credentials의
         비밀번호를 입력하고, **Camera and microphone**(보기만 하려면 **Nothing**)을
         고른 뒤 **Connect**를 누르세요. 방 주소는
-        [${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/)
+        [${APP_URL:-https://galene.${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene.${APP_DOMAIN}}/group/main/)
         입니다.
 
         **초대하기:** 사용자 목록 맨 위의 내 이름을 눌러 **Invite user**를 고르거나,
@@ -189,7 +189,7 @@ x-casaos:
         du menu de la tuile → Credentials, choisissez **Camera and microphone** (ou
         **Nothing** pour seulement regarder) et cliquez sur **Connect**. L'adresse de la
         salle est
-        [${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene-${APP_DOMAIN}}/group/main/).
+        [${APP_URL:-https://galene.${APP_DOMAIN}}/group/main/](${APP_URL:-https://galene.${APP_DOMAIN}}/group/main/).
 
         **Inviter :** cliquez sur votre propre nom en haut de la liste des participants et
         choisissez **Invite user**, ou tapez `/invite` dans la discussion. Envoyez le lien :

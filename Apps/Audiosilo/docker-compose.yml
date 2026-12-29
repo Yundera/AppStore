@@ -32,7 +32,7 @@ services:
       # (upstream's advice behind a reverse proxy) rather than its self-signed HTTPS.
       AUDIOSILO_TLS_MODE: "off"
       # Where invite links and pairing QR codes send the phone apps.
-      AUDIOSILO_PUBLIC_URL: ${APP_URL:-https://audiosilo-${APP_DOMAIN}}
+      AUDIOSILO_PUBLIC_URL: ${APP_URL:-https://audiosilo.${APP_DOMAIN}}
       # The proxy reaches the app over a private Docker network; trusting its
       # X-Forwarded-For gives sign-in rate limiting the visitor's real address.
       AUDIOSILO_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
@@ -94,7 +94,7 @@ x-casaos:
 
         # Listen
 
-        The web player is at `${APP_URL:-https://audiosilo-${APP_DOMAIN}}/web`. To add a phone, install the AudioSilo app and pair it from the admin console, or send someone an invite link.
+        The web player is at `${APP_URL:-https://audiosilo.${APP_DOMAIN}}/web`. To add a phone, install the AudioSilo app and pair it from the admin console, or send someone an invite link.
 
 x-compose-app:
   schema_version: 2

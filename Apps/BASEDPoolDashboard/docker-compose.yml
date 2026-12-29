@@ -153,7 +153,7 @@ x-casaos:
 
         **Nothing is mined here:** the app shows pool statistics and configures miners; your mining hardware connects directly to pool.basedmining.xyz.
 
-        Access via: `${APP_URL:-https://basedpooldashboard-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://basedpooldashboard.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

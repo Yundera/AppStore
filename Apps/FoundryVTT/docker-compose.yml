@@ -36,7 +36,7 @@ services:
       FOUNDRY_ADMIN_KEY: $FOUNDRYVTT_ADMIN_PASSWORD
       # Behind the router on HTTPS 443: invitation links and A/V need to know it, and
       # since 14.371 Foundry refuses the browser's WebSocket when these don't match.
-      FOUNDRY_HOSTNAME: ${APP_HOST:-foundryvtt-${APP_DOMAIN}}
+      FOUNDRY_HOSTNAME: ${APP_HOST:-foundryvtt.${APP_DOMAIN}}
       FOUNDRY_PROXY_SSL: "true"
       FOUNDRY_PROXY_PORT: "443"
       # The public-IP probe reports the container's own port 30000, which is never
@@ -192,7 +192,7 @@ x-casaos:
 
         **3. Invite your players**
 
-        Players join at `${APP_URL:-https://foundryvtt-${APP_DOMAIN}}` from any browser.
+        Players join at `${APP_URL:-https://foundryvtt.${APP_DOMAIN}}` from any browser.
         Foundry's built-in users have **no password** until you set one: in the
         world, open **Settings → User Management** and give every user a password
         before sharing the link.
@@ -353,7 +353,7 @@ x-compose-app:
 
       **3. Invite your players**
 
-      Players join at `${APP_URL:-https://foundryvtt-${APP_DOMAIN}}` from any browser.
+      Players join at `${APP_URL:-https://foundryvtt.${APP_DOMAIN}}` from any browser.
       Foundry's built-in users have **no password** until you set one: in the
       world, open **Settings → User Management** and give every user a password
       before sharing the link.

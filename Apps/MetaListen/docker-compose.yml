@@ -21,8 +21,8 @@ name: metalisten
 #                              dashboard routes
 #
 # FOUR ROUTES. The app itself, plus the dashboards of its core
-# (core-metalisten-<domain>), its discovery peer (search-metalisten-<domain>)
-# and its transport hull (share-metalisten-<domain>). None needs AppShield:
+# (core-metalisten.<domain>), its discovery peer (search-metalisten.<domain>)
+# and its transport hull (share-metalisten.<domain>). None needs AppShield:
 # all three run AUTH_GATE=enforce, which signs in with the same MetaMesh key as
 # the app and refuses every app-internal route to a proxied request
 # (meta-share's dashboard is admin-only).
@@ -69,7 +69,7 @@ services:
     environment:
       # The app's own public address: advertised over beacon (other apps'
       # menus).
-      BASE_URL: "${APP_URL:-https://metalisten-${APP_DOMAIN}}"
+      BASE_URL: "${APP_URL:-https://metalisten.${APP_DOMAIN}}"
       SERVICE_NAME: "meta-listen"
       META_SHARE_URL: "http://metalisten-share:3000"
       META_SEARCH_URL: "http://metalisten-search:3000"
@@ -82,7 +82,7 @@ services:
       META_CORE_AUTH: "on"
       # The core's sign-in pages (platform-auth.md §14, required since
       # meta-listen 1.11): every sign-in, sign-up and sign-out happens there.
-      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}"
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten.${APP_DOMAIN}}"
       TZ: "$TZ"
     depends_on:
       metalisten-search:
@@ -146,7 +146,7 @@ services:
       INTERNAL_BASE_URL: "http://metalisten-search:3000"
       # Its dashboard's public address (the search-metalisten route): only the
       # menu link other services show for it. Peers keep INTERNAL_BASE_URL.
-      META_SEARCH_PUBLIC_URL: "${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten-${APP_DOMAIN}}"
+      META_SEARCH_PUBLIC_URL: "${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten.${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metalisten-search.key"
       TZ: "$TZ"
     depends_on:
@@ -202,7 +202,7 @@ services:
       INTERNAL_BASE_URL: "http://metalisten-share:3000"
       # Its dashboard's public address (the share-metalisten route, through
       # metalisten-edge): only the menu link. Peers keep INTERNAL_BASE_URL.
-      META_SHARE_PUBLIC_URL: "${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten-${APP_DOMAIN}}"
+      META_SHARE_PUBLIC_URL: "${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten.${APP_DOMAIN}}"
       # A request that came through a proxy (X-Forwarded-For) needs an ADMIN
       # sign-in, except the peer surface (bytes by CID); siblings and the
       # plugins on metalisten-internal are never gated. meta-share >= 2.15.
@@ -333,7 +333,7 @@ services:
       # Its dashboard's public address (the core-metalisten route, through
       # metalisten-edge): the menu link, the sign-in pages, and an allowed
       # sign-in return host.
-      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}"
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten.${APP_DOMAIN}}"
       # A request that came through a proxy (X-Forwarded-For) must sign in, and
       # app-internal routes (sign-claims, aead-key, kv, webdav) refuse it
       # outright. Siblings on metalisten-internal send no such header and are
@@ -537,11 +537,11 @@ x-casaos:
         **Dashboards**
         - The core's dashboard (sign-in, invites, Reports inbox, accounts,
           roles) is at
-          `${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}`,
+          `${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten.${APP_DOMAIN}}`,
           the search peer's at
-          `${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten-${APP_DOMAIN}}`,
+          `${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten.${APP_DOMAIN}}`,
           and the transport's (cache, seeds, plugins) at
-          `${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten-${APP_DOMAIN}}`.
+          `${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten.${APP_DOMAIN}}`.
           All three are in the app's menu. Sign in with your MetaMesh secret
           key; admin pages, and all of the transport's, need the admin profile
           (the first one created).
@@ -664,11 +664,11 @@ x-compose-app:
       **Dashboards**
       - The core's dashboard (sign-in, invites, Reports inbox, accounts,
         roles) is at
-        `${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten-${APP_DOMAIN}}`,
+        `${ROUTE_CORE_METALISTEN_URL:-https://core-metalisten.${APP_DOMAIN}}`,
         the search peer's at
-        `${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten-${APP_DOMAIN}}`,
+        `${ROUTE_SEARCH_METALISTEN_URL:-https://search-metalisten.${APP_DOMAIN}}`,
         and the transport's (cache, seeds, plugins) at
-        `${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten-${APP_DOMAIN}}`.
+        `${ROUTE_SHARE_METALISTEN_URL:-https://share-metalisten.${APP_DOMAIN}}`.
         All three are in the app's menu. Sign in with your MetaMesh secret
         key; admin pages, and all of the transport's, need the admin profile
         (the first one created).

@@ -80,14 +80,14 @@ x-casaos:
       en_us: |
         **Signing in**
 
-        The tile opens the admin panel, `${APP_URL:-https://grav-${APP_DOMAIN}}/admin`.
+        The tile opens the admin panel, `${APP_URL:-https://grav.${APP_DOMAIN}}/admin`.
         Sign in as `admin` with the password shown when you open the app (tile menu →
         Credentials). Change it from the app's **Security** tab in the dashboard, so the
         Credentials dialog stays correct.
 
         **Your website**
 
-        The site itself is at `${APP_URL:-https://grav-${APP_DOMAIN}}/` and is public:
+        The site itself is at `${APP_URL:-https://grav.${APP_DOMAIN}}/` and is public:
         anyone with the address can read the pages you publish. Keep drafts unpublished
         until they are ready.
 
@@ -135,14 +135,14 @@ x-compose-app:
     en_us: |
       **Signing in**
 
-      The tile opens the admin panel, `${APP_URL:-https://grav-${APP_DOMAIN}}/admin`.
+      The tile opens the admin panel, `${APP_URL:-https://grav.${APP_DOMAIN}}/admin`.
       Sign in as `admin` with the password shown when you open the app (tile menu →
       Credentials). Change it from the app's **Security** tab in the dashboard, so the
       Credentials dialog stays correct.
 
       **Your website**
 
-      The site itself is at `${APP_URL:-https://grav-${APP_DOMAIN}}/` and is public:
+      The site itself is at `${APP_URL:-https://grav.${APP_DOMAIN}}/` and is public:
       anyone with the address can read the pages you publish. Keep drafts unpublished
       until they are ready.
 

@@ -198,7 +198,7 @@ x-casaos:
 
         **Host access:** Dashdot reads the whole server filesystem (including `/DATA`) **read-only**, to report disks and the OS. It keeps no data of its own.
 
-        Access via: `${APP_URL:-https://dashdot-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://dashdot.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -257,7 +257,7 @@ x-compose-app:
 
       **Host access:** Dashdot reads the whole server filesystem (including `/DATA`) **read-only**, to report disks and the OS. It keeps no data of its own.
 
-      Access via: `${APP_URL:-https://dashdot-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://dashdot.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

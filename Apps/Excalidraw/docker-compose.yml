@@ -197,7 +197,7 @@ x-casaos:
 
         **Collaboration and share links** go through Excalidraw's public service (excalidraw.com), not your server.
 
-        Access via: `${APP_URL:-https://excalidraw-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://excalidraw.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -262,7 +262,7 @@ x-compose-app:
 
       **Collaboration and share links** go through Excalidraw's public service (excalidraw.com), not your server.
 
-      Access via: `${APP_URL:-https://excalidraw-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://excalidraw.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

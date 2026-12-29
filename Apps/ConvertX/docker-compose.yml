@@ -230,7 +230,7 @@ x-casaos:
         - 3D Models: STL, OBJ, PLY, DAE
         - Archives: ZIP, RAR, 7Z, TAR
 
-        Access via: `${APP_URL:-https://convertx-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://convertx.${APP_DOMAIN}}`
 
         **Note**: This app requires root permissions to function properly with SQLite database.
   index: /
@@ -319,7 +319,7 @@ x-compose-app:
       - 3D Models: STL, OBJ, PLY, DAE
       - Archives: ZIP, RAR, 7Z, TAR
 
-      Access via: `${APP_URL:-https://convertx-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://convertx.${APP_DOMAIN}}`
 
       **Note**: This app requires root permissions to function properly with SQLite database.
   # Signs ConvertX session tokens. Seeded from the box-wide password so an

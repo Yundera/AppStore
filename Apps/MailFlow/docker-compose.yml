@@ -69,8 +69,8 @@ services:
       PORT: "3000"
       # The address users open: invitations, SSO redirects, CORS and the WebSocket
       # origin. MailFlow refuses to start without it.
-      APP_URL: ${APP_URL:-https://mailflow-${APP_DOMAIN}}
-      FRONTEND_URL: ${APP_URL:-https://mailflow-${APP_DOMAIN}}
+      APP_URL: ${APP_URL:-https://mailflow.${APP_DOMAIN}}
+      FRONTEND_URL: ${APP_URL:-https://mailflow.${APP_DOMAIN}}
       SESSION_SECRET: ${MAILFLOW_SESSION_SECRET}
       # Encrypts the mailbox passwords and OAuth tokens MailFlow stores. Generated
       # once and kept in the app's .env: a new key makes every stored mailbox

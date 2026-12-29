@@ -106,7 +106,7 @@ the owner opens twice a year.
 
 So the split is done in front of the gate, in the app's own router — `vaultwarden-router`,
 an nginx service whose config ships inline in this listing (`configs: vaultwarden-router`).
-It is the only service with Caddy labels; the platform routes `vaultwarden-<domain>` to its
+It is the only service with Caddy labels; the platform routes `vaultwarden.<domain>` to its
 port 80 and knows nothing of the paths behind it:
 
 ```
@@ -153,8 +153,7 @@ then checked in a browser.
 - Neither the backend nor the sidecar carries Caddy labels — the routing decision exists in
   exactly one place, the router.
 - Resource limits on both services; AppShield runs with Docker's default capability set.
-- **`DOMAIN` is pinned** to the app's address as Maison gives it (`${APP_URL}`, falling back
-  to `https://vaultwarden-$APP_DOMAIN`), so Vaultwarden issues its
+- **`DOMAIN` is pinned** to `https://vaultwarden.${APP_DOMAIN}`, so Vaultwarden issues its
   own links and WebAuthn origins against the gateway hostname rather than an
   attacker-supplied `Host` header.
 - `OIDC_REQUIRED_GROUPS: "admins"` is present as a commented-out one-liner on the sidecar

@@ -76,7 +76,7 @@ x-casaos:
 
         **Getting started:** after signing in, The Lounge offers to connect to Libera.Chat; change the server, nick and channels as you like, or add more networks with the **+** button. Your networks stay connected and your history is kept while you are away.
 
-        Access via: `${APP_URL:-https://thelounge-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://thelounge.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

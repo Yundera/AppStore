@@ -4,8 +4,8 @@
 
 Two, both on the security checklist:
 
-1. **No authentication gate.** Neither of the app's two domains (`radicle-<domain>`, the
-   web UI, and `radicle-api-<domain>`, the JSON API) is behind AppShield/Authelia or any
+1. **No authentication gate.** Neither of the app's two domains (`radicle.<domain>`, the
+   web UI, and `radicle-api.<domain>`, the JSON API) is behind AppShield/Authelia or any
    other login.
 2. **A published host port.** `8776/tcp` is bound on the host so peers on the Radicle
    network can dial in.
@@ -19,7 +19,7 @@ same is true of the API: `radicle-httpd` is the read side of that participation.
 
 **The web UI cannot be gated separately from the API.** Radicle Explorer is a static
 bundle that runs entirely in the visitor's browser; every piece of data it shows is
-fetched by *the browser* from `radicle-api-<domain>`, cross-origin. Putting the SSO gate
+fetched by *the browser* from `radicle-api.<domain>`, cross-origin. Putting the SSO gate
 in front of the UI while the API stayed open would gate nothing — the data would remain
 readable at the API domain — while adding a login page and a sidecar container. It would
 be a padlock drawn on the door, not a lock.

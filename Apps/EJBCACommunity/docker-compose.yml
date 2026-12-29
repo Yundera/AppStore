@@ -96,7 +96,7 @@ services:
       # the first-boot Super Administrator role is granted to whoever reaches the admin
       # web over the confidential listener, i.e. whoever got through the AppShield gate.
       PROXY_HTTP_BIND: "0.0.0.0"
-      HTTPSERVER_HOSTNAME: "${APP_HOST:-ejbcacommunity-${APP_DOMAIN}}"
+      HTTPSERVER_HOSTNAME: "${APP_HOST:-ejbcacommunity.${APP_DOMAIN}}"
       # Encrypts the passwords EJBCA stores in its database (otherwise a built-in default).
       PASSWORD_ENCRYPTION_KEY: "${EJBCA_PASSWORD_ENCRYPTION_KEY:-}"
       LOG_LEVEL_APP_WS_TRANSACTIONS: "INFO"
@@ -206,7 +206,7 @@ x-casaos:
       en_us: &tips |
         The first start takes a few minutes while EJBCA deploys. Until then the page may answer 502; reload after a minute.
 
-        The app opens on the EJBCA Administration page (`${APP_URL:-https://ejbcacommunity-${APP_DOMAIN}}/ejbca/adminweb/`); the RA web is at `/ejbca/ra/`. On a new install it offers a setup wizard that creates a Management CA and a SuperAdmin keystore, or **Skip** to configure CAs yourself.
+        The app opens on the EJBCA Administration page (`${APP_URL:-https://ejbcacommunity.${APP_DOMAIN}}/ejbca/adminweb/`); the RA web is at `/ejbca/ra/`. On a new install it offers a setup wizard that creates a Management CA and a SuperAdmin keystore, or **Skip** to configure CAs yourself.
 
         You sign in with your server's single sign-on (or the app password in the tile's **Credentials** menu). That sign-in is the access control: everyone who passes it is an EJBCA Super Administrator through the "Initial RoleMember" public-access entry. EJBCA's client-certificate login cannot reach it through your server's proxy, so **keep that entry**: if you press **Remove** on the home page's "Possible Security Issue" warning, or delete it under Roles, you lock yourself out of the admin web.
 

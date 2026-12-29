@@ -115,7 +115,7 @@ x-casaos:
 
         **No server data:** every operation runs in your browser. Saved recipes are kept in your browser, not on the server.
 
-        Access via: `${APP_URL:-https://cyberchef-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://cyberchef.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -174,7 +174,7 @@ x-compose-app:
 
       **No server data:** every operation runs in your browser. Saved recipes are kept in your browser, not on the server.
 
-      Access via: `${APP_URL:-https://cyberchef-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://cyberchef.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

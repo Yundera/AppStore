@@ -2,7 +2,7 @@
 
 ## What deviation / exception is being requested
 
-The YaCy **search page is reachable without logging in** at `yacy-<user>.<domain>`. No
+The YaCy **search page is reachable without logging in** at `yacy.<user>.<domain>`. No
 AppShield sidecar sits in front of the app.
 
 ## Why it is necessary

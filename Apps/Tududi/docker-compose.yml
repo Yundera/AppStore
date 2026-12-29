@@ -66,9 +66,9 @@ services:
       TUDUDI_SESSION_SECRET: "${TUDUDI_SESSION_SECRET}"
       TUDUDI_ENCRYPTION_KEY: "${TUDUDI_ENCRYPTION_KEY}"
       # Every address the box serves the app at (CORS and CSRF origin check).
-      TUDUDI_ALLOWED_ORIGINS: "${APP_URLS:-https://tududi-${APP_DOMAIN}}"
+      TUDUDI_ALLOWED_ORIGINS: "${APP_URLS:-https://tududi.${APP_DOMAIN}}"
       # Links in emails and OIDC callbacks.
-      BASE_URL: "${APP_URL:-https://tududi-${APP_DOMAIN}}"
+      BASE_URL: "${APP_URL:-https://tududi.${APP_DOMAIN}}"
       # One hop: tududi-router, which passes on the platform proxy's
       # X-Forwarded-Proto (secure cookies) and the client address.
       TUDUDI_TRUST_PROXY: "1"

@@ -27,7 +27,7 @@ CONTRIBUTING says machine/API clients must be gated with `OAUTH_RESOURCE`, and
 that the `ALLOWED_PATHS` pattern must not be copied — an exempted path bypasses
 the SSO gate with nothing put in its place, because `AUTH_HASH` is inert under
 Maison. `/mcp` follows that rule: AppShield runs its OAuth 2.1 broker over
-`https://telegrammcp-${APP_DOMAIN}/mcp` and every MCP request must carry a
+`https://telegrammcp.${APP_DOMAIN}/mcp` and every MCP request must carry a
 Bearer token. (The earlier listing exempted `/mcp` via `ALLOWED_PATHS` and
 claimed a URL-hash mitigation; that hash never existed under Maison, so the
 endpoint was reachable anonymously. It is gated now.)

@@ -218,7 +218,7 @@ x-casaos:
 
         **First connection:** DbGate opens on **New Connection** (later, the **+** above the connection list): pick the database type and enter its server address, port, user and password. DbGate runs in its own private network: reach a database on your LAN or the internet by its IP address or host name, or a database of another app on this server through the port that app publishes on the server's address. Database passwords you save are stored in the app folder.
 
-        Access via: `${APP_URL:-https://dbgate-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://dbgate.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -277,7 +277,7 @@ x-compose-app:
 
       **First connection:** DbGate opens on **New Connection** (later, the **+** above the connection list): pick the database type and enter its server address, port, user and password. DbGate runs in its own private network: reach a database on your LAN or the internet by its IP address or host name, or a database of another app on this server through the port that app publishes on the server's address. Database passwords you save are stored in the app folder.
 
-      Access via: `${APP_URL:-https://dbgate-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://dbgate.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

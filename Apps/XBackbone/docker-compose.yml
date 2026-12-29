@@ -198,7 +198,7 @@ x-compose-app:
         [ -n "$ready" ] || { echo "xbackbone did not finish its init in time" >&2; exit 1; }
         if [ ! -e "$APP_DIR/config/www/xbackbone/config.php" ]; then
           compose exec -T -e XBACKBONE_ADMIN_PASSWORD \
-            -e XBACKBONE_URL="${APP_URL:-https://xbackbone-${APP_DOMAIN}}" \
+            -e XBACKBONE_URL="${APP_URL:-https://xbackbone.${APP_DOMAIN}}" \
             -e XBACKBONE_ADMIN_EMAIL="admin@${APP_DOMAIN:-localhost}" xbackbone sh -c '
               [ -n "$XBACKBONE_ADMIN_PASSWORD" ] || exit 1
               curl -fsS -o /dev/null -X POST http://127.0.0.1/install/ \

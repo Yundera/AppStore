@@ -19,7 +19,7 @@ services:
     networks:
       - pcs
     environment:
-      WEBUI_URL: ${APP_URL:-https://openwebui-${APP_DOMAIN}}
+      WEBUI_URL: ${APP_URL:-https://openwebui.${APP_DOMAIN}}
       # Session/JWT signing key; without it the image writes a random one outside the volume.
       WEBUI_SECRET_KEY: ${OPENWEBUI_SECRET_KEY}
       # The administrator is created at first start (only while no user exists), so the

@@ -211,7 +211,7 @@ x-casaos:
         1. Click **Download** to fetch the default menus, art and metadata over IPFS (a few minutes). If the list stops moving, reload the page and click **Download** again (**DL/Update** once the menus are in): files already fetched are skipped and the rest are retried.
         2. In **File Management**, open a console's `roms` folder (for example `snes/roms`) and drag your ROMs in.
         3. In **Rom Management**, click **Scan** on that console, open it from the left menu, then **Download All Available Art** and **Add All Roms to Config**.
-        4. Open the arcade at `${APP_URL:-https://emulatorjs-${APP_DOMAIN}}/` and play.
+        4. Open the arcade at `${APP_URL:-https://emulatorjs.${APP_DOMAIN}}/` and play.
 
         Everything lives in `/DATA/AppData/emulatorjs/`: ROMs, art and the arcade menu in `data/`, player profiles and save states in `config/`.
 

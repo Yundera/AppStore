@@ -29,7 +29,7 @@ services:
       # GraphQL websocket accepts (Phoenix checks the Origin against it), so it must be
       # the address the tile opens. It is also written into the URL of every profile,
       # group and event it creates: see rationale.md before changing the box's address.
-      MOBILIZON_INSTANCE_HOST: ${APP_HOST:-mobilizon-${APP_DOMAIN}}
+      MOBILIZON_INSTANCE_HOST: ${APP_HOST:-mobilizon.${APP_DOMAIN}}
       MOBILIZON_INSTANCE_PORT: "4000"
       # Closed: nobody can create an account on their own. The administrator below
       # is the only account; more can be let in from Admin > Instance settings.

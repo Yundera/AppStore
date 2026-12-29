@@ -50,7 +50,7 @@ services:
       TZ: $TZ
       CONFIG_USE_ENVIRONMENT_VARIABLES: "true"
       # web.url: the address Traccar puts in the links it sends (emails, shared devices).
-      WEB_URL: ${APP_URL:-https://traccar-${APP_DOMAIN}}
+      WEB_URL: ${APP_URL:-https://traccar.${APP_DOMAIN}}
       # web.showStackTraces: API errors return the message only, not Java stack traces.
       WEB_SHOW_STACK_TRACES: "false"
     healthcheck:
@@ -117,7 +117,7 @@ x-casaos:
         2. Add a device in Traccar with a unique **Identifier** (for a tracker, usually its IMEI).
 
         **Phones (Traccar Client app):** set the app's server URL to
-        `${ROUTE_TRACCAR_OSMAND_URL:-https://traccar-osmand-${APP_DOMAIN}}` and its device
+        `${ROUTE_TRACCAR_OSMAND_URL:-https://traccar-osmand.${APP_DOMAIN}}` and its device
         identifier to the one you entered in Traccar.
 
         **GPS trackers:** point the tracker at this box's public IP address, on the port of its
@@ -179,7 +179,7 @@ x-compose-app:
       2. Add a device in Traccar with a unique **Identifier** (for a tracker, usually its IMEI).
 
       **Phones (Traccar Client app):** set the app's server URL to
-      `${ROUTE_TRACCAR_OSMAND_URL:-https://traccar-osmand-${APP_DOMAIN}}` and its device
+      `${ROUTE_TRACCAR_OSMAND_URL:-https://traccar-osmand.${APP_DOMAIN}}` and its device
       identifier to the one you entered in Traccar.
 
       **GPS trackers:** point the tracker at this box's public IP address, on the port of its

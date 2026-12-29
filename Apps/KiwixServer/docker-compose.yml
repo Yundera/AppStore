@@ -263,7 +263,7 @@ x-casaos:
 
         **Sample:** on first install a 0.5 MB sample (the Bash reference manual, from DevDocs) is downloaded into that folder. Delete it when you no longer want it; it is not downloaded again.
 
-        Access via: `${APP_URL:-https://kiwixserver-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://kiwixserver.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -323,7 +323,7 @@ x-compose-app:
 
       **Sample:** on first install a 0.5 MB sample (the Bash reference manual, from DevDocs) is downloaded into that folder. Delete it when you no longer want it; it is not downloaded again.
 
-      Access via: `${APP_URL:-https://kiwixserver-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://kiwixserver.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

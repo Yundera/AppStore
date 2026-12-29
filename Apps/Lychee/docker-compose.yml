@@ -72,7 +72,7 @@ services:
       DB_DATABASE: "/config/database.sqlite"
       APP_NAME: "Lychee"
       # Used for links Lychee builds outside a request (console, share texts).
-      APP_URL: "${APP_URL:-https://lychee-${APP_DOMAIN}}"
+      APP_URL: "${APP_URL:-https://lychee.${APP_DOMAIN}}"
       # Lychee builds redirects from the request. Trusting the gate's
       # X-Forwarded-Port (80) next to https gives https://<host>:80/...; so
       # ignore the forwarded headers (only loopback is a trusted proxy), keep
@@ -151,7 +151,7 @@ x-casaos:
 
         **Sharing:** links to albums open only for people who can sign in to this app.
 
-        Access via: `${APP_URL:-https://lychee-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://lychee.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

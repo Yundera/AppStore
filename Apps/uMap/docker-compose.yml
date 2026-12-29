@@ -156,11 +156,11 @@ services:
       SECRET_KEY: ${UMAP_SECRET_KEY}
       DATABASE_URL: postgis://umap:${UMAP_DB_PASSWORD}@umap-db:5432/umap
       # The address uMap writes into share links, embeds and permalinks.
-      SITE_URL: ${APP_URL:-https://umap-${APP_DOMAIN}}
+      SITE_URL: ${APP_URL:-https://umap.${APP_DOMAIN}}
       # Every host the app is served at, plus 127.0.0.1 for the healthcheck and the
       # admin-account step, which ask uvicorn directly.
-      ALLOWED_HOSTS: ${APP_HOSTS:-umap-${APP_DOMAIN},umap-${APP_PUBLIC_IP_DASH}.sslip.io},127.0.0.1
-      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://umap-${APP_DOMAIN},https://umap-${APP_PUBLIC_IP_DASH}.sslip.io}
+      ALLOWED_HOSTS: ${APP_HOSTS:-umap.${APP_DOMAIN},umap-${APP_PUBLIC_IP_DASH}.sslip.io},127.0.0.1
+      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://umap.${APP_DOMAIN},https://umap-${APP_PUBLIC_IP_DASH}.sslip.io}
       # uvicorn runs with --proxy-headers but trusts X-Forwarded-Proto only from
       # 127.0.0.1 by default. Its only clients are the two nginx services of this
       # app (umap-paths behind the gate, umap-router for the manifest), so their

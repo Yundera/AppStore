@@ -2,7 +2,7 @@
 
 ## What deviation / exception is being requested
 
-1. **One hostname is served without authentication.** `kubo-gateway-${APP_DOMAIN}` reaches
+1. **One hostname is served without authentication.** `kubo-gateway.${APP_DOMAIN}` reaches
    the node's read-only gateway with no login in front of it.
 2. **A second route that does not go through the AppShield sidecar**: `kubo-gateway` is
    served by the app's own router, `kubo-router`, which proxies to the node's gateway port.
@@ -22,7 +22,7 @@ a whole hostname rather than a path, for the reason in the next paragraph.
 
 **Why a separate hostname rather than a path split on the main one.** A path gateway serves
 every shared object from the origin it was reached on. Shared content is a file the owner
-chose, but it can be HTML, and HTML on `kubo-${APP_DOMAIN}` would run as same-origin script
+chose, but it can be HTML, and HTML on `kubo.${APP_DOMAIN}` would run as same-origin script
 next to `/api/v0/*` — the node's unauthenticated, total control API — with the visitor's
 SSO session cookie already attached. That is a stored-XSS-to-node-takeover path, and it is
 created by the packaging, not by IPFS. Moving the gateway to its own hostname makes that

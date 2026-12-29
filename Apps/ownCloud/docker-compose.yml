@@ -31,9 +31,9 @@ services:
       - TZ=$TZ
       # The app's own address. The image re-renders these into overwrite.config.php
       # on every start, so an address the box gains later is trusted too.
-      - OWNCLOUD_DOMAIN=${APP_HOST:-owncloud-${APP_DOMAIN}}
-      - OWNCLOUD_TRUSTED_DOMAINS=localhost,${APP_HOSTS:-owncloud-${APP_DOMAIN}}
-      - OWNCLOUD_OVERWRITE_CLI_URL=${APP_URL:-https://owncloud-${APP_DOMAIN}}
+      - OWNCLOUD_DOMAIN=${APP_HOST:-owncloud.${APP_DOMAIN}}
+      - OWNCLOUD_TRUSTED_DOMAINS=localhost,${APP_HOSTS:-owncloud.${APP_DOMAIN}}
+      - OWNCLOUD_OVERWRITE_CLI_URL=${APP_URL:-https://owncloud.${APP_DOMAIN}}
       # TLS ends at the platform's proxy; links and redirects must stay on https.
       - OWNCLOUD_OVERWRITE_PROTOCOL=https
       # First-run auto-install: no setup wizard, log in as admin.

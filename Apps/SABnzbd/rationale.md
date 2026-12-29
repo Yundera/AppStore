@@ -55,7 +55,7 @@ the same class of issue as CVE-2019-5702. It refuses any request whose `Host`
 header is not an IP address, not `localhost`, not `*.local`, and not in
 `host_whitelist` — with `403 Access denied - Hostname verification failed`.
 
-Every request that arrives through the gateway carries `Host: sabnzbd-<domain>`,
+Every request that arrives through the gateway carries `Host: sabnzbd.<domain>`,
 which is none of those. So without a whitelist entry the app is unreachable, and
 the whitelist has to name **every** hostname the app answers on. Verified on the
 same image, through a real AppShield sidecar:

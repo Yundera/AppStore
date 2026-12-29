@@ -128,7 +128,7 @@ x-casaos:
 
         **Getting started:** click **Sign in**, which opens plex.tv, and authorise SyncLounge with your Plex account. Pick the Plex server and player to use, then create a room and share its invite link. Friends you invite also need to get through this app's sign-in and have a Plex account.
 
-        Access via: `${APP_URL:-https://synclounge-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://synclounge.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

@@ -90,8 +90,8 @@ services:
       TZ: ${TZ:-UTC}
       # Django refuses any Host not listed here, and checks POST origins against
       # the trusted list: every address Maison serves the app at.
-      ALLOWED_HOSTS: ${APP_HOSTS:-tandoor-${APP_DOMAIN},tandoor.${APP_DOMAIN}}
-      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://tandoor-${APP_DOMAIN},https://tandoor.${APP_DOMAIN}}
+      ALLOWED_HOSTS: ${APP_HOSTS:-tandoor.${APP_DOMAIN}}
+      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://tandoor.${APP_DOMAIN}}
       DB_ENGINE: django.db.backends.postgresql
       POSTGRES_HOST: tandoor-db
       POSTGRES_PORT: "5432"

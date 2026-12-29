@@ -421,7 +421,7 @@ x-casaos:
   main: nntmux
   index: /
   webui_port: 80
-  hostname: ${APP_HOST:-nntmux-${APP_DOMAIN}}
+  hostname: ${APP_HOST:-nntmux.${APP_DOMAIN}}
   scheme: https
   port_map: "443"
   store_app_id: nntmux
@@ -448,7 +448,7 @@ x-casaos:
 
       **Newznab API:** any Newznab client (Prowlarr, Sonarr, Radarr…) can search
       it and download its NZBs — `http://nntmux` on the box, or
-      `https://nntmux-<your-domain>`. Each client gets its own API key.
+      `https://nntmux.<your-domain>`. Each client gets its own API key.
 
       **Set up from the app settings:** your provider and the groups to scan are
       app settings (no file editing); the bundled scanner applies them and keeps
@@ -541,7 +541,7 @@ x-compose-app:
 
       **Newznab API:** any Newznab client (Prowlarr, Sonarr, Radarr…) can search
       it and download its NZBs — `http://nntmux` on the box, or
-      `https://nntmux-<your-domain>`. Each client gets its own API key.
+      `https://nntmux.<your-domain>`. Each client gets its own API key.
 
       **Set up from the app settings:** your provider and the groups to scan are
       app settings (no file editing); the bundled scanner applies them and keeps

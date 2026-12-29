@@ -145,7 +145,7 @@ Built and validated on holyhorse (test PCS, prod configuration), 2026-09-17:
 
 - Installed through a store source, not by hand: container healthy, `post-install-cmd`
   registered the OIDC client and restarted the app unattended.
-- Signed in at `https://hermes-<user>.<server>/` with the server account — `login_success`
+- Signed in at `https://hermes.<user>.<server>/` with the server account — `login_success`
   1.1 s after `login_start`, no visible second prompt, because the identity provider
   already had the session.
 - The in-browser terminal streams over its websocket through the reverse proxy on the

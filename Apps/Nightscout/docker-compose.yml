@@ -51,7 +51,7 @@ services:
       AUTHENTICATION_PROMPT_ON_LOAD: "true"
       ENABLE: careportal rawbg iob cob basal dbsize
       DISPLAY_UNITS: mg/dl
-      BASE_URL: ${APP_URL:-https://nightscout-${APP_DOMAIN}}
+      BASE_URL: ${APP_URL:-https://nightscout.${APP_DOMAIN}}
       # TLS ends at the platform proxy, one hop in front of the container.
       INSECURE_USE_HTTP: "true"
       TRUST_PROXY: "1"

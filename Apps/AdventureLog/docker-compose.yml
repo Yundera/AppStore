@@ -95,9 +95,9 @@ services:
       SECRET_KEY: ${ADVENTURELOG_SECRET_KEY}
       # The app's own addresses: links in emails, media URLs, sign-in redirects,
       # and the origins allowed to post forms.
-      FRONTEND_URL: ${APP_URL:-https://adventurelog-${APP_DOMAIN}}
-      PUBLIC_URL: ${APP_URL:-https://adventurelog-${APP_DOMAIN}}
-      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://adventurelog-${APP_DOMAIN}}
+      FRONTEND_URL: ${APP_URL:-https://adventurelog.${APP_DOMAIN}}
+      PUBLIC_URL: ${APP_URL:-https://adventurelog.${APP_DOMAIN}}
+      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://adventurelog.${APP_DOMAIN}}
       # The first administrator, created on the first start only.
       DJANGO_ADMIN_USERNAME: admin
       DJANGO_ADMIN_PASSWORD: ${ADVENTURELOG_ADMIN_PASSWORD}
@@ -241,7 +241,7 @@ x-casaos:
 
         **First start:** AdventureLog imports the world's countries, regions and cities on its first start. That takes a few minutes, and the app opens once it is done.
 
-        **More users:** sign-up from the login page is off. Add users from the Django admin at `${APP_URL:-https://adventurelog-${APP_DOMAIN}}/admin/` (same `admin` login).
+        **More users:** sign-up from the login page is off. Add users from the Django admin at `${APP_URL:-https://adventurelog.${APP_DOMAIN}}/admin/` (same `admin` login).
 
         **Sharing:** a place or trip you mark public, or a guest link you create, can be opened without signing in. Everything else needs a login.
   index: /

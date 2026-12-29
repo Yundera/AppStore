@@ -10,7 +10,7 @@ x-logging: &logging
 # Settings the web app and its scheduler share.
 x-monica-env: &monica-env
   APP_ENV: production
-  APP_URL: "${APP_URL:-https://monica-${APP_DOMAIN}}"
+  APP_URL: "${APP_URL:-https://monica.${APP_DOMAIN}}"
   # Laravel's encryption key: exactly 32 characters, the AES-256-CBC key length.
   APP_KEY: "${MONICA_APP_KEY}"
   # Salt for the ids in Monica's URLs. Never change it once data exists.

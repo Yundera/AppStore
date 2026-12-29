@@ -32,7 +32,7 @@ services:
       FARMOS_DB_PASSWORD: ${FARMOS_DB_PASSWORD}
       FARMOS_HASH_SALT: ${FARMOS_HASH_SALT}
       # Every host Maison serves the app at, for Drupal's trusted_host_patterns.
-      FARMOS_TRUSTED_HOSTS: ${APP_HOSTS:-farmos-${APP_DOMAIN}}
+      FARMOS_TRUSTED_HOSTS: ${APP_HOSTS:-farmos.${APP_DOMAIN}}
     depends_on:
       farmos-db:
         condition: service_healthy

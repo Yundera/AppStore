@@ -22,7 +22,7 @@ services:
       - "8080"
     environment:
       TZ: $TZ
-      ROMM_BASE_URL: ${APP_URL:-https://romm-${APP_DOMAIN}}
+      ROMM_BASE_URL: ${APP_URL:-https://romm.${APP_DOMAIN}}
       DB_HOST: romm-db
       DB_PORT: 3306
       DB_NAME: romm

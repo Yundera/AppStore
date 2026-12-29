@@ -117,7 +117,7 @@ x-casaos:
 
         **Your dashboard:** it starts with Homer's example page. To make it yours, edit `config.yml` in the app's `assets` folder (`/DATA/AppData/homer/assets/`) with the Files app (from the App Store), then reload the page. The options are documented at https://github.com/homer-dashboard/homer/blob/main/docs/configuration.md
 
-        Access via: `${APP_URL:-https://homer-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://homer.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

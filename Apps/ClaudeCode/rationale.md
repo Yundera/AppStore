@@ -142,7 +142,7 @@ request in `X-Forwarded-Method`/`X-Forwarded-Uri`, no body) and, on 200, proxied
 
 That is the app's business, so it lives in the app: `claude-router`, an nginx service
 whose config ships inline in this listing (`configs: claude-router`). The platform only
-routes `claude-<domain>` to the router's port 80, like any other app. (It used to be a
+routes `claude.<domain>` to the router's port 80, like any other app. (It used to be a
 Caddy `forward_auth` tree in the labels, which tied the listing to Caddy.)
 
 Checked on a test PCS on 2026-10-21 against the previous, label-routed listing, on all

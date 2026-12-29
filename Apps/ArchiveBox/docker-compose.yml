@@ -33,9 +33,9 @@ services:
       # The app's own address. Links built outside a request (the snapshot page's
       # "View output" links) otherwise fall back to the bind address,
       # http://archivebox.localhost:5797, which no browser can reach.
-      BASE_URL: "${APP_URL:-https://archivebox-${APP_DOMAIN}}"
+      BASE_URL: "${APP_URL:-https://archivebox.${APP_DOMAIN}}"
       # Every address the box serves the app at, so the login form posts from any of them.
-      CSRF_TRUSTED_ORIGINS: "${APP_URLS:-https://archivebox-${APP_DOMAIN}}"
+      CSRF_TRUSTED_ORIGINS: "${APP_URLS:-https://archivebox.${APP_DOMAIN}}"
       # Nothing is public: the snapshot list and every archived page need the login.
       PERMISSIONS: private
       PUBLIC_INDEX: "False"

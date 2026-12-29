@@ -139,7 +139,7 @@ x-casaos:
 
         **Your own targets:** the hosts to watch are listed in the `Targets` file in `/DATA/AppData/smokeping/config`. Edit it with a file manager, following the examples already in it, then restart the app from its tile.
 
-        Access via: `${APP_URL:-https://smokeping-${APP_DOMAIN}}/smokeping/`
+        Access via: `${APP_URL:-https://smokeping.${APP_DOMAIN}}/smokeping/`
 
 x-compose-app:
   schema_version: 2

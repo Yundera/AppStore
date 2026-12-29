@@ -89,7 +89,7 @@ services:
       NODE_ENV: production
       # Links Send builds for a share. DETECT_BASE_URL keeps the user on the
       # address they opened; BASE_URL is the fallback.
-      BASE_URL: "${APP_URL:-https://sendvisee-${APP_DOMAIN}}"
+      BASE_URL: "${APP_URL:-https://sendvisee.${APP_DOMAIN}}"
       DETECT_BASE_URL: "true"
       REDIS_HOST: sendvisee-redis
       # Encrypted uploads (the file contents) live here; their metadata is in Redis.

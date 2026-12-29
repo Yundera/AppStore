@@ -20,10 +20,10 @@ services:
       # Laravel's encryption key (sessions, encrypted settings). Fixed here so it
       # survives container recreation: the .env the installer writes is not persisted.
       APP_KEY: "${AKAUNTING_APP_KEY}"
-      APP_URL: "${APP_URL:-https://akaunting-${APP_DOMAIN}}"
+      APP_URL: "${APP_URL:-https://akaunting.${APP_DOMAIN}}"
       # Akaunting answers only on the host of APP_URL (Laravel's TrustHosts, a 404
       # anywhere else); configs.akaunting-apache serves the box's other addresses as it.
-      APP_HOST: "${APP_HOST:-akaunting-${APP_DOMAIN}}"
+      APP_HOST: "${APP_HOST:-akaunting.${APP_DOMAIN}}"
       APP_LOCALE: en-US
       APP_DEBUG: "false"
       FIREWALL_ENABLED: "true"

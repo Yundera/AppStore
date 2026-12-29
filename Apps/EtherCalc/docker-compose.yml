@@ -294,7 +294,7 @@ x-casaos:
         **Sign-in:** EtherCalc is protected by your server account (single sign-on).
         On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-        **New sheet:** on the start page, press **Create spreadsheet**, or drop a .xlsx, .ods or .csv file on it. A sheet lives at its own address, e.g. `${APP_URL:-https://ethercalc-${APP_DOMAIN}}/budget`; open `/=budget` for a workbook with several sheets.
+        **New sheet:** on the start page, press **Create spreadsheet**, or drop a .xlsx, .ods or .csv file on it. A sheet lives at its own address, e.g. `${APP_URL:-https://ethercalc.${APP_DOMAIN}}/budget`; open `/=budget` for a workbook with several sheets.
 
         **Finding sheets again:** there is no list of sheets. Bookmark each sheet's address, or keep the links in one sheet.
 
@@ -303,7 +303,7 @@ x-casaos:
         **로그인:** EtherCalc은 서버 계정(싱글 사인온)으로 보호됩니다.
         싱글 사인온이 없는 서버이거나 일시적으로 쓸 수 없을 때는 처음 열 때 Maison이 보여 주는 앱 비밀번호로 로그인하세요(타일 메뉴의 **Credentials**에도 있습니다).
 
-        **새 시트:** 시작 페이지에서 **Create spreadsheet**를 누르거나 .xlsx, .ods, .csv 파일을 끌어다 놓으세요. 시트마다 고유 주소가 있습니다(예: `${APP_URL:-https://ethercalc-${APP_DOMAIN}}/budget`). 여러 시트로 된 통합 문서는 `/=budget`으로 여세요.
+        **새 시트:** 시작 페이지에서 **Create spreadsheet**를 누르거나 .xlsx, .ods, .csv 파일을 끌어다 놓으세요. 시트마다 고유 주소가 있습니다(예: `${APP_URL:-https://ethercalc.${APP_DOMAIN}}/budget`). 여러 시트로 된 통합 문서는 `/=budget`으로 여세요.
 
         **시트 다시 찾기:** 시트 목록은 없습니다. 시트 주소를 북마크하거나, 링크를 한 시트에 모아 두세요.
 
@@ -312,7 +312,7 @@ x-casaos:
         **Connexion :** EtherCalc est protégé par le compte de votre serveur (authentification unique).
         Sur un serveur sans authentification unique, ou quand elle est indisponible, connectez-vous avec le mot de passe de l'app que Maison affiche à la première ouverture (aussi dans le menu de la tuile, sous **Credentials**).
 
-        **Nouvelle feuille :** sur la page d'accueil, cliquez sur **Create spreadsheet**, ou déposez-y un fichier .xlsx, .ods ou .csv. Chaque feuille a sa propre adresse, par ex. `${APP_URL:-https://ethercalc-${APP_DOMAIN}}/budget` ; ouvrez `/=budget` pour un classeur à plusieurs feuilles.
+        **Nouvelle feuille :** sur la page d'accueil, cliquez sur **Create spreadsheet**, ou déposez-y un fichier .xlsx, .ods ou .csv. Chaque feuille a sa propre adresse, par ex. `${APP_URL:-https://ethercalc.${APP_DOMAIN}}/budget` ; ouvrez `/=budget` pour un classeur à plusieurs feuilles.
 
         **Retrouver ses feuilles :** il n'y a pas de liste des feuilles. Ajoutez l'adresse de chaque feuille à vos favoris, ou gardez les liens dans une feuille.
 
@@ -422,7 +422,7 @@ x-compose-app:
       **Sign-in:** EtherCalc is protected by your server account (single sign-on).
       On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-      **New sheet:** on the start page, press **Create spreadsheet**, or drop a .xlsx, .ods or .csv file on it. A sheet lives at its own address, e.g. `${APP_URL:-https://ethercalc-${APP_DOMAIN}}/budget`; open `/=budget` for a workbook with several sheets.
+      **New sheet:** on the start page, press **Create spreadsheet**, or drop a .xlsx, .ods or .csv file on it. A sheet lives at its own address, e.g. `${APP_URL:-https://ethercalc.${APP_DOMAIN}}/budget`; open `/=budget` for a workbook with several sheets.
 
       **Finding sheets again:** there is no list of sheets. Bookmark each sheet's address, or keep the links in one sheet.
 
@@ -431,7 +431,7 @@ x-compose-app:
       **로그인:** EtherCalc은 서버 계정(싱글 사인온)으로 보호됩니다.
       싱글 사인온이 없는 서버이거나 일시적으로 쓸 수 없을 때는 처음 열 때 Maison이 보여 주는 앱 비밀번호로 로그인하세요(타일 메뉴의 **Credentials**에도 있습니다).
 
-      **새 시트:** 시작 페이지에서 **Create spreadsheet**를 누르거나 .xlsx, .ods, .csv 파일을 끌어다 놓으세요. 시트마다 고유 주소가 있습니다(예: `${APP_URL:-https://ethercalc-${APP_DOMAIN}}/budget`). 여러 시트로 된 통합 문서는 `/=budget`으로 여세요.
+      **새 시트:** 시작 페이지에서 **Create spreadsheet**를 누르거나 .xlsx, .ods, .csv 파일을 끌어다 놓으세요. 시트마다 고유 주소가 있습니다(예: `${APP_URL:-https://ethercalc.${APP_DOMAIN}}/budget`). 여러 시트로 된 통합 문서는 `/=budget`으로 여세요.
 
       **시트 다시 찾기:** 시트 목록은 없습니다. 시트 주소를 북마크하거나, 링크를 한 시트에 모아 두세요.
 
@@ -440,7 +440,7 @@ x-compose-app:
       **Connexion :** EtherCalc est protégé par le compte de votre serveur (authentification unique).
       Sur un serveur sans authentification unique, ou quand elle est indisponible, connectez-vous avec le mot de passe de l'app que Maison affiche à la première ouverture (aussi dans le menu de la tuile, sous **Credentials**).
 
-      **Nouvelle feuille :** sur la page d'accueil, cliquez sur **Create spreadsheet**, ou déposez-y un fichier .xlsx, .ods ou .csv. Chaque feuille a sa propre adresse, par ex. `${APP_URL:-https://ethercalc-${APP_DOMAIN}}/budget` ; ouvrez `/=budget` pour un classeur à plusieurs feuilles.
+      **Nouvelle feuille :** sur la page d'accueil, cliquez sur **Create spreadsheet**, ou déposez-y un fichier .xlsx, .ods ou .csv. Chaque feuille a sa propre adresse, par ex. `${APP_URL:-https://ethercalc.${APP_DOMAIN}}/budget` ; ouvrez `/=budget` pour un classeur à plusieurs feuilles.
 
       **Retrouver ses feuilles :** il n'y a pas de liste des feuilles. Ajoutez l'adresse de chaque feuille à vos favoris, ou gardez les liens dans une feuille.
 

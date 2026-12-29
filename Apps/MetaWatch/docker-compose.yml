@@ -21,8 +21,8 @@ name: metawatch
 #                             dashboard routes
 #
 # FOUR ROUTES. The app itself, plus the dashboards of its core
-# (core-metawatch-<domain>), its discovery peer (search-metawatch-<domain>) and
-# its transport hull (share-metawatch-<domain>): the Reports inbox, accounts
+# (core-metawatch.<domain>), its discovery peer (search-metawatch.<domain>) and
+# its transport hull (share-metawatch.<domain>): the Reports inbox, accounts
 # and roles live on the core's, the cache and plugins on the hull's. None needs
 # AppShield: all three run AUTH_GATE=enforce, which signs in with the same
 # MetaMesh key as the app and refuses every app-internal route to a proxied
@@ -72,7 +72,7 @@ services:
     environment:
       # The app's own public address: advertised over beacon (other apps'
       # menus) and used to build the device-pairing link.
-      BASE_URL: "${APP_URL:-https://metawatch-${APP_DOMAIN}}"
+      BASE_URL: "${APP_URL:-https://metawatch.${APP_DOMAIN}}"
       META_SHARE_URL: "http://metawatch-share:3000"
       META_SEARCH_URL: "http://metawatch-search:3000"
       # META_SHARE_PUBLIC_URL / META_SEARCH_PUBLIC_URL stay unset here: they
@@ -86,7 +86,7 @@ services:
       # The core's sign-in pages (platform-auth.md §14, required since
       # meta-watch 1.6): every sign-in, sign-up and sign-out happens there, so
       # one sign-in covers every app of the box.
-      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}"
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-app.key"
       # Optional: a MyAnimeList API Client ID (myanimelist.net/apiconfig) for the
       # MAL score pill on anime title pages. Empty → MAL scores come from Jikan,
@@ -158,7 +158,7 @@ services:
       INTERNAL_BASE_URL: "http://metawatch-search:3000"
       # Its dashboard's public address (the search-metawatch route): only the
       # menu link other services show for it. Peers keep INTERNAL_BASE_URL.
-      META_SEARCH_PUBLIC_URL: "${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch-${APP_DOMAIN}}"
+      META_SEARCH_PUBLIC_URL: "${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch.${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-search.key"
       TZ: "$TZ"
     depends_on:
@@ -216,7 +216,7 @@ services:
       INTERNAL_BASE_URL: "http://metawatch-share:3000"
       # Its dashboard's public address (the share-metawatch route, through
       # metawatch-edge): only the menu link. Peers keep INTERNAL_BASE_URL.
-      META_SHARE_PUBLIC_URL: "${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch-${APP_DOMAIN}}"
+      META_SHARE_PUBLIC_URL: "${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch.${APP_DOMAIN}}"
       # A request that came through a proxy (X-Forwarded-For) needs an ADMIN
       # sign-in, except the peer surface (bytes by CID); siblings and the
       # plugins on metawatch-internal are never gated. meta-share >= 2.15.
@@ -356,7 +356,7 @@ services:
       BASE_URL: "http://metawatch-core:9000"
       # Its dashboard's public address (the core-metawatch route, through
       # metawatch-edge): the menu link, and an allowed sign-in return host.
-      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}"
+      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}"
       # A request that came through a proxy (X-Forwarded-For) must sign in, and
       # app-internal routes (sign-claims, aead-key, kv, webdav) refuse it
       # outright. Siblings on metawatch-internal send no such header and are
@@ -578,11 +578,11 @@ x-casaos:
 
         **Dashboards**
         - The core's dashboard (Reports inbox, accounts, roles) is at
-          `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}`, and
+          `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}`, and
           the search peer's at
-          `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch-${APP_DOMAIN}}`,
+          `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch.${APP_DOMAIN}}`,
           and the transport's (cache, seeds, plugins) at
-          `${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch-${APP_DOMAIN}}`.
+          `${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch.${APP_DOMAIN}}`.
           All three are in the app's menu. Sign in with your MetaMesh secret
           key; admin pages, and all of the transport's, need the admin profile
           (the first one created).
@@ -735,11 +735,11 @@ x-compose-app:
 
       **Dashboards**
       - The core's dashboard (Reports inbox, accounts, roles) is at
-        `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch-${APP_DOMAIN}}`, and
+        `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}`, and
         the search peer's at
-        `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch-${APP_DOMAIN}}`,
+        `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch.${APP_DOMAIN}}`,
         and the transport's (cache, seeds, plugins) at
-        `${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch-${APP_DOMAIN}}`.
+        `${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch.${APP_DOMAIN}}`.
         All three are in the app's menu. Sign in with your MetaMesh secret
         key; admin pages, and all of the transport's, need the admin profile
         (the first one created).

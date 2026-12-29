@@ -52,7 +52,7 @@ whitelist active, `GET /` with a foreign `Referer` still returns
 Every way a user arrives at this app is such a cross-site navigation:
 
 - the Maison dashboard tile (`https://<user>.<domain>/` →
-  `https://qbittorrent-<user>.<domain>/`), and
+  `https://qbittorrent.<user>.<domain>/`), and
 - the redirect back from the SSO round trip, whose referrer is the auth origin
   (`https://auth-<user>.<domain>/`).
 

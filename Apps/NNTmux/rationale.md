@@ -2,7 +2,7 @@
 
 ## What deviation / exception is being requested
 
-The **NNTmux web UI is published on its own hostname** (`nntmux-<user>.<domain>`) with no
+The **NNTmux web UI is published on its own hostname** (`nntmux.<user>.<domain>`) with no
 AppShield sidecar in front of it — it is protected by NNTmux's own login only.
 
 ## Why it is necessary

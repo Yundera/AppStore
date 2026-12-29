@@ -32,7 +32,7 @@ services:
       TZ: $TZ
       NODE_ENV: production
       AFFINE_CONFIG_PATH: /root/.affine/config
-      AFFINE_SERVER_EXTERNAL_URL: ${APP_URL:-https://affine-${APP_DOMAIN}}
+      AFFINE_SERVER_EXTERNAL_URL: ${APP_URL:-https://affine.${APP_DOMAIN}}
       REDIS_SERVER_HOST: affine-redis
       DATABASE_URL: postgresql://affine:${AFFINE_DB_PASSWORD}@affine-postgres:5432/affine
       # The full-text indexer needs a separate Manticore service; upstream's
@@ -151,7 +151,7 @@ x-casaos:
       en_us: &tips |
         **The first visit creates the administrator.** Open AFFiNE right after installing: it shows a setup page where you choose the administrator's name, email and password. Use that email and password to sign in from then on.
 
-        **Sign-up is closed.** Nobody else can create an account by themselves. Add people from the admin panel at `${APP_URL:-https://affine-${APP_DOMAIN}}/admin` (Accounts), then invite them to your workspace.
+        **Sign-up is closed.** Nobody else can create an account by themselves. Add people from the admin panel at `${APP_URL:-https://affine.${APP_DOMAIN}}/admin` (Accounts), then invite them to your workspace.
 
         **Create a cloud workspace** to keep your work on this server: a workspace marked as stored only in this browser stays on your device.
 

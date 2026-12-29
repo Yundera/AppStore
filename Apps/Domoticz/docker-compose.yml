@@ -135,7 +135,7 @@ x-casaos:
 
         Settings, devices and history live in `/DATA/AppData/domoticz/`.
 
-        Access via: `${APP_URL:-https://domoticz-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://domoticz.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

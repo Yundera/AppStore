@@ -209,7 +209,7 @@ x-casaos:
       en_us: |
         🔐 **Protected by your server account (single sign-on).** The wiki sits behind the PCS SSO gate: with single sign-on, open the tile and you are already through it. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-        🧭 **First open:** Wiki.js shows its setup page. Enter an administrator email and password (this is the wiki's own account, separate from the gate). In **Site URL**, replace the example `https://wiki.yourdomain.com` with this wiki's address, `${APP_URL:-https://wikijs-${APP_DOMAIN}}` (the address in your browser's bar, without a trailing slash), and press **Install**. Wiki.js restarts and asks you to sign in with that account; then create your home page.
+        🧭 **First open:** Wiki.js shows its setup page. Enter an administrator email and password (this is the wiki's own account, separate from the gate). In **Site URL**, replace the example `https://wiki.yourdomain.com` with this wiki's address, `${APP_URL:-https://wikijs.${APP_DOMAIN}}` (the address in your browser's bar, without a trailing slash), and press **Install**. Wiki.js restarts and asks you to sign in with that account; then create your home page.
 
         👥 Inside the wiki, the built-in **Guests** group can read pages by default. Only people who get past the gate can be guests, but you can restrict it under **Administration → Groups → Guests**.
 
@@ -265,7 +265,7 @@ x-compose-app:
     en_us: |
       🔐 **Protected by your server account (single sign-on).** The wiki sits behind the PCS SSO gate: with single sign-on, open the tile and you are already through it. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-      🧭 **First open:** Wiki.js shows its setup page. Enter an administrator email and password (this is the wiki's own account, separate from the gate). In **Site URL**, replace the example `https://wiki.yourdomain.com` with this wiki's address, `${APP_URL:-https://wikijs-${APP_DOMAIN}}` (the address in your browser's bar, without a trailing slash), and press **Install**. Wiki.js restarts and asks you to sign in with that account; then create your home page.
+      🧭 **First open:** Wiki.js shows its setup page. Enter an administrator email and password (this is the wiki's own account, separate from the gate). In **Site URL**, replace the example `https://wiki.yourdomain.com` with this wiki's address, `${APP_URL:-https://wikijs.${APP_DOMAIN}}` (the address in your browser's bar, without a trailing slash), and press **Install**. Wiki.js restarts and asks you to sign in with that account; then create your home page.
 
       👥 Inside the wiki, the built-in **Guests** group can read pages by default. Only people who get past the gate can be guests, but you can restrict it under **Administration → Groups → Guests**.
 

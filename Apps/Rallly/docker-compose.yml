@@ -23,7 +23,7 @@ services:
     environment:
       DATABASE_URL: postgres://rallly:${RALLLY_DB_PASSWORD}@rallly-db:5432/rallly
       SECRET_PASSWORD: ${RALLLY_SECRET_PASSWORD}
-      NEXT_PUBLIC_BASE_URL: ${APP_URL:-https://rallly-${APP_DOMAIN}}
+      NEXT_PUBLIC_BASE_URL: ${APP_URL:-https://rallly.${APP_DOMAIN}}
       SUPPORT_EMAIL: admin@${APP_DOMAIN}
       NOREPLY_EMAIL: noreply@${APP_DOMAIN}
       # Sign-in is the box's single sign-on, through Rallly's own OIDC client (registered

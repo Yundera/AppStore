@@ -88,12 +88,12 @@ x-casaos:
         **Sign in.** The tile opens the web admin. The `admin` password is shown when you open
         the app (tile menu → Credentials). This account manages SFTPGo; it is not a file
         account. Create users under **Users**, then they sign in at
-        ${APP_URL:-https://sftpgo-${APP_DOMAIN}}/web/client.
+        ${APP_URL:-https://sftpgo.${APP_DOMAIN}}/web/client.
 
         **SFTP.** Host `${APP_PUBLIC_IP}`, port `2022`, with a user's name and password (or SSH
         key). The port is open to the internet, so give users strong passwords.
 
-        **WebDAV.** ${ROUTE_SFTPGO_WEBDAV_URL:-https://sftpgo-webdav-${APP_DOMAIN}}/ with a
+        **WebDAV.** ${ROUTE_SFTPGO_WEBDAV_URL:-https://sftpgo-webdav.${APP_DOMAIN}}/ with a
         user's name and password.
 
 x-compose-app:
@@ -141,12 +141,12 @@ x-compose-app:
       **Sign in.** The tile opens the web admin. The `admin` password is shown when you open
       the app (tile menu → Credentials). This account manages SFTPGo; it is not a file
       account. Create users under **Users**, then they sign in at
-      ${APP_URL:-https://sftpgo-${APP_DOMAIN}}/web/client.
+      ${APP_URL:-https://sftpgo.${APP_DOMAIN}}/web/client.
 
       **SFTP.** Host `${APP_PUBLIC_IP}`, port `2022`, with a user's name and password (or SSH
       key). The port is open to the internet, so give users strong passwords.
 
-      **WebDAV.** ${ROUTE_SFTPGO_WEBDAV_URL:-https://sftpgo-webdav-${APP_DOMAIN}}/ with a
+      **WebDAV.** ${ROUTE_SFTPGO_WEBDAV_URL:-https://sftpgo-webdav.${APP_DOMAIN}}/ with a
       user's name and password.
   secrets:
     # The web admin's first password (SFTPGO_DEFAULT_ADMIN_PASSWORD).

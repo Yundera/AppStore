@@ -205,7 +205,7 @@ x-casaos:
 
         **Local conversion:** images, audio and documents are converted in your browser and never leave your device. Most **video** is too, but the video conversions that need a server upload the file to the VERT project's public server (vertd.vert.sh) unless you set your own under **Settings > Video conversion server**.
 
-        Access via: `${APP_URL:-https://vert-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://vert.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -266,7 +266,7 @@ x-compose-app:
 
       **Local conversion:** images, audio and documents are converted in your browser and never leave your device. Most **video** is too, but the video conversions that need a server upload the file to the VERT project's public server (vertd.vert.sh) unless you set your own under **Settings > Video conversion server**.
 
-      Access via: `${APP_URL:-https://vert-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://vert.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

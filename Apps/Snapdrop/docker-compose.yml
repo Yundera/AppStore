@@ -240,7 +240,7 @@ x-casaos:
 
         **Getting started:** open the app on two devices; each shows the other. Click (or tap) a device to send it files; right-click (or long-press) it to send a text.
 
-        Access via: `${APP_URL:-https://snapdrop-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://snapdrop.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

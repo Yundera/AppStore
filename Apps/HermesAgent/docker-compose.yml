@@ -44,7 +44,7 @@ services:
       # hostname means a login started on an ip.<zone> or sslip.io alias
       # finishes on this one; Maison registers the callback on every route
       # (x-compose-app.oidc), so any entry point works.
-      HERMES_DASHBOARD_PUBLIC_URL: ${APP_URL:-https://hermes-${APP_DOMAIN}}
+      HERMES_DASHBOARD_PUBLIC_URL: ${APP_URL:-https://hermes.${APP_DOMAIN}}
       # Fallback sign-in, second to the server account. The dashboard's auth
       # gate is mandatory on a non-loopback bind and fails closed with no
       # provider, so this is what keeps the app reachable on a box without

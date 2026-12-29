@@ -37,7 +37,7 @@ services:
       APPRISE_PASSWORD: ${APPRISE_ADMIN_PASSWORD}
       # Origins allowed to make browser writes (CSRF). Upstream asks HTTPS
       # deployments to set it, because the bundled nginx does not forward the scheme.
-      APPRISE_TRUSTED_ORIGINS: ${APP_URLS:-https://appriseapi-${APP_DOMAIN}}
+      APPRISE_TRUSTED_ORIGINS: ${APP_URLS:-https://appriseapi.${APP_DOMAIN}}
       # Configurations written as plain {KEY}.cfg / {KEY}.yml files, listed in the UI.
       APPRISE_STATEFUL_MODE: simple
       # Upstream default: attachments up to 200 MB (the image ships with them off).
@@ -106,7 +106,7 @@ x-casaos:
 
         `curl -u admin:<password> -d 'title=Backup' -d 'body=Backup finished' http://appriseapi:8000/notify/apprise`
 
-        From outside, use `${APP_URL:-https://appriseapi-${APP_DOMAIN}}/notify/apprise` the same way. To hand a script its own narrower login, open a configuration and use its lock icon (**Authentication**).
+        From outside, use `${APP_URL:-https://appriseapi.${APP_DOMAIN}}/notify/apprise` the same way. To hand a script its own narrower login, open a configuration and use its lock icon (**Authentication**).
 
 x-compose-app:
   schema_version: 2

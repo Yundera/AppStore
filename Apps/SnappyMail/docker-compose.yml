@@ -282,8 +282,8 @@ x-compose-app:
       username: admin
       password: ${SNAPPYMAIL_ADMIN_PASSWORD}
       note:
-        en_us: "The admin panel is at ${APP_URL:-https://snappymail-${APP_DOMAIN}}/?admin. The webmail itself has no account of its own: sign in with a mailbox's address and password."
-        fr_fr: "Le panneau d'administration est sur ${APP_URL:-https://snappymail-${APP_DOMAIN}}/?admin. Le webmail n'a pas de compte à lui : connectez-vous avec l'adresse et le mot de passe d'une boîte."
+        en_us: "The admin panel is at ${APP_URL:-https://snappymail.${APP_DOMAIN}}/?admin. The webmail itself has no account of its own: sign in with a mailbox's address and password."
+        fr_fr: "Le panneau d'administration est sur ${APP_URL:-https://snappymail.${APP_DOMAIN}}/?admin. Le webmail n'a pas de compte à lui : connectez-vous avec l'adresse et le mot de passe d'une boîte."
       # The snappymail-config step re-applies the secret on every up.
       change:
         apply: env
@@ -307,7 +307,7 @@ x-compose-app:
       Gmail, Yahoo, iCloud and Fastmail addresses work right away.
 
       **Another provider** (your domain's mailbox…): an admin step first. Open
-      `${APP_URL:-https://snappymail-${APP_DOMAIN}}/?admin` (login under *Credentials*) → *Domains* → *Add*, enter the
+      `${APP_URL:-https://snappymail.${APP_DOMAIN}}/?admin` (login under *Credentials*) → *Domains* → *Add*, enter the
       domain and its IMAP / SMTP servers, then sign in.
 
       **More mailboxes**: once signed in, the account menu (top right) → *Add account*.
@@ -323,7 +323,7 @@ x-compose-app:
       Gmail). Les adresses Gmail, Yahoo, iCloud et Fastmail marchent tout de suite.
 
       **Un autre fournisseur** (la boîte de votre domaine…) : d'abord une étape admin.
-      Ouvrez `${APP_URL:-https://snappymail-${APP_DOMAIN}}/?admin` (identifiant sous *Identifiants*) → *Domains* → *Add*,
+      Ouvrez `${APP_URL:-https://snappymail.${APP_DOMAIN}}/?admin` (identifiant sous *Identifiants*) → *Domains* → *Add*,
       saisissez le domaine et ses serveurs IMAP / SMTP, puis connectez-vous.
 
       **D'autres boîtes** : une fois connecté, le menu du compte (en haut à droite) →

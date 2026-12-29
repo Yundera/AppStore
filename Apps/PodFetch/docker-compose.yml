@@ -78,7 +78,7 @@ x-casaos:
       en_us: |
         Sign in with the username `admin`. The password is shown when you first open the app, and any time from the tile menu → Credentials.
 
-        To sync AntennaPod or another GPodder client, use the server address ${APP_URL:-https://podfetch-${APP_DOMAIN}} with the same username and password.
+        To sync AntennaPod or another GPodder client, use the server address ${APP_URL:-https://podfetch.${APP_DOMAIN}} with the same username and password.
 
 x-compose-app:
   schema_version: 2
@@ -112,7 +112,7 @@ x-compose-app:
     en_us: |
       Sign in with the username `admin`. The password is shown when you first open the app, and any time from the tile menu → Credentials.
 
-      To sync AntennaPod or another GPodder client, use the server address ${APP_URL:-https://podfetch-${APP_DOMAIN}} with the same username and password.
+      To sync AntennaPod or another GPodder client, use the server address ${APP_URL:-https://podfetch.${APP_DOMAIN}} with the same username and password.
   secrets:
     PODFETCH_ADMIN_PASSWORD: alnum:24
   credentials:

@@ -97,7 +97,7 @@ services:
     environment:
       TZ: $TZ
       # Links Jirafeau prints after an upload.
-      WEB_ROOT: "${APP_URL:-https://jirafeau-${APP_DOMAIN}}/"
+      WEB_ROOT: "${APP_URL:-https://jirafeau.${APP_DOMAIN}}/"
       # Admin page (admin.php) password, read on every container creation.
       ADMIN_PASSWORD: "${JIRAFEAU_ADMIN_PASSWORD}"
       # Shown in the footer and the terms of service instead of upstream's "ACME".
@@ -335,7 +335,7 @@ x-casaos:
         **Sharing**: after an upload, send the *Download page* link. Recipients do not need
         to sign in. Keep the *Delete link* for yourself: anyone who has it can delete the file.
 
-        **Admin page**: [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php), after
+        **Admin page**: [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php), after
         signing in, asks for the Jirafeau admin password (tile menu → Credentials).
 
         Expired files are removed once a day.
@@ -346,7 +346,7 @@ x-casaos:
         **공유**: 업로드 후 *다운로드 페이지* 링크를 보내세요. 받는 사람은 로그인할 필요가
         없습니다. *삭제 링크*는 본인만 가지고 있으세요. 그 링크가 있으면 누구나 파일을 지울 수 있습니다.
 
-        **관리자 페이지**: [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php)는
+        **관리자 페이지**: [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php)는
         로그인 후 Jirafeau 관리자 비밀번호를 묻습니다 (타일 메뉴 → Credentials).
 
         만료된 파일은 하루에 한 번 삭제됩니다.
@@ -358,7 +358,7 @@ x-casaos:
         destinataires n'ont pas à se connecter. Gardez le *lien de suppression* pour vous :
         quiconque l'a peut supprimer le fichier.
 
-        **Page d'administration** : [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php),
+        **Page d'administration** : [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php),
         après connexion, demande le mot de passe admin de Jirafeau (menu de la tuile → Credentials).
 
         Les fichiers expirés sont supprimés une fois par jour.
@@ -370,7 +370,7 @@ x-casaos:
         necesitan iniciar sesión. Guarda el *enlace de borrado* para ti: quien lo tenga puede
         borrar el archivo.
 
-        **Página de administración**: [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php),
+        **Página de administración**: [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php),
         tras iniciar sesión, pide la contraseña de administrador de Jirafeau (menú del icono → Credentials).
 
         Los archivos caducados se eliminan una vez al día.
@@ -381,7 +381,7 @@ x-casaos:
         **分享**：上传后发送*下载页面*链接，接收者无需登录。*删除链接*请自己保留：
         任何持有它的人都可以删除文件。
 
-        **管理页面**：[admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php)
+        **管理页面**：[admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php)
         登录后会要求输入 Jirafeau 管理员密码（磁贴菜单 → Credentials）。
 
         过期文件每天清理一次。
@@ -541,7 +541,7 @@ x-compose-app:
       **Sharing**: after an upload, send the *Download page* link. Recipients do not need
       to sign in. Keep the *Delete link* for yourself: anyone who has it can delete the file.
 
-      **Admin page**: [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php), after
+      **Admin page**: [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php), after
       signing in, asks for the Jirafeau admin password (tile menu → Credentials).
 
       Expired files are removed once a day.
@@ -552,7 +552,7 @@ x-compose-app:
       **공유**: 업로드 후 *다운로드 페이지* 링크를 보내세요. 받는 사람은 로그인할 필요가
       없습니다. *삭제 링크*는 본인만 가지고 있으세요. 그 링크가 있으면 누구나 파일을 지울 수 있습니다.
 
-      **관리자 페이지**: [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php)는
+      **관리자 페이지**: [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php)는
       로그인 후 Jirafeau 관리자 비밀번호를 묻습니다 (타일 메뉴 → Credentials).
 
       만료된 파일은 하루에 한 번 삭제됩니다.
@@ -564,7 +564,7 @@ x-compose-app:
       destinataires n'ont pas à se connecter. Gardez le *lien de suppression* pour vous :
       quiconque l'a peut supprimer le fichier.
 
-      **Page d'administration** : [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php),
+      **Page d'administration** : [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php),
       après connexion, demande le mot de passe admin de Jirafeau (menu de la tuile → Credentials).
 
       Les fichiers expirés sont supprimés une fois par jour.
@@ -576,7 +576,7 @@ x-compose-app:
       necesitan iniciar sesión. Guarda el *enlace de borrado* para ti: quien lo tenga puede
       borrar el archivo.
 
-      **Página de administración**: [admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php),
+      **Página de administración**: [admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php),
       tras iniciar sesión, pide la contraseña de administrador de Jirafeau (menú del icono → Credentials).
 
       Los archivos caducados se eliminan una vez al día.
@@ -587,7 +587,7 @@ x-compose-app:
       **分享**：上传后发送*下载页面*链接，接收者无需登录。*删除链接*请自己保留：
       任何持有它的人都可以删除文件。
 
-      **管理页面**：[admin.php](${APP_URL:-https://jirafeau-${APP_DOMAIN}}/admin.php)
+      **管理页面**：[admin.php](${APP_URL:-https://jirafeau.${APP_DOMAIN}}/admin.php)
       登录后会要求输入 Jirafeau 管理员密码（磁贴菜单 → Credentials）。
 
       过期文件每天清理一次。

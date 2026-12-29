@@ -80,13 +80,13 @@ x-casaos:
         # Send your first message
 
         1. In the web UI, open **Apps** → **Create application** and copy its token.
-        2. Post a message to `${APP_URL:-https://gotify-${APP_DOMAIN}}/message?token=<the token>`, for example:
+        2. Post a message to `${APP_URL:-https://gotify.${APP_DOMAIN}}/message?token=<the token>`, for example:
 
-           `curl "${APP_URL:-https://gotify-${APP_DOMAIN}}/message?token=<the token>" -F "title=Hello" -F "message=World"`
+           `curl "${APP_URL:-https://gotify.${APP_DOMAIN}}/message?token=<the token>" -F "title=Hello" -F "message=World"`
 
         # Phone
 
-        Install the Gotify app (Android, F-Droid or Google Play) and sign in with the server URL `${APP_URL:-https://gotify-${APP_DOMAIN}}` and your Gotify account.
+        Install the Gotify app (Android, F-Droid or Google Play) and sign in with the server URL `${APP_URL:-https://gotify.${APP_DOMAIN}}` and your Gotify account.
 
 x-compose-app:
   schema_version: 2

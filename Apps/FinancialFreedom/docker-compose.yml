@@ -73,7 +73,7 @@ services:
       APP_NAME: Financial Freedom
       APP_ENV: production
       APP_DEBUG: "false"
-      APP_URL: "${APP_URL:-https://financialfreedom-${APP_DOMAIN}}"
+      APP_URL: "${APP_URL:-https://financialfreedom.${APP_DOMAIN}}"
       # Laravel's encryption key (cookies); 32 characters, used as is.
       APP_KEY: "${FINANCIALFREEDOM_APP_KEY}"
       DB_CONNECTION: mysql

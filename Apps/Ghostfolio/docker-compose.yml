@@ -64,7 +64,7 @@ services:
       HOST: "0.0.0.0"
       PORT: "3333"
       # The address Ghostfolio builds its own links and callbacks from.
-      ROOT_URL: "${APP_URL:-https://ghostfolio-${APP_DOMAIN}}"
+      ROOT_URL: "${APP_URL:-https://ghostfolio.${APP_DOMAIN}}"
       ACCESS_TOKEN_SALT: ${GHOSTFOLIO_ACCESS_TOKEN_SALT}
       JWT_SECRET_KEY: ${GHOSTFOLIO_JWT_SECRET_KEY}
       # The database is on the app-private network and does not speak TLS.

@@ -132,7 +132,7 @@ x-casaos:
 
         **Immich address:** leave it blank for the Immich app on this server. For another server, give the full URL this box can reach (for example `https://photos.example.com`).
 
-        **Opening the kiosk:** `${APP_URL:-https://immichkiosk-${APP_DOMAIN}}` asks you to sign in once with your server account, then shows the slideshow. Options go in the URL, for example `?album=<album id>&duration=30`, or in `/DATA/AppData/immichkiosk/config/config.yaml` (options are documented at https://github.com/damongolding/immich-kiosk).
+        **Opening the kiosk:** `${APP_URL:-https://immichkiosk.${APP_DOMAIN}}` asks you to sign in once with your server account, then shows the slideshow. Options go in the URL, for example `?album=<album id>&duration=30`, or in `/DATA/AppData/immichkiosk/config/config.yaml` (options are documented at https://github.com/damongolding/immich-kiosk).
 
 x-compose-app:
   schema_version: 2
@@ -169,7 +169,7 @@ x-compose-app:
       description: { en_us: "Leave blank for the Immich app on this server (http://immich:80). Otherwise the full URL of an Immich server this box can reach." }
     - env: KIOSK_IMMICH_EXTERNAL_URL
       label: { en_us: "Immich public address (optional)" }
-      description: { en_us: "The address your browser opens Immich at, used for links from the slideshow back to Immich, e.g. https://immich-yourname.nsl.sh." }
+      description: { en_us: "The address your browser opens Immich at, used for links from the slideshow back to Immich, e.g. https://immich.yourname.nsl.sh." }
   # The gate's OIDC client: Maison registers it on every address of the app and
   # writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into the app's .env.
   oidc:

@@ -3,7 +3,7 @@
 ## What deviation / exception is being requested
 
 No authentication is enabled by default. The site Caddy serves is reachable at
-`https://caddy-$APP_DOMAIN/` without a login, an AppShield sidecar, or Basic Auth.
+`https://caddy.$APP_DOMAIN/` without a login, an AppShield sidecar, or Basic Auth.
 
 This is the exception CONTRIBUTING names as valid — "public websites" — recorded here
 because the guide requires the exception to be written down rather than assumed.

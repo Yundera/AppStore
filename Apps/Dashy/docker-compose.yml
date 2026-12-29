@@ -117,7 +117,7 @@ x-casaos:
 
         **Your dashboard:** it starts with a short Getting Started section. To add your own services, click the wrench icon (top right), then **Config** and **Edit Config**, and save with **Save to Disk**. **Edit Mode** in the same menu edits the dashboard visually. The file is `user-data/conf.yml` in the app folder.
 
-        Access via: `${APP_URL:-https://dashy-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://dashy.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2
@@ -178,7 +178,7 @@ x-compose-app:
 
       **Your dashboard:** it starts with a short Getting Started section. To add your own services, click the wrench icon (top right), then **Config** and **Edit Config**, and save with **Save to Disk**. **Edit Mode** in the same menu edits the dashboard visually. The file is `user-data/conf.yml` in the app folder.
 
-      Access via: `${APP_URL:-https://dashy-${APP_DOMAIN}}`
+      Access via: `${APP_URL:-https://dashy.${APP_DOMAIN}}`
   secrets:
     # The AppShield gate's fallback password (see its PASSWORD).
     APPSHIELD_PASSWORD: password:24

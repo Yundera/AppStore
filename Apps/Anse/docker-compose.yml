@@ -196,7 +196,7 @@ x-casaos:
 
         **Your data stays in your browser:** conversations, settings and API keys are kept in the browser you use, not on the server. Another browser or device starts empty, and clearing the site's data deletes them.
 
-        Access via: `${APP_URL:-https://anse-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://anse.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

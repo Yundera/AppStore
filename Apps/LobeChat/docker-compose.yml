@@ -117,7 +117,7 @@ x-casaos:
 
         **Your data stays in your browser:** conversations, settings and API keys are kept in the browser you use, not on the server. Another browser or device starts empty, and clearing the site's data deletes them. Use **Settings > Data Storage > Export** to keep a copy or move it to another device.
 
-        Access via: `${APP_URL:-https://lobechat-${APP_DOMAIN}}`
+        Access via: `${APP_URL:-https://lobechat.${APP_DOMAIN}}`
 
 x-compose-app:
   schema_version: 2

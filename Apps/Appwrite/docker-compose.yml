@@ -15,11 +15,11 @@ x-appwrite-env: &appwrite-env
   _APP_OPENSSL_KEY_V1: ${APPWRITE_OPENSSL_KEY}
   _APP_NOTIFICATIONS_TRACKING_SECRET: ${APPWRITE_TRACKING_SECRET}
   # The console and the API share one address; the router splits them by path.
-  _APP_DOMAIN: ${APP_HOST:-appwrite-${APP_DOMAIN}}
-  _APP_DOMAIN_TARGET_CNAME: ${APP_HOST:-appwrite-${APP_DOMAIN}}
-  _APP_CONSOLE_DOMAIN: ${APP_HOST:-appwrite-${APP_DOMAIN}}
-  _APP_CONSOLE_URL: ${APP_URL:-https://appwrite-${APP_DOMAIN}}
-  _APP_CONSOLE_HOSTNAMES: ${APP_HOSTS:-appwrite-${APP_DOMAIN}}
+  _APP_DOMAIN: ${APP_HOST:-appwrite.${APP_DOMAIN}}
+  _APP_DOMAIN_TARGET_CNAME: ${APP_HOST:-appwrite.${APP_DOMAIN}}
+  _APP_CONSOLE_DOMAIN: ${APP_HOST:-appwrite.${APP_DOMAIN}}
+  _APP_CONSOLE_URL: ${APP_URL:-https://appwrite.${APP_DOMAIN}}
+  _APP_CONSOLE_HOSTNAMES: ${APP_HOSTS:-appwrite.${APP_DOMAIN}}
   # Only the first account may sign up to the console; everyone else is invited.
   _APP_CONSOLE_WHITELIST_ROOT: enabled
   # HTTPS is terminated by the platform's proxy in front of the router.
@@ -175,7 +175,7 @@ services:
     environment:
       _APP_ENV: production
       _APP_VERSION: 2.8.2
-      _APP_CONSOLE_DOMAIN: ${APP_HOST:-appwrite-${APP_DOMAIN}}
+      _APP_CONSOLE_DOMAIN: ${APP_HOST:-appwrite.${APP_DOMAIN}}
       _APP_OPTIONS_FORCE_HTTPS: disabled
       _APP_REDIS_HOST: appwrite-redis
       _APP_REDIS_PORT: "6379"
@@ -463,7 +463,7 @@ x-casaos:
       en_us: &tips |
         **The first visit creates the console account.** Open Appwrite right after installing and sign up: the first account owns the console. After that, console sign-up is closed and other people join through an invitation to your organization.
 
-        **API endpoint for your apps:** `${APP_URL:-https://appwrite-${APP_DOMAIN}}/v1`. Add your app as a platform (Web, Flutter, Apple, Android) in the project's overview so that Appwrite accepts its requests.
+        **API endpoint for your apps:** `${APP_URL:-https://appwrite.${APP_DOMAIN}}/v1`. Add your app as a platform (Web, Flutter, Apple, Android) in the project's overview so that Appwrite accepts its requests.
 
         **Functions and Sites do not run** in this listing: they need a privileged Docker daemon it does not ship.
 
