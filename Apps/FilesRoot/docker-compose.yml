@@ -1,0 +1,257 @@
+name: filesroot
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield SSO gate — the only publicly reachable service.
+  #
+  # Files has no login of its own, and here it is root over the whole server: this
+  # gate is the only thing in front of it. ALLOWED_PATHS carries the health endpoint
+  # and nothing else.
+  filesroot:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: filesroot
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: filesroot
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "filesroot-backend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.0 static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      # Without a value (a platform that ignores x-compose-app) the gate generates
+      # one and prints it in its log.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+      # The one route that must answer without a session. Nothing else is exempt.
+      ALLOWED_PATHS: "api/health"
+      # This is a file manager: uploads are the point, and they pass through the
+      # gate. 0 = unlimited. Uploads are chunked (tus, 8 MiB chunks), so even a
+      # generous limit would cap them — this must stay 0.
+      CLIENT_MAX_BODY_SIZE: "0"
+    expose:
+      - 80
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/filesroot/gate:/data
+    depends_on:
+      - filesroot-backend
+    networks:
+      # On `pcs` because the router and the provider's back-channel logout must reach it, and on the app's
+      # own network because that is where its backend lives.
+      - pcs
+      - filesroot-internal
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  filesroot-backend:
+    container_name: filesroot-backend
+    image: ghcr.io/nsl-sh/files:1.1.0
+    restart: unless-stopped
+    environment:
+      # The server's whole filesystem, mounted below. HOST_ROOT makes Files treat it
+      # as one: new files take the owner and mode of the folder they are made in,
+      # /proc, /sys and /dev are left out, and the top-level system folders cannot
+      # be moved or deleted.
+      DATA_ROOT: "/host"
+      HOST_ROOT: "true"
+      HOST_DATA_DIR: "${DATA_ROOT:-/DATA}"
+      # The trash, thumbnails and uploads in progress. Root-only (PUID to FILE_MODE
+      # apply to this folder alone): the trash can hold files only root may read.
+      STATE_DIR: "/host${DATA_ROOT:-/DATA}/AppData/filesroot/state"
+      PUID: "0"
+      PGID: "0"
+      DIR_MODE: "0700"
+      FILE_MODE: "0600"
+      TZ: $TZ
+      TRASH_RETENTION_DAYS: "30"
+      THUMB_CACHE_MB: "256"
+      # A search from / has far more to walk than one in /DATA (default 2 s).
+      SEARCH_TIMEOUT_MS: "10000"
+    # Root over the host's files: that is the app. See rationale.md.
+    user: 0:0
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN           # give a new file its folder's owner
+      - FOWNER          # chmod files owned by another uid
+      - FSETID          # keep setuid and setgid bits on a moved file
+      - DAC_OVERRIDE    # write into folders owned by others
+      - DAC_READ_SEARCH # read and traverse them
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      # The host's whole filesystem, read-write, every mounted disk included.
+      - type: bind
+        source: /
+        target: /host/
+    expose:
+      - 8080
+    # Not routed and NOT on `pcs`. This container has no authentication and is root
+    # over the whole server: on `pcs`, any other app could drive it. The gate must
+    # stay the only path to it. DO NOT move this service onto `pcs`.
+    networks:
+      - filesroot-internal
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          # The thumbnailer decodes up to 24 megapixels at a time, two at a time:
+          # about 200 MB at the peak, on top of the binary.
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  filesroot-internal:
+    name: filesroot-internal
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: filesroot
+  version: "1.1.0"
+  title:
+    en_us: Files (root)
+  tagline:
+    en_us: "Every file on your server, as root: browse, edit, upload and delete, system files included. For administrators."
+  description:
+    en_us: |
+      **Files (root)** is the administrator's variant of **Files**. It opens on the server's own root folder and runs as root, so every file on the machine is in reach: `/etc`, `/var`, `/home` and `/root`, next to `/DATA` and the private data of every app.
+
+      Use it for the jobs that otherwise need a terminal: repair a configuration file an app no longer starts with, read a log, get a file out of another app's folder, put a file where only root can write.
+
+      - Browse, search, upload, rename, copy, move and delete, with the same interface as Files
+      - Edit text and YAML in place. A file you edit keeps its owner and permissions
+      - A new file belongs to the owner of the folder you make it in, so your apps can still use it
+      - Deleted files go to a trash you can restore from, for 30 days
+      - The main system folders (`/etc`, `/usr`, `/var`...) can't be moved or deleted as a whole
+
+      **This app can break your server.** A wrong change inside `/etc`, `/usr` or `/boot` can stop it from starting, and the trash cannot be opened then. **Anyone who can open this app can read and change every file on the server**, passwords and keys included. For your documents, downloads, media and app data, install **Files** instead.
+  developer: Yundera
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  # Host-level: root over the whole server (GUIDELINES › What the user brings).
+  audience: technical
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **You are root in this app.** It reads and changes every file on your server, secrets included, and a wrong change in the system folders can stop the server from starting. Keep it to administrators, and uninstall it when you are done. For everyday files, use **Files**.
+
+      Your own files are under **/DATA**; the sidebar has shortcuts. Files whose name starts with a dot are hidden until you turn on hidden files.
+
+      Deleted files stay in the trash for 30 days and still use disk space until then. /proc, /sys and /dev are not shown. A disk connected after the app started appears once you restart the app from its tile menu.
+  routes:
+    - { service: filesroot, name: filesroot, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # The host root (`source: /`) must NEVER be listed here: Maison would chown it.
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/filesroot/gate
+      user: "65534"
+      group: "65534"
+    # STATE_DIR: root-only, because of what the trash can hold.
+    - path: /DATA/AppData/filesroot/state
+      user: "0"
+      group: "0"
+      mode: "0700"
+
+x-casaos:
+  store_app_id: filesroot
+  main: filesroot
+  webui_port: 80
+  index: /
+  title:
+    en_us: Files (root)
+  tagline:
+    en_us: "Every file on your server, as root: browse, edit, upload and delete, system files included. For administrators."
+  description:
+    en_us: |
+      **Files (root)** is the administrator's variant of **Files**. It opens on the server's own root folder and runs as root, so every file on the machine is in reach: `/etc`, `/var`, `/home` and `/root`, next to `/DATA` and the private data of every app.
+
+      Use it for the jobs that otherwise need a terminal: repair a configuration file an app no longer starts with, read a log, get a file out of another app's folder, put a file where only root can write.
+
+      - Browse, search, upload, rename, copy, move and delete, with the same interface as Files
+      - Edit text and YAML in place. A file you edit keeps its owner and permissions
+      - A new file belongs to the owner of the folder you make it in, so your apps can still use it
+      - Deleted files go to a trash you can restore from, for 30 days
+      - The main system folders (`/etc`, `/usr`, `/var`...) can't be moved or deleted as a whole
+
+      **This app can break your server.** A wrong change inside `/etc`, `/usr` or `/boot` can stop it from starting, and the trash cannot be opened then. **Anyone who can open this app can read and change every file on the server**, passwords and keys included. For your documents, downloads, media and app data, install **Files** instead.
+  developer: Yundera
+  author: Yundera
+  category: Cloud
+  tags: ["files", "developer"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **You are root in this app.** It reads and changes every file on your server, secrets included, and a wrong change in the system folders can stop the server from starting. Keep it to administrators, and uninstall it when you are done. For everyday files, use **Files**.
+
+        Your own files are under **/DATA**; the sidebar has shortcuts. Files whose name starts with a dot are hidden until you turn on hidden files.
+
+        Deleted files stay in the trash for 30 days and still use disk space until then. /proc, /sys and /dev are not shown. A disk connected after the app started appears once you restart the app from its tile menu.
