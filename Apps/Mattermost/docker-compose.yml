@@ -60,15 +60,15 @@ services:
       MM_ANNOUNCEMENTSETTINGS_ADMINNOTICESENABLED: "false"
       MM_ANNOUNCEMENTSETTINGS_USERNOTICESENABLED: "false"
       # Email - delivered via the PCS-bundled SMTP relay (no auth, port 587). The
-      # relay offers STARTTLS with a self-signed certificate, which is accepted.
-      # SMTP auth is turned off explicitly: Mattermost turns it on by default as
-      # soon as a connection security is set. Used for invitations, notifications
+      # relay offers no STARTTLS and accepts no TLS (it answers 454 "TLS not
+      # available"), so the connection is plain: an empty connection security.
+      # It only ever reaches the relay on the app's own shared network.
+      # SMTP auth is off: the relay takes none. Used for invitations, notifications
       # of missed messages and password resets; signing in never depends on it.
       MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS: "true"
       MM_EMAILSETTINGS_SMTPSERVER: smtp
       MM_EMAILSETTINGS_SMTPPORT: "587"
-      MM_EMAILSETTINGS_CONNECTIONSECURITY: STARTTLS
-      MM_EMAILSETTINGS_SKIPSERVERCERTIFICATEVERIFICATION: "true"
+      MM_EMAILSETTINGS_CONNECTIONSECURITY: ""
       MM_EMAILSETTINGS_ENABLESMTPAUTH: "false"
       MM_EMAILSETTINGS_FEEDBACKNAME: Mattermost
       MM_EMAILSETTINGS_FEEDBACKEMAIL: noreply@${APP_DOMAIN}
