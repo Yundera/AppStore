@@ -217,8 +217,9 @@ services:
   # signaling server, Janus (SFU), NATS and an eturnal TURN server. Without it Talk
   # runs every call peer-to-peer, which falls apart past ~4 participants.
   # Browsers reach signaling over HTTPS on its own route (nextcloud-signaling → 8081);
-  # media goes through TURN on 3478 tcp/udp of the server's public IP, which Janus
-  # also relays through, so 3478 is the only port the call path needs.
+  # media goes through TURN on the TALK_TURN_PORT tcp/udp of the server's public IP
+  # (Maison picks a free one, x-compose-app.host-ports; 3478 on an older platform),
+  # which Janus also relays through, so it is the only port the call path needs.
   talk:
     image: ghcr.io/nextcloud-releases/aio-talk:20260929_105435
     container_name: nextcloud-talk
@@ -241,8 +242,8 @@ services:
     expose:
       - 8081
     ports:
-      - "3478:3478/tcp"
-      - "3478:3478/udp"
+      - "${TALK_TURN_PORT:-3478}:${TALK_TURN_PORT:-3478}/tcp"   # TURN: call media relay
+      - "${TALK_TURN_PORT:-3478}:${TALK_TURN_PORT:-3478}/udp"   # TURN over UDP
     environment:
       - TZ=$TZ
       - NC_DOMAIN=${APP_HOST:-nextcloud-${APP_DOMAIN}}
@@ -250,7 +251,7 @@ services:
       # container address and Janus (same container) reaches TURN without hairpin.
       - TALK_HOST=nextcloud-talk
       - TURN_DOMAIN=nextcloud-talk
-      - TALK_PORT=3478
+      - TALK_PORT=${TALK_TURN_PORT:-3478}
       - TURN_SECRET=${TALK_TURN_SECRET}
       - SIGNALING_SECRET=${TALK_SIGNALING_SECRET}
       - INTERNAL_SECRET=${TALK_INTERNAL_SECRET}
@@ -261,6 +262,54 @@ services:
       timeout: 30s
       retries: 3
     networks:
+      - pcs
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  # Nextcloud Office: Collabora Online (CODE), the editor behind the richdocuments
+  # app, so several people edit the same document, spreadsheet or presentation at
+  # once. Browsers load the editor from its own route (nextcloudoffice → 9980);
+  # Nextcloud reaches it at http://nextcloudoffice:9980 for discovery, and the
+  # office-backend step wires the two together. Stateless: documents stay in
+  # Nextcloud, and the editor only holds open copies in its container layer.
+  # No cap_add: the image's coolforkit-caps uses CHOWN, FOWNER and SYS_CHROOT,
+  # which Docker grants by default, to jail each document (copied jails, as the
+  # mount namespaces it tries first need SYS_ADMIN).
+  office:
+    image: collabora/code:26.04.7.1.1
+    container_name: nextcloudoffice
+    restart: unless-stopped
+    cpu_shares: 70
+    # Collabora sizes ~50 MB per active editor; a team of ~10 with a few documents
+    # open stays well under this, and idle documents are unloaded at 80% of it.
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    expose:
+      - 9980
+    environment:
+      - TZ=$TZ
+      # WOPI hosts allowed to open documents here: every address Nextcloud is
+      # served at, since the callback URL is the one the browser used.
+      - aliasgroup1=${APP_URLS:-https://nextcloud-${APP_DOMAIN},https://nextcloud-${APP_PUBLIC_IP_DASH}.sslip.io}
+      # The public host the editor URLs in /hosting/discovery are built on.
+      - server_name=${ROUTE_NEXTCLOUDOFFICE_HOST:-nextcloudoffice-${APP_DOMAIN}}
+      # TLS ends at the platform's proxy. mount_jail_tree=false skips the bind
+      # mount it cannot do without SYS_ADMIN. No admin console on the public host
+      # (nothing to sign in with), no experimental features (they request an
+      # extensions/index.json the image does not ship), no welcome screen or
+      # onboarding tour, update check or audit banner:
+      # updates come with the store's image tag. Documents open only with a WOPI
+      # token from a host in aliasgroup1, so the route serves no one else.
+      - extra_params=--o:ssl.enable=false --o:ssl.termination=true --o:mount_jail_tree=false --o:admin_console.enable=false --o:experimental_features=false --o:welcome.enable=false --o:welcome.onboarding.enable=false --o:fetch_update_check=0 --o:allow_update_popup=false --o:logging.disable_server_audit=true
+      - DONT_GEN_SSL_CERT=1
+    # Health: the image's own HEALTHCHECK (coolwsd --probe); the image has no shell.
+    networks:
+      - nextcloud-network
       - pcs
     logging:
       driver: "json-file"
@@ -289,7 +338,7 @@ x-casaos:
 
   category: Utilities
 
-  # `needs-public-ip`: the talk service publishes TURN on 3478 tcp/udp, which call
+  # `needs-public-ip`: the talk service publishes TURN (TALK_TURN_PORT tcp/udp), which call
   # participants reach directly. See the ports: block on that service.
   tags: ["files", "productivity", "business", "personal", "needs-public-ip"]
   architectures: [amd64, arm64]
@@ -579,7 +628,9 @@ x-casaos:
 
         To change it, use the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
 
-        **Talk video calls** come with a High-Performance Backend already connected, so group calls stay smooth beyond a handful of people. Calls need TCP and UDP port **3478** reachable on the server's public IP.
+        **Talk video calls** come with a High-Performance Backend already connected, so group calls stay smooth beyond a handful of people. Calls need the Talk TURN port (TCP and UDP, listed in Maison under Settings › Ports) reachable on the server's public IP.
+
+        **Nextcloud Office** is ready too: open or create a document, spreadsheet or presentation from Files, and everyone you share it with can edit it with you at the same time.
       ko_kr: |
         **로그인**
 
@@ -589,7 +640,9 @@ x-casaos:
 
         변경하려면 Maison의 앱 설정(보안 탭)을 사용하세요. 그래야 자격 증명 창이 정확하게 유지됩니다.
 
-        **Talk 화상통화**에는 고성능 백엔드가 이미 연결되어 있어, 여러 명이 참여하는 그룹 통화도 원활합니다. 통화를 하려면 서버 공인 IP의 TCP/UDP **3478** 포트가 열려 있어야 합니다.
+        **Talk 화상통화**에는 고성능 백엔드가 이미 연결되어 있어, 여러 명이 참여하는 그룹 통화도 원활합니다. 통화를 하려면 서버 공인 IP에서 Talk TURN 포트(TCP/UDP, Maison의 설정 › 포트에 표시)가 열려 있어야 합니다.
+
+        **Nextcloud Office**도 바로 쓸 수 있습니다. 파일에서 문서·스프레드시트·프레젠테이션을 열거나 새로 만들면, 공유한 사람들과 동시에 함께 편집할 수 있습니다.
       zh_cn: |
         **登录**
 
@@ -599,7 +652,9 @@ x-casaos:
 
         如需修改，请在 Maison 的应用设置（安全选项卡）中进行，以便凭据对话框保持正确。
 
-        **Talk 视频通话**已连接高性能后端，多人群组通话也能保持流畅。通话需要服务器公网 IP 的 TCP/UDP **3478** 端口可访问。
+        **Talk 视频通话**已连接高性能后端，多人群组通话也能保持流畅。通话需要服务器公网 IP 上的 Talk TURN 端口（TCP/UDP，见 Maison 的 设置 › 端口）可访问。
+
+        **Nextcloud Office** 也已就绪：在文件中打开或新建文档、电子表格或演示文稿，与您共享的所有人都可以同时一起编辑。
       fr_fr: |
         **Connexion**
 
@@ -609,7 +664,9 @@ x-casaos:
 
         Pour le changer, passez par les réglages de l'application dans Maison (onglet Sécurité), afin que la fenêtre Identifiants reste juste.
 
-        **Les appels vidéo Talk** sont déjà reliés à un backend haute performance, pour des appels de groupe fluides au-delà de quelques participants. Les appels nécessitent que les ports TCP et UDP **3478** soient joignables sur l'IP publique du serveur.
+        **Les appels vidéo Talk** sont déjà reliés à un backend haute performance, pour des appels de groupe fluides au-delà de quelques participants. Les appels nécessitent que le port TURN de Talk (TCP et UDP, indiqué dans Maison sous Réglages › Ports) soit joignable sur l'IP publique du serveur.
+
+        **Nextcloud Office** est prêt aussi : ouvrez ou créez un document, un tableur ou une présentation depuis Fichiers, et toutes les personnes avec qui vous le partagez peuvent le modifier avec vous en même temps.
       es_es: |
         **Inicio de sesión**
 
@@ -619,7 +676,9 @@ x-casaos:
 
         Para cambiarla, usa los ajustes de la app en Maison (pestaña Seguridad), así el diálogo de credenciales sigue siendo correcto.
 
-        **Las videollamadas de Talk** ya están conectadas a un backend de alto rendimiento, para llamadas grupales fluidas más allá de unas pocas personas. Las llamadas necesitan los puertos TCP y UDP **3478** accesibles en la IP pública del servidor.
+        **Las videollamadas de Talk** ya están conectadas a un backend de alto rendimiento, para llamadas grupales fluidas más allá de unas pocas personas. Las llamadas necesitan el puerto TURN de Talk (TCP y UDP, indicado en Maison en Ajustes › Puertos) accesible en la IP pública del servidor.
+
+        **Nextcloud Office** también está listo: abre o crea un documento, una hoja de cálculo o una presentación desde Archivos, y todas las personas con quienes lo compartas pueden editarlo contigo al mismo tiempo.
 
 x-compose-app:
   schema_version: 2
@@ -632,6 +691,9 @@ x-compose-app:
     # Talk's signaling server (HPB) on its own host; the talk-backend step registers
     # it in Nextcloud as ROUTE_NEXTCLOUD_SIGNALING_URL.
     - { service: talk, name: nextcloud-signaling, upstream-port: 8081 }
+    # Nextcloud Office's editor (Collabora) on its own host, which browsers load in a
+    # frame; the office-backend step registers it with richdocuments.
+    - { service: office, name: nextcloudoffice, upstream-port: 9980 }
   # The store card and the tile. Maison reads x-compose-app only: x-casaos is
   # kept for CasaOS and for Maison builds that predate this, and must match.
   title:
@@ -664,13 +726,20 @@ x-compose-app:
     - screenshot-2.png
     - screenshot-3.png
   architectures: [amd64, arm64]
-  # The service limits sum to ~8.75G, but they are ceilings sized for a team of ~10
+  # The service limits sum to ~10.75G (2G of it Nextcloud Office), but they are ceilings sized for a team of ~10
   # at peak; a small team runs in 2-3G. Recommend enough for real team use.
   resources:
     recommended: { memory: 6G }
-  # Talk's TURN relay (3478 tcp/udp) must be dialled from the internet: hidden on a
-  # box behind NAT or the tunnel.
+  # Talk's TURN relay must be dialled from the internet: hidden on a box behind NAT
+  # or the tunnel.
   requires: [public-ip]
+  # That port: any free one, picked by Maison, published by the talk service's own
+  # ports: entries, passed to TALK_PORT and registered by the talk-backend step.
+  host-ports:
+    TALK_TURN_PORT:
+      protocol: tcp+udp
+      label:
+        en_us: Talk TURN (call audio and video)
   tips:
     en_us: |
       **Login**
@@ -681,7 +750,9 @@ x-compose-app:
 
       To change it, use the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
 
-      **Talk video calls** come with a High-Performance Backend already connected, so group calls stay smooth beyond a handful of people. Calls need TCP and UDP port **3478** reachable on the server's public IP.
+      **Talk video calls** come with a High-Performance Backend already connected, so group calls stay smooth beyond a handful of people. Calls need the Talk TURN port (TCP and UDP, listed in Maison under Settings › Ports) reachable on the server's public IP.
+
+      **Nextcloud Office** is ready too: open or create a document, spreadsheet or presentation from Files, and everyone you share it with can edit it with you at the same time.
     ko_kr: |
       **로그인**
 
@@ -691,7 +762,9 @@ x-compose-app:
 
       변경하려면 Maison의 앱 설정(보안 탭)을 사용하세요. 그래야 자격 증명 창이 정확하게 유지됩니다.
 
-      **Talk 화상통화**에는 고성능 백엔드가 이미 연결되어 있어, 여러 명이 참여하는 그룹 통화도 원활합니다. 통화를 하려면 서버 공인 IP의 TCP/UDP **3478** 포트가 열려 있어야 합니다.
+      **Talk 화상통화**에는 고성능 백엔드가 이미 연결되어 있어, 여러 명이 참여하는 그룹 통화도 원활합니다. 통화를 하려면 서버 공인 IP에서 Talk TURN 포트(TCP/UDP, Maison의 설정 › 포트에 표시)가 열려 있어야 합니다.
+
+      **Nextcloud Office**도 바로 쓸 수 있습니다. 파일에서 문서·스프레드시트·프레젠테이션을 열거나 새로 만들면, 공유한 사람들과 동시에 함께 편집할 수 있습니다.
     zh_cn: |
       **登录**
 
@@ -701,7 +774,9 @@ x-compose-app:
 
       如需修改，请在 Maison 的应用设置（安全选项卡）中进行，以便凭据对话框保持正确。
 
-      **Talk 视频通话**已连接高性能后端，多人群组通话也能保持流畅。通话需要服务器公网 IP 的 TCP/UDP **3478** 端口可访问。
+      **Talk 视频通话**已连接高性能后端，多人群组通话也能保持流畅。通话需要服务器公网 IP 上的 Talk TURN 端口（TCP/UDP，见 Maison 的 设置 › 端口）可访问。
+
+      **Nextcloud Office** 也已就绪：在文件中打开或新建文档、电子表格或演示文稿，与您共享的所有人都可以同时一起编辑。
     fr_fr: |
       **Connexion**
 
@@ -711,7 +786,9 @@ x-compose-app:
 
       Pour le changer, passez par les réglages de l'application dans Maison (onglet Sécurité), afin que la fenêtre Identifiants reste juste.
 
-      **Les appels vidéo Talk** sont déjà reliés à un backend haute performance, pour des appels de groupe fluides au-delà de quelques participants. Les appels nécessitent que les ports TCP et UDP **3478** soient joignables sur l'IP publique du serveur.
+      **Les appels vidéo Talk** sont déjà reliés à un backend haute performance, pour des appels de groupe fluides au-delà de quelques participants. Les appels nécessitent que le port TURN de Talk (TCP et UDP, indiqué dans Maison sous Réglages › Ports) soit joignable sur l'IP publique du serveur.
+
+      **Nextcloud Office** est prêt aussi : ouvrez ou créez un document, un tableur ou une présentation depuis Fichiers, et toutes les personnes avec qui vous le partagez peuvent le modifier avec vous en même temps.
     es_es: |
       **Inicio de sesión**
 
@@ -721,7 +798,9 @@ x-compose-app:
 
       Para cambiarla, usa los ajustes de la app en Maison (pestaña Seguridad), así el diálogo de credenciales sigue siendo correcto.
 
-      **Las videollamadas de Talk** ya están conectadas a un backend de alto rendimiento, para llamadas grupales fluidas más allá de unas pocas personas. Las llamadas necesitan los puertos TCP y UDP **3478** accesibles en la IP pública del servidor.
+      **Las videollamadas de Talk** ya están conectadas a un backend de alto rendimiento, para llamadas grupales fluidas más allá de unas pocas personas. Las llamadas necesitan el puerto TURN de Talk (TCP y UDP, indicado en Maison en Ajustes › Puertos) accesible en la IP pública del servidor.
+
+      **Nextcloud Office** también está listo: abre o crea un documento, una hoja de cálculo o una presentación desde Archivos, y todas las personas con quienes lo compartas pueden editarlo contigo al mismo tiempo.
   # Seeded: an installed Nextcloud was initialised (admin account, MariaDB,
   # Redis config written into config.php) with the box-wide password and keeps
   # it; a fresh install gets its own values.
@@ -858,17 +937,47 @@ x-compose-app:
         compose exec \
           -e SIG_URL="${ROUTE_NEXTCLOUD_SIGNALING_URL:-https://nextcloud-signaling-$APP_DOMAIN}" \
           -e SIG_SECRET="$TALK_SIGNALING_SECRET" \
-          -e TURN_HOST="$APP_PUBLIC_IPV4:3478" \
+          -e TURN_HOST="$APP_PUBLIC_IPV4:${TALK_TURN_PORT:-3478}" \
+          -e OLD_TURN_HOST="$APP_PUBLIC_IPV4:3478" \
           -e TURN_SECRET="$TALK_TURN_SECRET" \
           nextcloud bash -c '
           php occ app:install spreed >/dev/null 2>&1 || php occ app:enable spreed
           php occ talk:signaling:delete "$SIG_URL" >/dev/null 2>&1 || true
           php occ talk:signaling:add "$SIG_URL" "$SIG_SECRET"
+          # Also drop the entry for 3478, the port before Maison picked one.
+          php occ talk:turn:delete turn "$OLD_TURN_HOST" udp,tcp >/dev/null 2>&1 || true
+          php occ talk:stun:delete "$OLD_TURN_HOST" >/dev/null 2>&1 || true
           php occ talk:turn:delete turn "$TURN_HOST" udp,tcp >/dev/null 2>&1 || true
           php occ talk:turn:add turn "$TURN_HOST" udp,tcp --secret="$TURN_SECRET"
           php occ talk:stun:delete "$TURN_HOST" >/dev/null 2>&1 || true
           php occ talk:stun:add "$TURN_HOST"
           echo "Talk High-Performance Backend configured"
+        '
+    # Nextcloud Office (richdocuments) wired to the office service, re-applied on every
+    # start. Server-side discovery goes to the internal address; richdocuments then
+    # takes the public editor URL from discovery (server_name on the office service).
+    # No callback URL: Collabora calls back at the address the browser used, which
+    # aliasgroup1 allows. activate-config exits 1 until Collabora answers, so retry.
+    - name: office-backend
+      at: started
+      run: always
+      script: |
+        status=$(compose exec nextcloud php occ status 2>/dev/null || true)
+        case "$status" in
+          *"installed: true"*) ;;
+          *) echo "Nextcloud is not installed yet; Nextcloud Office not configured" >&2; exit 1 ;;
+        esac
+        compose exec nextcloud bash -c '
+          php occ app:install richdocuments >/dev/null 2>&1 || php occ app:enable richdocuments
+          for i in $(seq 1 36); do
+            if php occ richdocuments:activate-config --wopi-url=http://nextcloudoffice:9980 >/dev/null 2>&1; then
+              echo "Nextcloud Office configured ($(php occ config:app:get richdocuments public_wopi_url))"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Collabora did not answer at http://nextcloudoffice:9980 within 180 s" >&2
+          exit 1
         '
     # Every address the app is reached at, re-applied on every start so a domain the
     # box gains later is trusted too (NEXTCLOUD_TRUSTED_DOMAINS only acts at install).
