@@ -13,7 +13,7 @@ services:
   # shared network because it calls other apps there: the LLM backend (e.g. Claude Code's
   # OpenAI-compatible API), Beacon, and the MCP servers of notification add-ons.
   aube-backend:
-    image: ghcr.io/worph/aube:1.2.0
+    image: ghcr.io/worph/aube:1.2.2
     container_name: aube-backend
     hostname: aube-backend
     restart: unless-stopped
@@ -185,7 +185,7 @@ x-compose-app:
       change:
         apply: env
   id: aube
-  version: "1.2.0"
+  version: "1.2.2"
   routes:
     - { service: aube, name: aube, upstream-port: 80, path: /briefs }
   title:

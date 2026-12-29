@@ -1,0 +1,241 @@
+name: projectsend
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  projectsend:
+    image: lscr.io/linuxserver/projectsend:r2098-ls12
+    container_name: projectsend
+    restart: unless-stopped
+    # LinuxServer image: it starts as root to prepare /config and /data, then
+    # runs nginx and PHP as PUID:PGID. It touches only its own app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - 80
+    volumes:
+      # sys.config.php (seeded: points ProjectSend at projectsend-db), PHP and
+      # nginx settings, translations and the crontab.
+      - ${DATA_ROOT:-/DATA}/AppData/projectsend/config:/config
+      # The uploaded files and their thumbnails (/data/projectsend).
+      - ${DATA_ROOT:-/DATA}/AppData/projectsend/data:/data
+    depends_on:
+      projectsend-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1/index.php"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - pcs
+      - projectsend-internal
+
+  # ProjectSend's database: users, clients, groups, file assignments, options
+  # and the activity log. LinuxServer's image docs: "Requires a user and
+  # database in either mysql or mariadb".
+  projectsend-db:
+    image: lscr.io/linuxserver/mariadb:11.8.10
+    container_name: projectsend-db
+    restart: unless-stopped
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      MYSQL_ROOT_PASSWORD: "${PROJECTSEND_DB_ROOT_PASSWORD}"
+      MYSQL_DATABASE: projectsend
+      MYSQL_USER: projectsend
+      MYSQL_PASSWORD: "${PROJECTSEND_DB_PASSWORD}"
+    volumes:
+      # The MariaDB data directory.
+      - ${DATA_ROOT:-/DATA}/AppData/projectsend/db:/config
+    healthcheck:
+      # Over TCP, so it only succeeds once the real server (not the first-run
+      # bootstrap) is listening.
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: only ProjectSend talks to its database.
+      - projectsend-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  projectsend-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: projectsend
+  webui_port: 80
+  category: Utilities
+  tags: ["file-sharing", "clients", "upload", "business"]
+  developer: ProjectSend
+  store_app_id: projectsend
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  title:
+    en_us: ProjectSend
+  tagline:
+    en_us: Share files privately with the clients you create
+  description:
+    en_us: &description_en |
+      **Private file sharing with your clients**
+
+      ProjectSend lets you upload files and assign them to specific clients that you create
+      yourself. Each client signs in to their own page and downloads only what was shared with
+      them: no more depending on external services or e-mail to send those files.
+
+      **Key features:**
+      - Clients and client groups, each with their own sign-in
+      - Upload many files at once and assign them to clients or groups, with expiry dates
+      - Optional public download links and a public file listing
+      - Clients can be allowed to upload files to you
+      - Notifications by e-mail, an activity log and download statistics
+      - Two-factor authentication, file encryption at rest and several client templates
+
+      **Sign-in:** sign in with the administrator account Maison shows on first open
+      (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips_en |
+        **Sign-in:** ProjectSend has its own login. Sign in as `admin` with the password Maison
+        shows on first open (also in the tile menu under **Credentials**). The installer is run
+        for you at install, so nobody else can claim the server first. Change the password from
+        the top-right menu → **My Account**; the Credentials dialog keeps showing the initial one.
+
+        **First steps:** add clients under **Clients → Add new**, then upload files and assign
+        them. Clients cannot register themselves until you allow it in **Options → Clients**.
+
+        **Email:** no mail server is configured. Set one under **Options → E-mail notifications**
+        so clients receive their invitations and file notifications.
+
+        📂 Uploaded files are kept in `/DATA/AppData/projectsend/data/`, the database in `db/`
+        and the configuration in `config/`.
+
+x-compose-app:
+  schema_version: 2
+  version: "r2098"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: projectsend, name: projectsend, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: projectsend
+  title:
+    en_us: ProjectSend
+  tagline:
+    en_us: Share files privately with the clients you create
+  description:
+    en_us: *description_en
+  developer: ProjectSend
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips_en
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${PROJECTSEND_ADMIN_PASSWORD}
+      note:
+        en_us: The ProjectSend system administrator created at install. Change the password under My Account in ProjectSend.
+  secrets:
+    # The administrator's initial password (see the install step below).
+    PROJECTSEND_ADMIN_PASSWORD: alnum:24
+    # Encrypts TOTP secrets and, when enabled, files at rest: 32 random bytes,
+    # base64, as ProjectSend's own installer generates it (sys.config.php).
+    PROJECTSEND_ENCRYPTION_KEY: base64:32
+    # MariaDB: ProjectSend's own user (also in the seeded sys.config.php), and
+    # root (used only inside the database container).
+    PROJECTSEND_DB_PASSWORD: alnum:32
+    PROJECTSEND_DB_ROOT_PASSWORD: alnum:32
+  # Directories Maison creates and chowns to $PUID:$PGID before every `up`: the
+  # bind mounts, so none starts as a root-owned directory Compose made.
+  # Recursive, so a restored archive is reclaimed too.
+  folders:
+    - path: /DATA/AppData/projectsend/config
+      user: $PUID
+      group: $PGID
+      recursive: true
+    - path: /DATA/AppData/projectsend/data
+      user: $PUID
+      group: $PGID
+      recursive: true
+    - path: /DATA/AppData/projectsend/db
+      user: $PUID
+      group: $PGID
+      recursive: true
+  steps:
+    # ProjectSend opens on its web installer, whose first visitor creates the
+    # administrator. This step submits that same form itself (POST
+    # /install/index.php, the documented installation), so the first visit lands
+    # on ProjectSend's login with the account shown in Credentials, and nobody
+    # can claim a fresh install before its owner does.
+    # Guarded on the data: once the database holds ProjectSend's tables, the
+    # installer answers with a redirect to already-installed.php and the step
+    # does nothing; the installer itself also refuses to run twice.
+    - name: install
+      at: started
+      run: always
+      script: |
+        url=http://127.0.0.1/install/index.php
+        code=
+        for i in $(seq 60); do
+          code=$(compose exec projectsend curl -s -o /dev/null -w '%{http_code}' "$url" || true)
+          [ "$code" = 200 ] || [ "$code" = 303 ] && break
+          sleep 5
+        done
+        [ "$code" = 303 ] && exit 0
+        [ "$code" = 200 ] || { echo "ProjectSend's installer did not answer (HTTP $code)" >&2; exit 1; }
+        PROJECTSEND_URL="${APP_URL:-https://projectsend-${APP_DOMAIN}}/"
+        export PROJECTSEND_URL
+        loc=$(compose exec -e PROJECTSEND_URL -e PROJECTSEND_ADMIN_PASSWORD projectsend sh -c '
+          printf "%s" "$PROJECTSEND_ADMIN_PASSWORD" |
+            curl -sS -o /dev/null -w "%{redirect_url}" \
+              --data-urlencode "install_title=ProjectSend" \
+              --data-urlencode "base_uri=$PROJECTSEND_URL" \
+              --data-urlencode "admin_name=Administrator" \
+              --data-urlencode "admin_username=admin" \
+              --data-urlencode "admin_email=admin@projectsend.local" \
+              --data-urlencode "admin_pass@-" \
+              http://127.0.0.1/install/index.php
+        ')
+        case "$loc" in
+          *install-success.php) ;;
+          *) echo "ProjectSend's installer refused the administrator (redirect: $loc)" >&2; exit 1 ;;
+        esac

@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   adguardhome:
-    image: adguard/adguardhome:v1.0.0
+    image: adguard/adguardhome:v1.0.3
     container_name: adguardhome
     restart: unless-stopped
     # The image runs as root; it only touches its own app folder.
@@ -93,7 +93,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "1.0.0"
+  version: "1.0.3"
   routes:
     - { service: adguardhome, name: adguardhome, upstream-port: 80 }
   id: adguardhome

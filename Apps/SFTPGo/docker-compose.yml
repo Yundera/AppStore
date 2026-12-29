@@ -1,0 +1,175 @@
+name: sftpgo
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  sftpgo:
+    image: drakkan/sftpgo:v2.7.6
+    container_name: sftpgo
+    # The image already runs unprivileged (uid 1000); run it as the box's file owner so the
+    # folders below, declared for $PUID:$PGID, are writable on the first start.
+    user: $PUID:$PGID
+    restart: unless-stopped
+    cpu_shares: 80
+    logging: *logging
+    environment:
+      TZ: $TZ
+      # First start only: SFTPGo creates this admin when its database has none. Later
+      # changes are made in the web admin (top right > Profile), not here.
+      SFTPGO_DATA_PROVIDER__CREATE_DEFAULT_ADMIN: "true"
+      SFTPGO_DEFAULT_ADMIN_USERNAME: admin
+      SFTPGO_DEFAULT_ADMIN_PASSWORD: ${SFTPGO_ADMIN_PASSWORD}
+      # Web admin + web client (8080) and SFTP (2022) are on in the image's defaults.
+      # WebDAV is off there; it is turned on here and reached through its own route.
+      SFTPGO_WEBDAVD__BINDINGS__0__PORT: "10080"
+    volumes:
+      # Database (sftpgo.db: admins, users, folders, settings) and the SSH host keys.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/var/lib/sftpgo
+      # Users' home directories (users_base_dir=/srv/sftpgo/data) and the backups the
+      # admin makes from the web UI (backups_path=/srv/sftpgo/backups).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/srv:/srv/sftpgo
+    expose:
+      - 8080
+      - 10080
+    ports:
+      # SFTP (SSH file transfer), not HTTP: what SFTP clients such as FileZilla connect to.
+      - "2022:2022/tcp"
+    networks:
+      - pcs
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: sftpgo
+  webui_port: 8080
+  index: /web/admin
+  category: Cloud
+  tags: ["files", "sftp", "webdav", "personal", "business", "needs-public-ip"]
+  developer: Nicola Murino (drakkan)
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: SFTPGo
+  tagline:
+    en_us: Full-featured SFTP, HTTPS and WebDAV file server with a web admin and web client
+  description:
+    en_us: |
+      SFTPGo is a full-featured and highly configurable file transfer server. You create
+      users in its web admin, and each of them can reach their files over SFTP, over
+      WebDAV, or in the browser with SFTPGo's web client (upload, download, share links).
+
+      What you get:
+      • SFTP on port 2022 for clients such as FileZilla, WinSCP or `sftp`
+      • WebDAV on its own address, to mount a user's files as a network drive
+      • A web client for users and a web admin for you
+      • Per-user quotas, bandwidth limits, permissions, virtual folders and 2FA
+      • Storage on this server, or on S3, Google Cloud Storage or Azure Blob per user
+
+      Users' files are kept in the app's own folder (`/DATA/AppData/sftpgo/srv/data`),
+      not in your Documents or Media. FTP/S is not enabled in this listing.
+  tips:
+    before_install:
+      en_us: |
+        **Sign in.** The tile opens the web admin. The `admin` password is shown when you open
+        the app (tile menu → Credentials). This account manages SFTPGo; it is not a file
+        account. Create users under **Users**, then they sign in at
+        ${APP_URL:-https://sftpgo-${APP_DOMAIN}}/web/client.
+
+        **SFTP.** Host `${APP_PUBLIC_IP}`, port `2022`, with a user's name and password (or SSH
+        key). The port is open to the internet, so give users strong passwords.
+
+        **WebDAV.** ${ROUTE_SFTPGO_WEBDAV_URL:-https://sftpgo-webdav-${APP_DOMAIN}}/ with a
+        user's name and password.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.7.6"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI; each name is the host the app
+  # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
+  routes:
+    - { service: sftpgo, name: sftpgo, upstream-port: 8080, path: /web/admin }
+    - { service: sftpgo, name: sftpgo-webdav, upstream-port: 10080 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: SFTPGo
+  tagline:
+    en_us: Full-featured SFTP, HTTPS and WebDAV file server with a web admin and web client
+  description:
+    en_us: |
+      SFTPGo is a full-featured and highly configurable file transfer server. You create
+      users in its web admin, and each of them can reach their files over SFTP, over
+      WebDAV, or in the browser with SFTPGo's web client (upload, download, share links).
+
+      What you get:
+      • SFTP on port 2022 for clients such as FileZilla, WinSCP or `sftp`
+      • WebDAV on its own address, to mount a user's files as a network drive
+      • A web client for users and a web admin for you
+      • Per-user quotas, bandwidth limits, permissions, virtual folders and 2FA
+      • Storage on this server, or on S3, Google Cloud Storage or Azure Blob per user
+
+      Users' files are kept in the app's own folder (`/DATA/AppData/sftpgo/srv/data`),
+      not in your Documents or Media. FTP/S is not enabled in this listing.
+  developer: Nicola Murino (drakkan)
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # SFTP must be dialled from the internet: hidden on a box behind NAT or the tunnel.
+  requires: [public-ip]
+  tips:
+    en_us: |
+      **Sign in.** The tile opens the web admin. The `admin` password is shown when you open
+      the app (tile menu → Credentials). This account manages SFTPGo; it is not a file
+      account. Create users under **Users**, then they sign in at
+      ${APP_URL:-https://sftpgo-${APP_DOMAIN}}/web/client.
+
+      **SFTP.** Host `${APP_PUBLIC_IP}`, port `2022`, with a user's name and password (or SSH
+      key). The port is open to the internet, so give users strong passwords.
+
+      **WebDAV.** ${ROUTE_SFTPGO_WEBDAV_URL:-https://sftpgo-webdav-${APP_DOMAIN}}/ with a
+      user's name and password.
+  secrets:
+    # The web admin's first password (SFTPGO_DEFAULT_ADMIN_PASSWORD).
+    SFTPGO_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Web admin
+      username: admin
+      password: ${SFTPGO_ADMIN_PASSWORD}
+      note:
+        en_us: "Manages users and settings. Change it in the web admin: top right → Profile."
+  # Created and owned by $PUID:$PGID before every start: SFTPGo runs as that user.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/srv
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/srv/data
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/srv/backups
+      user: $PUID
+      group: $PGID
+      mode: "0700"

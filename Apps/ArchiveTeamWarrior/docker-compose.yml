@@ -1,0 +1,219 @@
+name: archiveteam-warrior
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate: the only routed service. The Warrior's own web UI has no login
+  # (its optional basic auth is left off), so every request goes through this gate.
+  archiveteam-warrior:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: archiveteam-warrior
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: archiveteam-warrior
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "archiveteam-warrior-app"
+      BACKEND_PORT: "8001"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/archiveteam-warrior/gate:/data
+    depends_on:
+      - archiveteam-warrior-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` because it is the route's service and back-channel logout reaches it
+      # there; on the app's own network to reach the Warrior.
+      - pcs
+      - archiveteam-warrior-internal
+
+  archiveteam-warrior-app:
+    # Upstream publishes this image only as `latest` (no version tags), so it is
+    # pinned by digest: the 20261209.01 build (amd64 only). See rationale.md.
+    image: atdr.meo.ws/archiveteam/warrior-dockerfile@sha256:5bd365a81be65760e98bdd72ad5fee4eeb06c756eac50ef39fba6d6120c117b7
+    container_name: archiveteam-warrior-app
+    restart: unless-stopped
+    # The image's own user (uid 1000, `warrior`). It writes only its app folder.
+    expose:
+      - 8001
+    environment:
+      # Seed values only: the Warrior writes them into projects/config.json on first
+      # start, and from then on reads that file (edited from its "Your settings" page).
+      # The nickname is left empty on purpose: the Warrior asks for it on first open,
+      # since it is the name shown on ArchiveTeam's public leaderboard.
+      DOWNLOADER: ""
+      # Work on whatever project ArchiveTeam currently needs most.
+      SELECTED_PROJECT: "auto"
+      CONCURRENT_ITEMS: "2"
+      # The gate in front is the login; the Warrior's own basic auth stays off.
+      HTTP_USERNAME: ""
+      HTTP_PASSWORD: ""
+    volumes:
+      # config.json (nickname, project, warrior id) and the project scripts it
+      # downloads. Items being archived are in /home/warrior/data, which is not mapped:
+      # it also holds the image's wget-at binaries, and an item cut short is handed out
+      # again by the tracker. See rationale.md.
+      - ${DATA_ROOT:-/DATA}/AppData/archiveteam-warrior/projects:/home/warrior/projects
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      # Reached only by the gate. Its own traffic (tracker, sites, uploads) is
+      # outbound and needs no published port.
+      - archiveteam-warrior-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the Warrior.
+  archiveteam-warrior-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+  main: archiveteam-warrior
+  webui_port: 80
+  index: /
+  store_app_id: archiveteam-warrior
+  category: Network
+  tags: ["archive", "network", "volunteer"]
+  developer: ArchiveTeam
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: ArchiveTeam Warrior
+  tagline:
+    en_us: &tagline Help save websites before they disappear
+  description:
+    en_us: &description |
+      The ArchiveTeam Warrior lets your server volunteer for ArchiveTeam, the group that
+      rescues websites and online services before they shut down or delete their content.
+      The Warrior asks ArchiveTeam's tracker for small batches of work (a few pages,
+      profiles or files), downloads them, and uploads the result to ArchiveTeam, from where
+      it ends up in the Internet Archive's Wayback Machine.
+
+      Pick a nickname on first open and it starts on "ArchiveTeam's Choice", the project
+      that needs help most right now. You can switch to a specific project, and watch each
+      item and your bandwidth live from its page. Your contribution shows on the project's
+      public leaderboard under your nickname.
+
+      **What it uses:** the Warrior downloads from the sites being archived using this
+      server's internet connection and IP address, then uploads what it fetched. Expect
+      steady traffic, a little CPU and a few hundred megabytes of memory. It stores only its
+      settings: work in progress is handed back to the tracker if the app restarts.
+
+      The app is protected by your server account (single sign-on). On a server without
+      single sign-on, use the app password Maison shows on first open (also in the tile
+      menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Your IP does the downloading.** Sites being archived see requests from this
+        server's address, and some may rate-limit or block it. Leave the project on
+        "ArchiveTeam's Choice" unless you know what a project involves.
+
+        **Nickname:** set on the Warrior's first screen. It is public, shown on
+        ArchiveTeam's leaderboards.
+
+        **Sign-in:** the Warrior is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the
+        app password Maison shows on first open (also in the tile menu under
+        **Credentials**).
+
+        **Shut down** on the Warrior's page stops the current work and restarts the app.
+        To stop it for good, stop the app from its tile.
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: archiveteam-warrior
+  version: "20261209.01"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: archiveteam-warrior, name: archiveteam-warrior, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: ArchiveTeam Warrior
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: ArchiveTeam
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Directories Maison creates and chowns before every `up`: the gate's state,
+  # owned by the gate's user, and the Warrior's, owned by the image's uid 1000.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/projects
+      user: "1000"
+      group: "1000"

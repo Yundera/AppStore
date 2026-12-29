@@ -103,12 +103,17 @@ services:
       # but nobody can fetch from it. Hence the needs-public-ip tag.
       - "8776:8776"
     healthcheck:
-      # `rad node status` round-trips the node's control socket, which is the only
-      # liveness signal this container has — but it also renders the peer table, and
-      # that takes 3-8s on an idle node and longer while the node is syncing. Hence
-      # the unusually generous timeout: a 10s one fails during the first sync and
-      # flaps the container between healthy and unhealthy.
-      test: ["CMD", "rad", "node", "status"]
+      # Sends `{"command":"status"}` straight to the node's control socket (gopher://
+      # is curl's way of writing one raw line); `{}` is the node's OK. The control
+      # thread answers it, so it tells whether the node is up, however busy it is.
+      # `rad node status` does not, even with `--only nid`: it also queries the event
+      # loop, which the first network sync keeps busy for minutes, so it timed out and
+      # marked a working node unhealthy after a fresh install.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -gsS -m 10 --unix-socket /radicle-home/node/control.sock
+          'gopher://node/_{"command":"status"}' | grep -qx '{}'
       interval: 60s
       timeout: 30s
       retries: 3

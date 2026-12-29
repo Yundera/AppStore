@@ -1,0 +1,226 @@
+name: nomacs
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  nomacs:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: nomacs
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: nomacs
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "nomacs-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/nomacs/gate:/data
+    depends_on:
+      - nomacs-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - nomacs-internal
+
+  nomacs-backend:
+    image: lscr.io/linuxserver/nomacs:3.22.4-ls11
+    container_name: nomacs-backend
+    # Fixed hostname: the desktop session names the host it was started on.
+    hostname: nomacs-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and nomacs as that user. Besides the app
+    # folder it reads the shared Gallery folder, read-only (rationale.md).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: nomacs
+      # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
+      # image's own basic auth, a second login behind AppShield.
+    volumes:
+      # The whole home of the desktop user: nomacs' settings, recent files and
+      # thumbnail cache (~/.config/nomacs, ~/.cache), any image saved there, and
+      # the desktop settings.
+      - ${DATA_ROOT:-/DATA}/AppData/nomacs/config:/config
+      # The pictures it shows: the box's shared Gallery folder, read-only, at
+      # the desktop user's ~/Gallery (disclosed in the description, tips and
+      # rationale.md).
+      - ${DATA_ROOT:-/DATA}/Gallery:/config/Gallery:ro
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used). /dev/dri is not mapped: a GPU only speeds up
+    # encoding, and a box without one must still start the app.
+    expose:
+      - 3000
+    # The desktop and its stream need far more than Docker's 64M /dev/shm
+    # (the image documents 1gb).
+    shm_size: "1gb"
+    ulimits:
+      # No core dumps: a crash would otherwise leave GBs in /config.
+      core:
+        soft: 0
+        hard: 0
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      # App-private: reached only through the gate.
+      - nomacs-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  nomacs-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: nomacs
+  title:
+    en_us: nomacs
+  tagline:
+    en_us: Browse and view the photos on your server, RAW and PSD included, with the nomacs image viewer in your browser.
+  description:
+    en_us: |
+      nomacs is a free and open source image viewer. It opens all common image formats, as well as camera RAW and Photoshop (PSD) files, and shows them fast: a thumbnail preview of the folder, a file explorer, metadata (EXIF) and histogram panels, zoom and slideshow, and side-by-side synchronised viewing to compare images. It also does quick edits (rotate, crop, resize, adjust) and batch conversion, saving the result as a new file. This app runs the nomacs desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      Your pictures: nomacs shows the box's shared **Gallery folder, /DATA/Gallery, mounted read-only** (as ~/Gallery in the app), so it can browse and open everything in it but never change or delete it. Its settings, recent files and anything you save in its home folder are kept in the app folder and survive restarts, updates and reinstalls.
+
+      Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: nomacs
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # A full desktop streamed to the browser, every frame encoded on the server.
+  resources:
+    min: { cpu: 2, memory: 4G }
+    recommended: { cpu: 4, memory: 8G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Your pictures.** Put your photos in the box's shared Gallery folder, **/DATA/Gallery**, from a file manager app or over a network share. nomacs sees it as **~/Gallery** (/config/Gallery), read-only: use **File > Open** (Ctrl+O) and pick a picture there, then the arrow keys or the thumbnail strip browse the rest of its folder. **Panels > File Explorer** shows the folders on the side.
+
+      **Saving.** The Gallery is read-only, so an edited picture (rotate, crop, adjust) is saved with **File > Save As** into the home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Anything saved elsewhere in the container is lost on the next update. The Selkies side panel (the handle on the left edge of the screen) uploads pictures from your device and downloads files to it.
+
+      If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If nomacs itself has closed and the desktop is empty, restart the app from its tile menu; your settings and files are kept.
+  routes:
+    - { service: nomacs, name: nomacs, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/nomacs/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/nomacs/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+    # The shared Gallery folder it shows (read-only), so a box without one
+    # does not get a root-owned folder from Docker.
+    - path: /DATA/Gallery
+      user: $PUID
+      group: $PGID
+
+x-casaos:
+  store_app_id: nomacs
+  main: nomacs
+  webui_port: 80
+  index: /
+  title:
+    en_us: nomacs
+  tagline:
+    en_us: Browse and view the photos on your server, RAW and PSD included, with the nomacs image viewer in your browser.
+  description:
+    en_us: |
+      nomacs is a free and open source image viewer. It opens all common image formats, as well as camera RAW and Photoshop (PSD) files, and shows them fast: a thumbnail preview of the folder, a file explorer, metadata (EXIF) and histogram panels, zoom and slideshow, and side-by-side synchronised viewing to compare images. It also does quick edits (rotate, crop, resize, adjust) and batch conversion, saving the result as a new file. This app runs the nomacs desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can use it from any web browser, on any device.
+
+      Your pictures: nomacs shows the box's shared **Gallery folder, /DATA/Gallery, mounted read-only** (as ~/Gallery in the app), so it can browse and open everything in it but never change or delete it. Its settings, recent files and anything you save in its home folder are kept in the app folder and survive restarts, updates and reinstalls.
+
+      Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: nomacs
+  author: Yundera
+  category: Media
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Your pictures.** Put your photos in the box's shared Gallery folder, **/DATA/Gallery**, from a file manager app or over a network share. nomacs sees it as **~/Gallery** (/config/Gallery), read-only: use **File > Open** (Ctrl+O) and pick a picture there, then the arrow keys or the thumbnail strip browse the rest of its folder. **Panels > File Explorer** shows the folders on the side.
+
+        **Saving.** The Gallery is read-only, so an edited picture (rotate, crop, adjust) is saved with **File > Save As** into the home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Anything saved elsewhere in the container is lost on the next update. The Selkies side panel (the handle on the left edge of the screen) uploads pictures from your device and downloads files to it.
+
+        If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If nomacs itself has closed and the desktop is empty, restart the app from its tile menu; your settings and files are kept.

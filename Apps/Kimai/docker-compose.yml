@@ -1,0 +1,251 @@
+name: kimai
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  kimai:
+    image: lscr.io/linuxserver/kimai:2.74.0-ls220
+    container_name: kimai
+    restart: unless-stopped
+    # linuxserver image: starts as root to prepare /config, then runs PHP and
+    # nginx as PUID:PGID. It touches only its own app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Symfony's secret (sessions, CSRF tokens, remember-me).
+      APP_SECRET: "${KIMAI_APP_SECRET}"
+      # serverVersion must name the MariaDB release of kimai-db below.
+      DATABASE_URL: "mysql://kimai:${KIMAI_DB_PASSWORD}@kimai-db:3306/kimai?charset=utf8mb4&serverVersion=11.8.10-MariaDB"
+      # Trust X-Forwarded-* from the platform's proxy, which reaches the app over
+      # a private Docker network, so Kimai builds https links and redirects.
+      # Kimai runs Symfony 6.4: the PRIVATE_SUBNETS shortcut is 7.2+, so CIDRs.
+      TRUSTED_PROXIES: "127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      # Read by the first-boot script below, which creates the administrator.
+      KIMAI_ADMIN_USER: admin
+      KIMAI_ADMIN_EMAIL: admin@kimai.local
+      KIMAI_ADMIN_PASSWORD: "${KIMAI_ADMIN_PASSWORD}"
+    expose:
+      - 80
+    volumes:
+      # Everything Kimai keeps outside the database: local.yaml, cache,
+      # sessions, invoice templates, exports, plugins, logs and PHP/nginx config.
+      - ${DATA_ROOT:-/DATA}/AppData/kimai/config:/config
+    configs:
+      # The image runs /custom-cont-init.d/* after its own init (database
+      # installed and migrated) and before nginx and PHP start, so the
+      # administrator exists before the login page is ever served.
+      - source: kimai-admin
+        target: /custom-cont-init.d/10-initial-admin
+        mode: 0755
+    depends_on:
+      kimai-db:
+        condition: service_healthy
+    healthcheck:
+      # nginx only answers once the database is installed and the administrator
+      # exists (see configs.kimai-admin), so "healthy" means ready to sign in.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1/en/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+      - kimai-internal
+
+  kimai-db:
+    image: lscr.io/linuxserver/mariadb:11.8.10
+    container_name: kimai-db
+    restart: unless-stopped
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      MYSQL_ROOT_PASSWORD: "${KIMAI_DB_ROOT_PASSWORD}"
+      MYSQL_DATABASE: kimai
+      MYSQL_USER: kimai
+      MYSQL_PASSWORD: "${KIMAI_DB_PASSWORD}"
+    volumes:
+      # The MariaDB data directory (users, customers, projects, timesheets, invoices).
+      - ${DATA_ROOT:-/DATA}/AppData/kimai/db:/config
+    healthcheck:
+      # Over TCP, so it only succeeds once the real server (not the first-run
+      # bootstrap) is listening.
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private: only Kimai talks to its database.
+      - kimai-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  kimai-internal:
+    driver: bridge
+
+configs:
+  kimai-admin:
+    # Runs on every start of the kimai container. Kimai's own CLI creates the
+    # administrator; --ignore-existing makes it a no-op once that user (or its
+    # email) exists, so a password the user has changed since is never touched.
+    # If it fails otherwise, the web server is held back rather than serve an
+    # app nobody can sign in to. `$$` is compose's escape for `$`.
+    content: |
+      #!/usr/bin/with-contenv bash
+      cd /app/www || exit 1
+      s6-setuidgid abc php -d memory_limit=-1 bin/console kimai:user:create \
+        "$$KIMAI_ADMIN_USER" "$$KIMAI_ADMIN_EMAIL" ROLE_SUPER_ADMIN "$$KIMAI_ADMIN_PASSWORD" \
+        --ignore-existing
+      rc=$$?
+      [ "$$rc" -eq 0 ] && exit 0
+      echo "[initial-admin] could not create the administrator (exit $$rc); not starting the web server"
+      sleep infinity
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: kimai
+  webui_port: 80
+  category: Project Management
+  tags: ["time-tracking", "timesheet", "invoicing", "business"]
+  developer: Kevin Papst (Kimai)
+  store_app_id: kimai
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  title:
+    en_us: Kimai
+  tagline:
+    en_us: Time tracking for freelancers and teams, with timesheets, reports and invoicing
+  description:
+    en_us: |
+      **Professional, open-source time tracking**
+
+      Kimai tracks the time you spend on projects, for a single freelancer or for companies
+      with hundreds of users, and turns it into reports and invoices.
+
+      **Key features:**
+      - Timesheets with multiple running timers, punch-in/punch-out mode and tags
+      - Customers, projects and activities, with user, customer and project rates
+      - Money and time budgets, reporting, and exports to Excel, CSV and PDF
+      - Invoicing with customisable templates
+      - Multi-user with teams, roles and permissions, and two-factor authentication (TOTP)
+      - Multiple time zones and over 30 languages; a JSON API and plugins
+
+      **Sign-in:** sign in with the administrator account Maison shows on first open
+      (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Kimai has its own login. Sign in as `admin` with the password Maison shows
+        on first open (also in the tile menu under **Credentials**). The account is created
+        before the app first starts.
+
+        **First steps:** change the password under your profile (top-right menu → **Profile**);
+        the Credentials dialog keeps showing the initial password. Self-registration is off;
+        add users from **System → Users**.
+
+        **Email:** no mail server is configured, so password-reset emails are not sent until
+        you set Kimai's `MAILER_FROM` and `MAILER_URL` variables in the app's settings.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.74.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: kimai, name: kimai, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: kimai
+  title:
+    en_us: Kimai
+  tagline:
+    en_us: Time tracking for freelancers and teams, with timesheets, reports and invoicing
+  description:
+    en_us: |
+      **Professional, open-source time tracking**
+
+      Kimai tracks the time you spend on projects, for a single freelancer or for companies
+      with hundreds of users, and turns it into reports and invoices.
+
+      **Key features:**
+      - Timesheets with multiple running timers, punch-in/punch-out mode and tags
+      - Customers, projects and activities, with user, customer and project rates
+      - Money and time budgets, reporting, and exports to Excel, CSV and PDF
+      - Invoicing with customisable templates
+      - Multi-user with teams, roles and permissions, and two-factor authentication (TOTP)
+      - Multiple time zones and over 30 languages; a JSON API and plugins
+
+      **Sign-in:** sign in with the administrator account Maison shows on first open
+      (also in the tile menu under **Credentials**).
+  developer: Kevin Papst (Kimai)
+  category: Project Management
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Sign-in:** Kimai has its own login. Sign in as `admin` with the password Maison shows
+      on first open (also in the tile menu under **Credentials**). The account is created
+      before the app first starts.
+
+      **First steps:** change the password under your profile (top-right menu → **Profile**);
+      the Credentials dialog keeps showing the initial password. Self-registration is off;
+      add users from **System → Users**.
+
+      **Email:** no mail server is configured, so password-reset emails are not sent until
+      you set Kimai's `MAILER_FROM` and `MAILER_URL` variables in the app's settings.
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${KIMAI_ADMIN_PASSWORD}
+      note:
+        en_us: The initial Kimai super-administrator (email admin@kimai.local). Change the password under Profile in Kimai.
+  secrets:
+    # The initial administrator's password (see configs.kimai-admin).
+    KIMAI_ADMIN_PASSWORD: alnum:24
+    # Symfony APP_SECRET.
+    KIMAI_APP_SECRET: alnum:64
+    # MariaDB: the app's own user, and root (used only inside the database container).
+    KIMAI_DB_PASSWORD: alnum:32
+    KIMAI_DB_ROOT_PASSWORD: alnum:32
+  # Directories Maison creates and chowns to $PUID:$PGID before every `up`: the
+  # two bind mounts above, so neither starts as a root-owned directory Compose
+  # made. Recursive, so a restored archive or an earlier install is reclaimed too.
+  folders:
+    - path: /DATA/AppData/kimai/config
+      user: $PUID
+      group: $PGID
+      recursive: true
+    - path: /DATA/AppData/kimai/db
+      user: $PUID
+      group: $PGID
+      recursive: true

@@ -1,0 +1,180 @@
+name: snapotter
+
+# SnapOtter in its single-container "embedded" mode: with no DATABASE_URL and no REDIS_URL
+# the image starts its own PostgreSQL 17 and Redis inside the container, bound to loopback,
+# with all of their data under /data. The entrypoint starts as root (embedded mode needs it
+# to run PostgreSQL as its own user), fixes ownership, and drops the app to $PUID:$PGID.
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  snapotter:
+    image: snapotter/snapotter:2.4.0
+    container_name: snapotter
+    restart: unless-stopped
+    environment:
+      TZ: $TZ
+      # The entrypoint remaps its `snapotter` user to these, so files in /data belong to
+      # the box's file owner.
+      PUID: $PUID
+      PGID: $PGID
+      # The app's own login, on as shipped. The first admin is created on the first start
+      # from these two values; later changes are made in the app (Settings → Security).
+      AUTH_ENABLED: "true"
+      DEFAULT_USERNAME: admin
+      DEFAULT_PASSWORD: ${SNAPOTTER_ADMIN_PASSWORD}
+      # The generated password is already strong and is what the Credentials dialog shows,
+      # so the first login goes straight to the app instead of a forced password change.
+      SKIP_MUST_CHANGE_PASSWORD: "true"
+      # New instances start with the anonymous product analytics off; an admin can turn
+      # them on under Settings > System > Privacy.
+      SNAPOTTER_ANALYTICS_DEFAULT: "off"
+    volumes:
+      # Everything the app keeps: the embedded PostgreSQL (users, settings, pipelines,
+      # jobs) and Redis, the Files library, installed AI bundles and models, logs.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data
+      # Scratch space for files being processed (cleaned up automatically).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/workspace:/tmp/workspace
+    expose:
+      - 1349
+    networks:
+      - pcs
+    # The image's own healthcheck (/api/v1/health, 180 s start period) is kept.
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          # Upstream: ~360 MB idle, 2 GB for non-AI batches, 4 GB for the larger AI bundles.
+          memory: 4G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: snapotter
+  webui_port: 1349
+  index: /
+  category: Utilities
+  tags: ["files", "images", "pdf", "media", "personal"]
+  developer: SnapOtter
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: SnapOtter
+  tagline:
+    en_us: Self-hosted file toolkit for images, video, audio, PDFs and documents
+  description:
+    en_us: |
+      SnapOtter is an open-source, self-hosted file manipulation suite with 200+ tools
+      across images, video, audio, PDFs and files. Resize, convert, compress, crop,
+      watermark, merge and split PDFs, OCR, transcribe audio or remove backgrounds, all
+      on your own server, so your files never leave it.
+
+      What you get:
+      • 200+ tools for images, video, audio, PDFs and office documents
+      • Batch processing and reusable pipelines
+      • A browser image editor
+      • Optional local AI tools (background removal, upscaling, OCR, transcription),
+        installed from the app's settings
+      • Multiple users, teams and a REST API with API keys
+
+      Files are kept in the app's own folder, not in your Documents or Media.
+  tips:
+    before_install:
+      en_us: |
+        **Sign in** as `admin` with the password shown when you open the app (tile menu →
+        Credentials). Change it, and add other accounts, in SnapOtter's Settings (Security,
+        People).
+
+        The image is large (about 4 GB to download), so the first install takes several minutes.
+
+        The optional AI tools are downloaded from Settings → AI Features; the larger ones
+        need about 4 GB of memory.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.4.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: snapotter, name: snapotter, upstream-port: 1349 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: SnapOtter
+  tagline:
+    en_us: Self-hosted file toolkit for images, video, audio, PDFs and documents
+  description:
+    en_us: |
+      SnapOtter is an open-source, self-hosted file manipulation suite with 200+ tools
+      across images, video, audio, PDFs and files. Resize, convert, compress, crop,
+      watermark, merge and split PDFs, OCR, transcribe audio or remove backgrounds, all
+      on your own server, so your files never leave it.
+
+      What you get:
+      • 200+ tools for images, video, audio, PDFs and office documents
+      • Batch processing and reusable pipelines
+      • A browser image editor
+      • Optional local AI tools (background removal, upscaling, OCR, transcription),
+        installed from the app's settings
+      • Multiple users, teams and a REST API with API keys
+
+      Files are kept in the app's own folder, not in your Documents or Media.
+  developer: SnapOtter
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: |
+      **Sign in** as `admin` with the password shown when you open the app (tile menu →
+      Credentials). Change it, and add other accounts, in SnapOtter's Settings (Security,
+      People).
+
+      The image is large (about 4 GB to download), so the first install takes several minutes.
+
+      The optional AI tools are downloaded from Settings → AI Features; the larger ones
+      need about 4 GB of memory.
+  # Created and owned by the box's file owner before the first start, so the app never
+  # meets a root-owned bind source (the entrypoint still fixes the embedded database's
+  # own subfolders itself).
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/AppData/$AppID/workspace
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    # The first admin's password (DEFAULT_PASSWORD, read on the first start only).
+    SNAPOTTER_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${SNAPOTTER_ADMIN_PASSWORD}
+  # Files being processed are temporary: an empty workspace after a restore is normal.
+  backup:
+    exclude:
+      - workspace/

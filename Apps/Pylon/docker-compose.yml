@@ -1,0 +1,196 @@
+name: pylon
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate. It is the routed service, so it is the only service the
+  # internet can reach. Pylon's own basic auth (PYUSER/PYPASS) is left off, so
+  # the gate is what keeps the IDE and its terminal private.
+  #
+  # The gate owns the bare name `pylon`: its hostname is the gate's APP_NAME
+  # (session cookie, assertion audience) and its container_name is where the
+  # provider POSTs back-channel logout.
+  pylon-gate:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: pylon
+    hostname: pylon
+    restart: unless-stopped
+    expose:
+      - 80
+    networks:
+      - pcs
+      - pylon-internal
+    environment:
+      BACKEND_HOST: pylon-backend
+      BACKEND_PORT: "3131"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/pylon/gate:/data
+    depends_on:
+      - pylon-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  pylon-backend:
+    # LinuxServer marked this image deprecated on 2025-07-27; this is its final build.
+    image: lscr.io/linuxserver/pylon:v2.10.0-ls189
+    container_name: pylon-backend
+    restart: unless-stopped
+    # LinuxServer's s6 init starts as root, chowns /config and /code to
+    # PUID:PGID and runs the IDE as that user (`abc`). It only touches its own
+    # app folder.
+    expose:
+      - 3131
+    # Not routed and not published: reachable only through the gate.
+    networks:
+      - pylon-internal
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The IDE and its terminal run as `abc` but inherit HOME=/root, which is
+      # neither writable by abc nor persisted: git config, SSH keys and shell
+      # history would be lost. /config is abc's home and is on a volume.
+      HOME: /config
+    volumes:
+      # The IDE user's home (settings, shell history) and its login sessions.
+      - ${DATA_ROOT:-/DATA}/AppData/pylon/config:/config
+      # The workspace Pylon opens: your projects.
+      - ${DATA_ROOT:-/DATA}/AppData/pylon/code:/code
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  pylon-internal:
+    name: pylon-internal
+
+x-casaos:
+  main: pylon-gate
+  index: /
+  webui_port: 80
+  tips:
+    before_install:
+      en_us: |
+        💻 **Pylon** is a web IDE (the open-source continuation of Cloud9 v2): a file tree, a code editor, a command console and a terminal, running on this server.
+
+        🔐 **Protected by your server account (single sign-on).** The IDE sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        🖥️ **Terminal:** in the bottom panel (**View → Console** if it is hidden), open the **Terminal** tab and click the small button at its top left to start a shell (`bash`, `git` and `node` are installed). The **Console** tab beside it runs one-off commands in the workspace.
+
+        📂 **Your projects** are the IDE's workspace, kept in `/DATA/AppData/pylon/code/`. The IDE user's home (settings, shell history) is `/DATA/AppData/pylon/config/`.
+
+        ⚠️ The terminal runs inside the app's container as user `abc`, who has passwordless `sudo` there (LinuxServer's default for this image). It has no access to the host or to your other folders. LinuxServer has stopped updating this image; this is its last build.
+  architectures:
+    - amd64
+    - arm64
+  category: Developer
+  tags: ["developer", "editor"]
+  developer: Pylon IDE
+  description:
+    en_us: Pylon is a web-based integrated development environment, the open-source continuation of the Cloud9 v2 IDE. It runs on your server and you use it from any modern browser, with a project file tree, a code editor with syntax highlighting for dozens of languages, search and replace across files, and a terminal console. Your projects and settings are kept in the app's own folder.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: A web IDE with editor and terminal, on your server.
+  title:
+    en_us: Pylon
+  store_app_id: pylon
+  is_uncontrolled: false
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  version: "2.10.0"
+  audience: technical
+  # The first route is the web UI.
+  routes:
+    - { service: pylon-gate, name: pylon, upstream-port: 80 }
+  id: pylon
+  title:
+    en_us: Pylon
+  tagline:
+    en_us: A web IDE with editor and terminal, on your server.
+  description:
+    en_us: Pylon is a web-based integrated development environment, the open-source continuation of the Cloud9 v2 IDE. It runs on your server and you use it from any modern browser, with a project file tree, a code editor with syntax highlighting for dozens of languages, search and replace across files, and a terminal console. Your projects and settings are kept in the app's own folder.
+  developer: Pylon IDE
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      💻 **Pylon** is a web IDE (the open-source continuation of Cloud9 v2): a file tree, a code editor, a command console and a terminal, running on this server.
+
+      🔐 **Protected by your server account (single sign-on).** The IDE sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      🖥️ **Terminal:** in the bottom panel (**View → Console** if it is hidden), open the **Terminal** tab and click the small button at its top left to start a shell (`bash`, `git` and `node` are installed). The **Console** tab beside it runs one-off commands in the workspace.
+
+      📂 **Your projects** are the IDE's workspace, kept in `/DATA/AppData/pylon/code/`. The IDE user's home (settings, shell history) is `/DATA/AppData/pylon/config/`.
+
+      ⚠️ The terminal runs inside the app's container as user `abc`, who has passwordless `sudo` there (LinuxServer's default for this image). It has no access to the host or to your other folders. LinuxServer has stopped updating this image; this is its last build.
+  # Created and chowned before every up.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/code
+      user: $PUID
+      group: $PGID

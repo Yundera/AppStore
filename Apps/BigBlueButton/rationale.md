@@ -8,10 +8,12 @@ and bbb-docker's own HTTPS proxy are left out.
 ## What exception is requested
 
 1. **Published ports, and `requires: [public-ip]`.**
-   - `7882/udp` on LiveKit: WebRTC media (audio, video, screen sharing) for every
-     participant, multiplexed on one UDP port (`rtc.udp_port`).
-   - `3479/udp` and `3479/tcp` on coturn: TURN (and STUN) for participants whose network
-     blocks UDP 7882.
+   - A UDP port on LiveKit (`BBB_MEDIA_PORT`): WebRTC media (audio, video, screen sharing)
+     for every participant, multiplexed on one UDP port (`rtc.udp_port`).
+   - A UDP+TCP port on coturn (`BBB_TURN_PORT`): TURN (and STUN) for participants whose
+     network blocks that UDP port.
+   Both are Maison host ports (`x-compose-app.host-ports`): picked among the free ones at
+   install and kept, 7882 and 3479 on a platform that does not pick them.
    Neither is HTTP. Every HTTP path (client, API, GraphQL, LiveKit signalling, notes,
    Greenlight) goes through the platform's proxy to `bigbluebutton-router`.
 2. **amd64 only.** The bbb-docker images (`alangecker/bbb-docker-*`, LiveKit build
@@ -24,7 +26,7 @@ and bbb-docker's own HTTPS proxy are left out.
 5. **Root containers** writing only to the app folder: bbb-web (its entrypoint creates
    and re-owns `/var/bigbluebutton`, then drops to uid 998 with gosu), Greenlight (the
    image has no `USER`), and the stock nginx, postgres and redis entrypoints.
-6. **TURN on 3479 instead of the standard 3478, and no TURN over 443.**
+6. **TURN on a picked port instead of the standard 3478, and no TURN over 443.**
 
 ## Why it is necessary
 
@@ -50,8 +52,8 @@ and bbb-docker's own HTTPS proxy are left out.
 5. These are the upstream images' own entrypoints; none touches a user folder.
 6. The platform's proxy owns 443 and does not carry TURN. 3478 is the standard TURN port,
    but Nextcloud Talk already publishes it, and two apps cannot publish the same host
-   port: on 3479 BigBlueButton and Nextcloud run side by side. The cost is that a
-   network allowing exactly 3478 and nothing else gets no TURN; browsers learn the port
+   port: on a port Maison picks, BigBlueButton and Nextcloud run side by side. The cost
+   is that a network allowing exactly 3478 and nothing else gets no TURN; browsers learn the port
    from bbb-web's TURN list, so nothing on the client side is configured by hand.
 
 ## Mitigations
@@ -71,7 +73,8 @@ and bbb-docker's own HTTPS proxy are left out.
 - **TURN.** coturn uses a generated shared secret (short-lived credentials issued by
   bbb-web), refuses TCP relays and relays to LiveKit's address only, so it cannot be used
   to reach anything else on the box or the internet.
-- **Ports.** Nothing else listens on 7882/udp (LiveKit's TCP fallback is off) or 3479.
+- **Ports.** Both are picked among the ports nothing else holds (LiveKit's TCP fallback is
+  off, so the media port is UDP only).
 - **Resources.** Every service has a memory limit and a CPU weight;
   `resources.recommended` is 4 CPU / 8G, BigBlueButton's own minimum.
 
@@ -98,7 +101,7 @@ and bbb-docker's own HTTPS proxy are left out.
 
 ## Known limits (only a test on a public-IP server can confirm)
 
-- Audio/video over UDP 7882 and the TURN fallback (needs the ports open in the provider's
+- Audio/video over the UDP media port and the TURN fallback (needs the ports open in the provider's
   firewall).
 - Greenlight and bbb-web reach the app's public address for the API and the default
   slide (hairpin through the platform proxy), as bbb-docker does.

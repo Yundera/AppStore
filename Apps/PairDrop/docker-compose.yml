@@ -1,0 +1,210 @@
+name: pairdrop
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pairdrop:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: pairdrop
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: pairdrop
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "pairdrop-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+      # The page's <link rel=manifest> is fetched by the browser without cookies
+      # (the spec's default), so behind the gate it 302s to the SSO login and the
+      # cross-origin redirect is a console error on every load. The PWA manifest
+      # holds only the app name, colours and icon file names; matching is per
+      # path segment, so this exempts /manifest.json and nothing else. Every
+      # other path, the signalling websocket included, stays gated. See rationale.md.
+      ALLOWED_PATHS: "manifest.json"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/pairdrop/gate:/data
+    depends_on:
+      - pairdrop-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the
+      # app's own network to reach the backend.
+      - pcs
+      - pairdrop-internal
+
+  pairdrop-backend:
+    image: lscr.io/linuxserver/pairdrop:v1.11.3-ls151
+    container_name: pairdrop-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and then
+    # runs the Node server as PUID:PGID. It touches its own app folder only (rule D1).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # PairDrop shows each other the devices whose requests come from the same
+      # public IP, read from X-Forwarded-For: the platform's proxy sets it and
+      # the gate passes it on. Devices elsewhere pair with a code instead.
+      RATE_LIMIT: "false"
+      WS_FALLBACK: "false"
+      # WebRTC servers handed to the browsers (shipped below as pairdrop-rtc).
+      RTC_CONFIG: /rtc_config.json
+    configs:
+      - source: pairdrop-rtc
+        target: /rtc_config.json
+    expose:
+      - 3000
+    volumes:
+      # PairDrop keeps nothing on disk: files and text go browser to browser, and
+      # pairings live in each browser. /config is the service's HOME (npm cache).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - pairdrop-internal
+
+# PairDrop's own default is one STUN server by host name (stun.l.google.com).
+# On a device with an IPv6 interface but no IPv6 route, Chrome fails the IPv6
+# half of that host lookup (icecandidateerror 701) and PairDrop logs it as a
+# console error each time two devices connect. The same public STUN servers
+# given as IPv4 addresses need no lookup: two providers, so peer discovery
+# across networks still works if one of them moves. See rationale.md.
+configs:
+  pairdrop-rtc:
+    content: |
+      {
+        "sdpSemantics": "unified-plan",
+        "iceServers": [
+          { "urls": "stun:74.125.250.129:19302" },
+          { "urls": "stun:162.159.207.0:3478" }
+        ]
+      }
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  pairdrop-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: pairdrop
+  webui_port: 80
+  index: /
+  category: Utilities
+  tags: ["file-sharing", "airdrop", "p2p", "webrtc"]
+  developer: LinuxServer.io
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: PairDrop
+  tagline:
+    en_us: &tagline Send files and text between your devices, AirDrop-style
+  description:
+    en_us: &description |
+      PairDrop is a sublime alternative to AirDrop that works on all platforms. Open it in the browser on two devices and they see each other: click a device to send it images, documents or a text message. Files go directly from browser to browser over a peer-to-peer (WebRTC) connection; the server only introduces the devices and never stores what you send.
+
+      Devices on the same network appear automatically. To send to a device elsewhere, pair it once with a code or QR code, or join a temporary public room.
+
+      The app is protected by your server account (single sign-on): every device you use it on signs in first. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** PairDrop is protected by your server account (single sign-on). Each device you want to send to or from opens the app and signs in.
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Getting started:** open the app on two devices on the same network; each shows the other. Click (or tap) a device to send it files; right-click (or long-press) it to send a text. For a device on another network, use **Pair device** (top right) and enter the code shown on the other one.
+
+        Access via: `${APP_URL:-https://pairdrop-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: pairdrop
+  version: "1.11.3"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: pairdrop, name: pairdrop, upstream-port: 80 }
+  # The gate runs as nobody, so its folder must exist with that owner. PairDrop's
+  # config folder is created for PUID:PGID, the user its init hands it to.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/$AppID/config
+  title:
+    en_us: PairDrop
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: LinuxServer.io
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24

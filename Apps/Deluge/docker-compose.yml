@@ -1,0 +1,208 @@
+name: deluge
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # Deluge daemon (deluged) and its web UI (deluge-web) in one LinuxServer image.
+  # The web UI has its own mandatory password login; its first password is
+  # generated per install (x-compose-app.secrets) and seeded into web.conf
+  # (seed/config/web.conf.tmpl). The daemon's RPC port 58846 is not published:
+  # the web UI reaches it over loopback, and core.conf keeps allow_remote off.
+  deluge:
+    image: lscr.io/linuxserver/deluge:2.2.0-ls389
+    container_name: deluge
+    # LinuxServer's non-root mode: everything runs as the owner, so files in
+    # /DATA/Downloads belong to them.
+    user: $PUID:$PGID
+    restart: unless-stopped
+    environment:
+      TZ: $TZ
+    expose:
+      - 8112
+    # BitTorrent peer traffic. Not HTTP, so the platform's proxy cannot carry it.
+    # Shipped commented out because Deluge works without it: it dials out to
+    # peers on its own. Uncomment to also accept incoming peers (faster, and what
+    # seeding needs), then set Preferences → Network → Incoming port to 6881 with
+    # "Use random port" off. See tips.
+    #ports:
+    #  - 6881:6881
+    #  - 6881:6881/udp
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/deluge/config:/config
+      - ${DATA_ROOT:-/DATA}/Downloads:/downloads
+    networks:
+      - pcs
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: deluge
+  webui_port: 8112
+  architectures:
+    - amd64
+    - arm64
+  category: Downloader
+  tags: ["files", "personal"]
+  developer: Deluge Team
+  author: LinuxServer.io
+  title:
+    en_us: Deluge
+  tagline:
+    en_us: Lightweight, free BitTorrent client with a web interface and plugins.
+  description:
+    en_us: Deluge is a lightweight, Free Software, cross-platform BitTorrent client with full encryption, a web interface and a plugin system. It runs as a daemon with its web UI in front, already connected, so you can add torrents right after install. Downloads are saved to your shared /DATA/Downloads folder (read and write). The web UI asks for the password Maison shows on first open (also in the tile menu under Credentials).
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  store_app_id: deluge
+  tips:
+    before_install:
+      en_us: |
+        🔐 The web UI asks for a password. Maison generates one for this install and
+        shows it the first time you open the app (also in the tile menu under
+        **Credentials**). Change it from the app's **Security** tab in Maison.
+
+        📂 Downloads are saved to `/DATA/Downloads` (this app can read and write that
+        whole folder); settings live in `/DATA/AppData/deluge/`.
+
+        🔗 To use it from **Sonarr**, **Radarr** or **Lidarr**, add a *Deluge* download
+        client with host `deluge`, port `8112` and the same password.
+
+        📡 Incoming peer connections are off by default. Deluge dials out to peers on
+        its own, so downloads work as installed. To also accept incoming peers
+        (usually faster, and what seeding needs), uncomment the `ports:` block in the
+        compose file and set **Preferences → Network → Incoming port** to `6881` with
+        *Use random port* off. That makes port 6881 reachable from the internet.
+
+x-compose-app:
+  schema_version: 2
+  id: deluge
+  version: "2.2.0"
+  # The first route is the web UI. Its upstream-port is in the service's expose:.
+  routes:
+    - { service: deluge, name: deluge, upstream-port: 8112 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and older Maison builds, and must match.
+  title:
+    en_us: Deluge
+  tagline:
+    en_us: Lightweight, free BitTorrent client with a web interface and plugins.
+  description:
+    en_us: Deluge is a lightweight, Free Software, cross-platform BitTorrent client with full encryption, a web interface and a plugin system. It runs as a daemon with its web UI in front, already connected, so you can add torrents right after install. Downloads are saved to your shared /DATA/Downloads folder (read and write). The web UI asks for the password Maison shows on first open (also in the tile menu under Credentials).
+  developer: Deluge Team
+  category: Downloader
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🔐 The web UI asks for a password. Maison generates one for this install and
+      shows it the first time you open the app (also in the tile menu under
+      **Credentials**). Change it from the app's **Security** tab in Maison.
+
+      📂 Downloads are saved to `/DATA/Downloads` (this app can read and write that
+      whole folder); settings live in `/DATA/AppData/deluge/`.
+
+      🔗 To use it from **Sonarr**, **Radarr** or **Lidarr**, add a *Deluge* download
+      client with host `deluge`, port `8112` and the same password.
+
+      📡 Incoming peer connections are off by default. Deluge dials out to peers on
+      its own, so downloads work as installed. To also accept incoming peers
+      (usually faster, and what seeding needs), uncomment the `ports:` block in the
+      compose file and set **Preferences → Network → Incoming port** to `6881` with
+      *Use random port* off. That makes port 6881 reachable from the internet.
+  secrets:
+    # The web UI password a person signs in with.
+    DELUGE_WEB_PASSWORD: password:24
+    # The salt web.conf stores beside the password's SHA-1 (Deluge's own scheme).
+    DELUGE_WEB_SALT: hex:20
+  credentials:
+    - label:
+        en_us: Web UI password
+      username: admin
+      password: ${DELUGE_WEB_PASSWORD}
+      note:
+        en_us: Deluge's web UI asks for the password only; the username is not used.
+      # web.conf is seeded only while absent and deluge-web rewrites it itself, so
+      # the change goes through Deluge's own JSON API in the running container:
+      # sign in with the old password, auth.change_password, then prove the new
+      # one signs in.
+      change:
+        apply: script
+        script: |
+          compose exec -e OLD_DELUGE_WEB_PASSWORD -e DELUGE_WEB_PASSWORD \
+            deluge /lsiopy/bin/python3 - <<'PY'
+          import http.cookiejar, json, os, sys, urllib.request
+
+          URL = "http://127.0.0.1:8112/json"
+          old = os.environ["OLD_DELUGE_WEB_PASSWORD"]
+          new = os.environ["DELUGE_WEB_PASSWORD"]
+
+          def client():
+              jar = http.cookiejar.CookieJar()
+              return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+          def call(opener, method, *params):
+              body = json.dumps({"method": method, "params": list(params), "id": 1}).encode()
+              req = urllib.request.Request(URL, body, {"Content-Type": "application/json"})
+              with opener.open(req, timeout=30) as resp:
+                  return json.load(resp).get("result")
+
+          s = client()
+          if not new or not call(s, "auth.login", old):
+              sys.exit(1)
+          if not call(s, "auth.change_password", old, new):
+              sys.exit(1)
+          if not call(client(), "auth.login", new):
+              sys.exit(1)
+          PY
+  folders:
+    - path: /DATA/AppData/deluge/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID
+  steps:
+    # Deluge keeps the web password as sha1(salt + password) in web.conf, and
+    # offers no environment variable for it. Seeding web.conf (a config key,
+    # seed/config/web.conf.tmpl) is how the generated password reaches it. This
+    # step only computes the hash for that template, in the app's own pinned
+    # image (Maison's script runner has no sha1sum), and hands it on through
+    # $MAISON_OUTPUT. Guarded on the data: once web.conf exists the seed leaves
+    # it alone, so nothing is computed and a password changed in the app is kept.
+    - name: web-password-hash
+      at: setup
+      run: always
+      images:
+        - lscr.io/linuxserver/deluge:2.2.0-ls389
+      script: |
+        if [ -e "$APP_DIR/config/web.conf" ]; then
+          echo "DELUGE_WEB_SHA1=unused" >> "$MAISON_OUTPUT"
+          exit 0
+        fi
+        hash=$(docker run --rm --user "$PUID:$PGID" --entrypoint sh \
+          -e DELUGE_WEB_SALT -e DELUGE_WEB_PASSWORD \
+          lscr.io/linuxserver/deluge:2.2.0-ls389 \
+          -c 'printf "%s%s" "$DELUGE_WEB_SALT" "$DELUGE_WEB_PASSWORD" | sha1sum | cut -d" " -f1')
+        [ -n "$hash" ]
+        echo "DELUGE_WEB_SHA1=$hash" >> "$MAISON_OUTPUT"

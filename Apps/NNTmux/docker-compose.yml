@@ -216,7 +216,10 @@ services:
     #   route 500s), later it would hide edits of nntmux.env;
     # - all-js.js binds the header search on pages that have no header (/login,
     #   /admin/*), a TypeError that stops the rest of that script;
-    # - the admin user list points its note icons at a path that does not exist.
+    # - the admin user list points its note icons at a path that does not exist;
+    # - the add-user form preselects no role (it reads the default, User, as if
+    #   it were a saved user's) and requires no field: Save without a role or an
+    #   email is a 500. Preselect User; require name, email and password on add.
     entrypoint:
       - /bin/sh
       - -c
@@ -226,6 +229,8 @@ services:
         rm -f bootstrap/cache/config.php
         sed -i 's/getElementById("headsearch_go")\.addEventListener/getElementById("headsearch_go")?.addEventListener/' public/assets/js/all-js.js
         sed -i 's#/shared/images/icons/#/assets/images/icons/#' resources/views/themes/admin/user-list.tpl
+        sed -i -e 's/selected=\(.user\.role\)\.id separator/selected=\1.id|default:\1 separator/' \
+          -e 's/class="long" name=/class="long" {if empty($$user.id)}required{\/if} name=/' resources/views/themes/admin/user-edit.tpl
         exec docker-php-entrypoint "$$@"
       - --
     command: ["--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

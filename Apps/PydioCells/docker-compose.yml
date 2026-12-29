@@ -1,0 +1,217 @@
+name: pydiocells
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pydiocells:
+    image: lscr.io/linuxserver/pydio-cells:v5.1.2-ls222
+    container_name: pydiocells
+    # LinuxServer's docs: Cells uses the hostname to verify local files; it is
+    # required and must not change once set.
+    hostname: pydiocells
+    restart: unless-stopped
+    # LinuxServer image: it starts as root to prepare /config, then runs Cells
+    # as PUID:PGID. It touches only its own app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The address Cells builds its links and share URLs from.
+      EXTERNALURL: ${APP_URL:-https://pydiocells-${APP_DOMAIN}}
+      # Plain HTTP on 8080: TLS is the platform proxy's job. Without it the
+      # image serves a self-signed certificate.
+      CELLS_SITE_NO_TLS: "true"
+      # On first start the image runs `cells configure`; with this file it is
+      # Cells' documented unattended install (database + admin account), so the
+      # first visit lands on the login and nobody can claim the server first.
+      # Ignored once /config/pydio.json exists.
+      CELLS_INSTALL_YAML: /install/install.yml
+      PYDIOCELLS_ADMIN_PASSWORD: ${PYDIOCELLS_ADMIN_PASSWORD}
+      PYDIOCELLS_DB_PASSWORD: ${PYDIOCELLS_DB_PASSWORD}
+    expose:
+      - 8080
+    volumes:
+      # Everything Cells keeps: pydio.json, the default datasource with users'
+      # files (config/data), indexes, keys and logs (CELLS_WORKING_DIR=/config).
+      - ${DATA_ROOT:-/DATA}/AppData/pydiocells/config:/config
+      # The unattended-install answers (seeded, read-only).
+      - ${DATA_ROOT:-/DATA}/AppData/pydiocells/install:/install:ro
+    depends_on:
+      pydiocells-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 120s
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    networks:
+      - pcs
+      - pydiocells-internal
+
+  # Cells' SQL database (users, ACLs, workspaces, file index metadata).
+  # LinuxServer's docs: "You must first create a mysql database for Pydio Cells.
+  # Using our mariadb image is recommended."
+  pydiocells-db:
+    image: lscr.io/linuxserver/mariadb:11.8.10
+    container_name: pydiocells-db
+    restart: unless-stopped
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      MYSQL_ROOT_PASSWORD: "${PYDIOCELLS_DB_ROOT_PASSWORD}"
+      MYSQL_DATABASE: cells
+      MYSQL_USER: cells
+      MYSQL_PASSWORD: "${PYDIOCELLS_DB_PASSWORD}"
+    volumes:
+      # The MariaDB data directory.
+      - ${DATA_ROOT:-/DATA}/AppData/pydiocells/db:/config
+    healthcheck:
+      # Over TCP, so it only succeeds once the real server (not the first-run
+      # bootstrap) is listening.
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: only Cells talks to its database.
+      - pydiocells-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  pydiocells-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: pydiocells
+  webui_port: 8080
+  category: Cloud
+  tags: ["file-sharing", "sync", "collaboration", "business"]
+  developer: Abstrium (Pydio)
+  store_app_id: pydiocells
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  title:
+    en_us: Pydio Cells
+  tagline:
+    en_us: File sharing and collaboration for teams and organizations
+  description:
+    en_us: &description_en |
+      **Self-hosted file sharing for teams**
+
+      Pydio Cells is a document sharing and collaboration platform: store files on your own
+      server, organize them in workspaces, and share them with colleagues, external partners
+      or anyone with a link, with fine-grained permissions. It is a full rewrite of the
+      Pydio project in Go, built as micro-services.
+
+      **Key features:**
+      - Workspaces and personal folders, with users, groups and roles
+      - Public links and shared "Cells" for internal or external users, with expiry and passwords
+      - Previews, versioning, metadata, tags and full-text search
+      - Activity feeds, notifications and comments on files
+      - Desktop sync (CellsSync), mobile apps and an S3-compatible API
+
+      **Sign-in:** sign in as `admin` with the password Maison shows on first open (also in
+      the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips_en |
+        **Sign-in:** Pydio Cells has its own login. Sign in as `admin` with the password Maison
+        shows on first open (also in the tile menu under **Credentials**). The installation is
+        done for you at install, so nobody else can claim the server first. The Credentials
+        dialog keeps showing the initial password after you change it in Cells.
+
+        **First start** takes a minute or two while Cells creates its database.
+
+        **Address:** open Pydio Cells from its tile. Cells serves file previews and downloads
+        on the main address only, the one the tile opens (Cells' external URL); on the box's
+        other addresses the pages load but previews and downloads are refused.
+
+        **Users:** add people in the **Cells Console → People**. Nobody can sign up on their own.
+
+        📂 Files are kept in `/DATA/AppData/pydiocells/config/data/`, the database in `db/`.
+
+x-compose-app:
+  schema_version: 2
+  version: "5.1.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: pydiocells, name: pydiocells, upstream-port: 8080 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: pydiocells
+  title:
+    en_us: Pydio Cells
+  tagline:
+    en_us: File sharing and collaboration for teams and organizations
+  description:
+    en_us: *description_en
+  developer: Abstrium (Pydio)
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  resources:
+    recommended:
+      memory: 4G
+  tips:
+    en_us: *tips_en
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${PYDIOCELLS_ADMIN_PASSWORD}
+      note:
+        en_us: The Pydio Cells administrator created at install.
+  secrets:
+    # The administrator's initial password (read by the unattended install).
+    # Alphanumeric, as Cells splices it into the install YAML.
+    PYDIOCELLS_ADMIN_PASSWORD: alnum:24
+    # MariaDB: Cells' own user, and root (used only inside the database container).
+    PYDIOCELLS_DB_PASSWORD: alnum:32
+    PYDIOCELLS_DB_ROOT_PASSWORD: alnum:32
+  # Directories Maison creates and chowns to $PUID:$PGID before every `up`: the
+  # bind mounts, so none starts as a root-owned directory Compose made.
+  folders:
+    - path: /DATA/AppData/pydiocells/config
+      user: $PUID
+      group: $PGID
+      recursive: true
+    - path: /DATA/AppData/pydiocells/db
+      user: $PUID
+      group: $PGID
+      recursive: true
+    - path: /DATA/AppData/pydiocells/install
+      user: $PUID
+      group: $PGID
+

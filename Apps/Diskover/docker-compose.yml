@@ -1,0 +1,262 @@
+name: diskover
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The login gate: the only service on the shared network and the route's service.
+  diskover-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: diskover
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: diskover
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "diskover-app"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO client registered by Maison from x-compose-app.oidc; empty without SSO,
+      # in which case the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions: without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/diskover/gate:/data
+    expose:
+      - 80
+    depends_on:
+      - diskover-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      - pcs
+      - diskover-internal
+
+  # diskover-web (nginx + php-fpm) and the diskover crawler. LinuxServer image: its init
+  # runs as root and drops to PUID:PGID (user `abc`) for the web server, PHP and crawls.
+  diskover-app:
+    # ls253 is the last build on Alpine 3.20. From ls254 (Alpine 3.24, Python 3.14) the crawler
+    # dies on import (confuse 1.6.0 calls pkgutil.get_loader, removed in 3.14), so no index can be built.
+    image: lscr.io/linuxserver/diskover:v2.3.5-ls253
+    container_name: diskover-app
+    restart: unless-stopped
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      ES_HOST: diskover-elasticsearch
+      ES_PORT: "9200"
+    volumes:
+      # Users, settings (diskoverdb.sqlite3) and the crawl crontab.
+      - ${DATA_ROOT:-/DATA}/AppData/diskover/config:/config
+      # What Diskover indexes: the user folders, read-only.
+      - ${DATA_ROOT:-/DATA}/Documents:/data/Documents:ro
+      - ${DATA_ROOT:-/DATA}/Downloads:/data/Downloads:ro
+      - ${DATA_ROOT:-/DATA}/Gallery:/data/Gallery:ro
+      - ${DATA_ROOT:-/DATA}/Media:/data/Media:ro
+    expose:
+      - 80              # no route, no ports: reachable only through the gate
+    depends_on:
+      diskover-elasticsearch:
+        condition: service_healthy
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - diskover-internal
+
+  # The index store. Single node, reached only by diskover-app on the app's own network.
+  diskover-elasticsearch:
+    image: elasticsearch:7.17.28
+    container_name: diskover-elasticsearch
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"
+      ingest.geoip.downloader.enabled: "false"
+      # No mmap, so the host's vm.max_map_count does not have to be raised.
+      node.store.allow_mmap: "false"
+      # A nearly full disk must not turn the index read-only.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/diskover/elasticsearch:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - diskover-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  diskover-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  id: diskover
+  version: "2.3.5"
+  title:
+    en_us: Diskover
+  tagline:
+    en_us: Search and analyse every file on your server
+  description:
+    en_us: |
+      Diskover is an open source file system indexer. It crawls your folders, stores the
+      metadata of every file in Elasticsearch, and gives you a web interface to search them by
+      name, type, size and date, see which folders use the most space, and spot old, duplicate
+      or forgotten files.
+
+      **What it can see:** Diskover reads your **Documents**, **Downloads**, **Gallery** and
+      **Media** folders **read-only**: it indexes them and never changes or deletes a file.
+
+      The first index is built right after install and is refreshed every night at 03:00.
+      Diskover runs with its own Elasticsearch server, so it wants about 2 GB of free memory.
+  developer: Diskover Data (packaged by LinuxServer.io)
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: |
+      **Sign-in:** Diskover is protected by your server account (single sign-on). On a server
+      without single sign-on, use the app password from the tile menu under **Credentials**.
+
+      **Diskover's own login:** behind it, Diskover asks for its own account. The first time,
+      sign in with Diskover's documented default, user `diskover` and password `darkdata`:
+      Diskover then makes you choose a new password (8 characters or more) before it opens.
+
+      **Your index:** the first index (`diskover-data`) is built in the background right after
+      install. On your first visit Diskover lists it on its **Indices** page: select it and click
+      **Save selection** (on a large disk, wait for the crawl to finish and click **Reload
+      indices**). It covers Documents, Downloads,
+      Gallery and Media, read-only, and is rebuilt every night at 03:00 (edit
+      `config/crontabs/abc` in the app folder and restart to change that).
+  routes:
+    - { service: diskover-proxy, name: diskover, upstream-port: 80 }
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the gate in front of Diskover when single sign-on is unavailable. On a server with single sign-on, use that instead.
+      prompt: false
+      change:
+        apply: env
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/$AppID/config
+    # Elasticsearch runs as uid 1000, gid 0 in its image.
+    - path: /DATA/AppData/$AppID/elasticsearch
+      user: "1000"
+      group: "0"
+      mode: "0770"
+  steps:
+    # Build the first index once diskover-web answers. Guarded on the data: without -f the
+    # crawler exits at once when the index already exists, so this is a no-op on every later
+    # up, after a restore and after an update. Detached: a large crawl must not hold the step.
+    - name: first-index
+      at: started
+      run: always
+      script: |
+        for i in $(seq 1 60); do
+          if compose exec -T diskover-app curl -fsS -o /dev/null http://localhost/login.php; then
+            compose exec -T -d -u abc diskover-app \
+              /lsiopy/bin/python3 /app/diskover/diskover.py -i diskover-data /data
+            exit 0
+          fi
+          sleep 5
+        done
+        echo "diskover-web did not answer; the first index will be tried on the next start" >&2
+        exit 1
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: diskover-proxy
+  webui_port: 80
+  index: /
+  store_app_id: diskover
+  category: Utilities
+  developer: Diskover Data (packaged by LinuxServer.io)
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tags: ["files", "search", "storage"]
+  title:
+    en_us: Diskover
+  tagline:
+    en_us: Search and analyse every file on your server
+  description:
+    en_us: |
+      Diskover is an open source file system indexer. It crawls your folders, stores the
+      metadata of every file in Elasticsearch, and gives you a web interface to search them by
+      name, type, size and date, see which folders use the most space, and spot old, duplicate
+      or forgotten files.
+
+      **What it can see:** Diskover reads your **Documents**, **Downloads**, **Gallery** and
+      **Media** folders **read-only**: it indexes them and never changes or deletes a file.
+
+      The first index is built right after install and is refreshed every night at 03:00.
+      Diskover runs with its own Elasticsearch server, so it wants about 2 GB of free memory.
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Diskover is protected by your server account (single sign-on). On a server
+        without single sign-on, use the app password from the tile menu under **Credentials**.
+
+        **Diskover's own login:** behind it, Diskover asks for its own account. The first time,
+        sign in with Diskover's documented default, user `diskover` and password `darkdata`:
+        Diskover then makes you choose a new password (8 characters or more) before it opens.
+
+        **Your index:** the first index (`diskover-data`) is built in the background right after
+        install. On your first visit Diskover lists it on its **Indices** page: select it and click
+        **Save selection** (on a large disk, wait for the crawl to finish and click **Reload
+        indices**). It covers Documents, Downloads,
+        Gallery and Media, read-only, and is rebuilt every night at 03:00 (edit
+        `config/crontabs/abc` in the app folder and restart to change that).

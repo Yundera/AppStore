@@ -1,0 +1,194 @@
+name: watchyourlan
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The route's service: the AppShield SSO gate, on the shared network. WatchYourLAN has no
+  # login of its own, so every request goes through this gate to the host-networked web UI.
+  watchyourlan:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: watchyourlan
+    hostname: watchyourlan
+    restart: unless-stopped
+    expose:
+      - 80
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      BACKEND_HOST: "host.docker.internal"
+      BACKEND_PORT: "8840"
+      LISTEN_PORT: "80"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/gate:/data
+    depends_on:
+      - watchyourlan-app
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      - pcs
+
+  # WatchYourLAN runs arp-scan, which sends and reads raw ARP frames on the LAN interface:
+  # it needs the HOST network namespace and NET_RAW (see rationale.md). A host-networked
+  # container cannot join the shared network, so the gate above reaches it.
+  watchyourlan-app:
+    image: aceberg/watchyourlan:2.1.4
+    container_name: watchyourlan-app
+    restart: unless-stopped
+    network_mode: host
+    # Resolves to the Docker host-gateway address, the one the gate dials. HOST binds the web
+    # UI to it only, so port 8840 is not on the LAN or public interfaces. Set as environment
+    # (it overrides config_v2.yaml), so a change in the app's Config page cannot widen it.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_RAW        # arp-scan opens a raw packet socket on the scanned interface
+      - DAC_OVERRIDE   # root rewrites config_v2.yaml, which Maison seeded under its own owner
+    environment:
+      TZ: $TZ
+      HOST: "host.docker.internal"
+      PORT: "8840"
+    volumes:
+      # All state: config_v2.yaml (settings, interfaces) and scan.db (hosts and history).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/data/WatchYourLAN
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: watchyourlan
+  webui_port: 80
+  index: /
+  store_app_id: watchyourlan
+  category: Network
+  tags: ["network", "monitoring", "security"]
+  developer: aceberg
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: WatchYourLAN
+  tagline:
+    en_us: Lightweight LAN scanner that tells you when new devices appear
+  description:
+    en_us: |
+      WatchYourLAN regularly scans the local network your server is attached to with `arp-scan` and keeps a list of every device it has seen: IP and MAC address, hardware vendor, the interface it was found on, and whether it is online right now. Give devices names, mark the ones you know, and see each host's online/offline history. When an unknown device joins, WatchYourLAN can notify you through Shoutrrr (Discord, email, Gotify, Matrix, ntfy, Pushover, Slack, Telegram, webhooks and more). It can also export to InfluxDB or Prometheus.
+
+      **Network access:** to see your LAN, WatchYourLAN runs with host networking and the `NET_RAW` capability that ARP scanning needs (see the Tips). It discovers devices on the network this server is connected to, so it is most useful on a server at home or in an office.
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** WatchYourLAN is protected by your server's single sign-on. On a server without it, sign in with the app password shown in the tile menu under *Credentials*.
+
+        **Getting started:** at install, WatchYourLAN is set to scan the interface of the server's default route. The first scan runs right after start and then every two minutes; devices appear on the *Home* page. Change the interfaces, the scan interval or the history retention under *Config*, and paste a Shoutrrr URL there to be notified about unknown hosts. On a server hosted in a data centre, the scanned network is the provider's, not yours.
+
+        **Host networking:** WatchYourLAN runs in the server's network namespace with the `NET_RAW` capability that ARP scanning needs (plus `DAC_OVERRIDE`, so it can save its settings file); every other capability is dropped. Its web UI listens on the Docker host-gateway address only, and is reachable only through this app's HTTPS address.
+
+        **Data:** settings and the host database are kept in `/DATA/AppData/watchyourlan/data`.
+
+x-compose-app:
+  schema_version: 2
+  id: watchyourlan
+  version: "2.1.4"
+  # The gate is the route's service; WatchYourLAN itself is host-networked behind it.
+  routes:
+    - { service: watchyourlan, name: watchyourlan, upstream-port: 80 }
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  title:
+    en_us: WatchYourLAN
+  tagline:
+    en_us: Lightweight LAN scanner that tells you when new devices appear
+  description:
+    en_us: |
+      WatchYourLAN regularly scans the local network your server is attached to with `arp-scan` and keeps a list of every device it has seen: IP and MAC address, hardware vendor, the interface it was found on, and whether it is online right now. Give devices names, mark the ones you know, and see each host's online/offline history. When an unknown device joins, WatchYourLAN can notify you through Shoutrrr (Discord, email, Gotify, Matrix, ntfy, Pushover, Slack, Telegram, webhooks and more). It can also export to InfluxDB or Prometheus.
+
+      **Network access:** to see your LAN, WatchYourLAN runs with host networking and the `NET_RAW` capability that ARP scanning needs (see the Tips). It discovers devices on the network this server is connected to, so it is most useful on a server at home or in an office.
+  developer: aceberg
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: |
+      **Sign-in:** WatchYourLAN is protected by your server's single sign-on. On a server without it, sign in with the app password shown in the tile menu under *Credentials*.
+
+      **Getting started:** at install, WatchYourLAN is set to scan the interface of the server's default route. The first scan runs right after start and then every two minutes; devices appear on the *Home* page. Change the interfaces, the scan interval or the history retention under *Config*, and paste a Shoutrrr URL there to be notified about unknown hosts. On a server hosted in a data centre, the scanned network is the provider's, not yours.
+
+      **Host networking:** WatchYourLAN runs in the server's network namespace with the `NET_RAW` capability that ARP scanning needs (plus `DAC_OVERRIDE`, so it can save its settings file); every other capability is dropped. Its web UI listens on the Docker host-gateway address only, and is reachable only through this app's HTTPS address.
+
+      **Data:** settings and the host database are kept in `/DATA/AppData/watchyourlan/data`.
+  secrets:
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      prompt: false
+      change:
+        apply: env
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/data
+      user: "0"
+      group: "0"
+  steps:
+    # WatchYourLAN scans only the interfaces named in its config, and the name differs on every
+    # server (eth0, enp3s0, ...). Read the interface of the host's default route once, with the
+    # app's own image on the host network, and keep it in .env as WYL_IFACE for the seeded
+    # config_v2.yaml ($MAISON_OUTPUT hands it to this up's seed). $MAISON_ENV never overwrites
+    # a value already there, and the guard skips the probe once it is known; eth0 is the
+    # fallback so the step can never stop the app.
+    - name: detect-interface
+      at: setup
+      run: always
+      images:
+        - aceberg/watchyourlan:2.1.4
+      script: |
+        [ -n "${WYL_IFACE:-}" ] && exit 0
+        routes=$(docker run --rm --network host --entrypoint ip aceberg/watchyourlan:2.1.4 -4 route 2>/dev/null || true)
+        iface=$(printf '%s\n' "$routes" | sed -n 's/^default .* dev \([^ ]*\).*/\1/p' | head -n 1)
+        iface=${iface:-eth0}
+        echo "WYL_IFACE=$iface" >> "$MAISON_ENV"
+        echo "WYL_IFACE=$iface" >> "$MAISON_OUTPUT"

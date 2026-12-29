@@ -1,0 +1,146 @@
+name: emby
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  emby:
+    image: lscr.io/linuxserver/emby:4.10.3.0-ls311
+    container_name: emby
+    # Emby names the server after the hostname on first start; without it the
+    # server would be called after the random container id.
+    hostname: emby
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and then
+    # runs Emby as PUID:PGID (`s6-setuidgid abc`). The image does not support
+    # starting as a non-root user. See rationale.md.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    # Emby's web UI and API. Only the platform's router reaches it: no published
+    # port. 8920 (Emby's own HTTPS) is not used, the platform terminates TLS.
+    expose:
+      - 8096
+    volumes:
+      # Settings, users, the library database, metadata and transcoding temp.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+      # The user's media, read and written by Emby as PUID:PGID (see description).
+      - ${DATA_ROOT:-/DATA}/Media/Movies:/data/movies
+      - ${DATA_ROOT:-/DATA}/Media/TV Shows:/data/tvshows
+      - ${DATA_ROOT:-/DATA}/Media/Music:/data/music
+    networks:
+      # Kept on the shared network: a media server is something other apps on
+      # this box (Sonarr, Radarr, Jellyseerr...) legitimately address by name.
+      - pcs
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          # Software transcoding (ffmpeg) is the peak; library scans come next.
+          memory: 2G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: emby
+  webui_port: 8096
+  store_app_id: emby
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "personal", "family"]
+  developer: Emby LLC
+  title:
+    en_us: Emby
+  tagline:
+    en_us: &tagline Your personal media server for movies, shows, music and live TV.
+  description:
+    en_us: &description >-
+      Emby organizes the video, music and photos on this server into a polished
+      library, with artwork and metadata fetched automatically, and streams it to
+      web browsers, smart TVs, streaming boxes and phones, transcoding on the fly
+      when a device needs it. Emby has read and write access to
+      `/DATA/Media/Movies`, `/DATA/Media/TV Shows` and `/DATA/Media/Music`, which it
+      sees as `/data/movies`, `/data/tvshows` and `/data/music`. The first visit opens
+      Emby's setup wizard, which creates the administrator account: open it right
+      after installing. The server is free; Emby Premiere is an optional paid
+      subscription for extras such as hardware transcoding, DVR and offline sync.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  tips:
+    before_install:
+      en_us: &tips |
+        🔐 **Open Emby right after installing.** The first visit runs Emby's setup
+        wizard, and the account it creates is the administrator: whoever opens the
+        app first claims it. After that, Emby asks everyone to sign in, and only the
+        administrator can add users.
+
+        📂 **Adding your media.** In the wizard (or later under **Settings → Library**),
+        add a library and pick its folder:
+        - Movies: `/data/movies` = `/DATA/Media/Movies`
+        - TV Shows: `/data/tvshows` = `/DATA/Media/TV Shows`
+        - Music: `/data/music` = `/DATA/Media/Music`
+
+        ⭐ **Emby Premiere** (optional, paid) unlocks hardware transcoding, DVR and
+        offline sync. Everything else works without it, and no Emby account is needed.
+
+x-compose-app:
+  schema_version: 2
+  id: emby
+  version: "4.10.3.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: emby, name: emby, upstream-port: 8096 }
+  title:
+    en_us: Emby
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Emby LLC
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  # The server is free; Emby Premiere sells extras (GUIDELINES › What the user brings).
+  cost: freemium
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  # Created and owned by PUID:PGID before every `up`, so Docker never creates a
+  # root-owned bind source and Emby (running as PUID:PGID) can write to them.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Movies
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/TV Shows
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Music
+      user: $PUID
+      group: $PGID
+  backup:
+    # Regenerable: Emby rebuilds its image cache and transcoding scratch space.
+    exclude:
+      - config/cache/
+      - config/transcoding-temp/

@@ -1,0 +1,202 @@
+name: uisp
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The app's own router: the route's service. The platform's proxy reaches an HTTPS
+  # backend under the container's address as Host, and UISP builds its redirects from
+  # Host (`https://$http_host/nms/login`), so the router restores the Host the browser
+  # sent before handing the request to UISP.
+  uisp-router:
+    image: nginx:1.31.10-alpine
+    container_name: uisp-router
+    hostname: uisp-router
+    restart: unless-stopped
+    configs:
+      - source: uisp-router
+        target: /etc/nginx/conf.d/default.conf
+    expose:
+      - 80
+    depends_on:
+      - uisp
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 80
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    logging: *logging
+    networks:
+      - pcs
+      - uisp-internal
+
+  uisp:
+    # All-in-one image: UISP (formerly UNMS) with its nginx, PostgreSQL, RabbitMQ and
+    # SiriDB in one container, under s6-overlay.
+    image: nico640/docker-unms:3.1.73
+    container_name: uisp
+    hostname: uisp
+    # No user: s6 starts as root, re-owns /config to the image's `unms` user and drops to
+    # it for every service except nginx.
+    restart: unless-stopped
+    # s6 waits up to 60 s (S6_SERVICES_GRACETIME) for PostgreSQL to shut down cleanly.
+    stop_grace_period: 90s
+    # 443: the web UI and the devices' WebSocket connection (self-signed HTTPS), reached
+    # only through uisp-router. Port 80 only redirects to it.
+    expose:
+      - 443
+    environment:
+      TZ: $TZ
+      # The port users and devices reach UISP on, through the platform's router.
+      PUBLIC_HTTPS_PORT: "443"
+      PUBLIC_WS_PORT: "443"
+    volumes:
+      # Everything UISP keeps: PostgreSQL, RabbitMQ, SiriDB, certificates, firmwares,
+      # site images, UCRM data and logs. (The image's /sharedenv only holds tokens its
+      # own processes exchange; it is regenerated per container, which loses nothing.)
+      - ${DATA_ROOT:-/DATA}/AppData/uisp/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 3G
+    networks:
+      # Reached only by its router: never on the shared network.
+      - uisp-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  uisp-internal:
+    driver: bridge
+
+configs:
+  uisp-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      # The client is the last X-Forwarded-For entry: the one the platform's proxy
+      # appended. Earlier entries come from the client and can be forged.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+      map $$http_x_forwarded_proto $$fwd_proto { "" https; default $$http_x_forwarded_proto; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Firmware and backup uploads, long-lived device and UI websockets.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_ssl_verify off;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        # UISP only serves self-signed HTTPS.
+        set $$uisp https://uisp:443;
+
+        location = /_router/health { access_log off; return 204; }
+        location / { proxy_pass $$uisp; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: uisp-router
+  store_app_id: uisp
+  webui_port: 80
+  index: /
+  developer: Ubiquiti (image by Nico640)
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  category: Network
+  tags: ["network", "ubiquiti", "monitoring"]
+  title:
+    en_us: UISP
+  tagline:
+    en_us: Manage and monitor your Ubiquiti UISP and airMAX network devices
+  description:
+    en_us: &description |
+      **UISP** (Ubiquiti Internet Service Provider, formerly UNMS) is Ubiquiti's network management system for airMAX, airFiber, EdgeRouter, EdgeSwitch, UFiber and UISP devices.
+
+      **What you can do:**
+      - Connect your Ubiquiti devices and manage them from one web UI: configuration, firmware upgrades and backups
+      - Watch device health, signal, traffic and outages, with alerts
+      - Organise sites, clients and network maps
+      - Use the built-in CRM for client management and billing (optional)
+
+      **How devices connect:** each device opens an outgoing secure WebSocket to UISP, on the same address as the web UI. Copy the *UISP Key* (Settings → Devices → Devices Adoption) into the device's *UISP connection string* setting, or use the Discovery tool in UISP.
+
+      Runs the community all-in-one image `nico640/docker-unms` (not affiliated with Ubiquiti), which bundles UISP with its PostgreSQL, RabbitMQ and SiriDB databases; everything is kept in `/DATA/AppData/uisp`.
+  tips:
+    before_install:
+      en_us: &tips |
+        # First start
+
+        UISP takes several minutes to start the first time (it creates and migrates its databases); until then the page may show an error or not answer. Give it about 5 minutes.
+
+        # Setup wizard
+
+        On first open UISP shows its setup wizard. Accept the terms, then **create the administrator account** (username, password and email of your choice). That account is required to sign in from then on; the wizard is not offered again.
+        - **Hostname/IP**: keep the value it suggests, the address you opened UISP at. Devices connect to it.
+        - **Use Let's Encrypt**: leave it off. The server already provides the HTTPS certificate in front of UISP.
+        - **Vault Key**: download it and keep it safe. UISP asks for it again after a restart or an update before it can use the device passwords it stores.
+
+        # Connecting devices
+
+        Devices connect to UISP over HTTPS (port 443) at the same address as the web UI. In UISP, open *Settings → Devices → Devices Adoption*, click **Copy UISP Key** and paste it into each device's *UISP / UNMS connection string* setting (or use *Discovery*). The NetFlow collector (UDP 2055) is not published.
+
+        # Updates
+
+        In-app UISP upgrades do not work in this image; UISP is upgraded by updating the app from the store. Uninstalling keeps UISP's data; for a portable backup, use *Settings → Backup* in UISP.
+
+x-compose-app:
+  schema_version: 2
+  id: uisp
+  version: "3.1.73"
+  # The app's own router in front of UISP's self-signed HTTPS (see uisp-router).
+  routes:
+    - { service: uisp-router, name: uisp, upstream-port: 80 }
+  title:
+    en_us: UISP
+  tagline:
+    en_us: Manage and monitor your Ubiquiti UISP and airMAX network devices
+  description:
+    en_us: *description
+  developer: Ubiquiti (image by Nico640)
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: *tips

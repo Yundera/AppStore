@@ -1,0 +1,157 @@
+name: appriseapi
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  appriseapi:
+    image: lscr.io/linuxserver/apprise-api:v2.4.0-ls274
+    container_name: appriseapi
+    restart: unless-stopped
+    # linuxserver image: starts as root for its init, then runs Apprise API as
+    # $PUID:$PGID (the PUID/PGID variables below). It only touches its own app folder.
+    # On the shared network so sibling apps (n8n, Healthchecks, Uptime Kuma, ...) can
+    # send notifications to http://appriseapi:8000 with the admin login below.
+    networks:
+      - pcs
+    expose:
+      - "8000" # web UI and REST API
+    volumes:
+      # Saved configurations (one file per Config ID), per-key logins, the browser
+      # login signing key and Apprise's persistent storage (/config/store).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+      # Files uploaded with a notification, kept until it is sent.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/attachments:/attachments
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Built-in login (Apprise API 2.x): every page and API call needs it.
+      # Off by default upstream; the admin password is generated per install.
+      APPRISE_AUTH_REQUIRED: "yes"
+      APPRISE_USER: admin
+      APPRISE_PASSWORD: ${APPRISE_ADMIN_PASSWORD}
+      # Origins allowed to make browser writes (CSRF). Upstream asks HTTPS
+      # deployments to set it, because the bundled nginx does not forward the scheme.
+      APPRISE_TRUSTED_ORIGINS: ${APP_URLS:-https://appriseapi-${APP_DOMAIN}}
+      # Configurations written as plain {KEY}.cfg / {KEY}.yml files, listed in the UI.
+      APPRISE_STATEFUL_MODE: simple
+      # Upstream default: attachments up to 200 MB (the image ships with them off).
+      APPRISE_ATTACH_SIZE: "200"
+      # Gunicorn otherwise starts (2 x CPUs) + 1 workers; two are plenty at home.
+      APPRISE_WORKER_COUNT: "2"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 50
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: appriseapi
+  store_app_id: appriseapi
+  webui_port: 8000
+  index: /
+  category: Utilities
+  developer: Chris Caron (Apprise), LinuxServer.io (image)
+  tags: ["notifications", "api", "automation"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Apprise API
+  tagline:
+    en_us: One notification API for more than 100 services
+  description:
+    en_us: &description |
+      **Send notifications anywhere through one simple API**
+
+      Apprise API is a lightweight web service around Apprise, the notification library that speaks to more than 100 services: Telegram, Discord, Slack, Matrix, Microsoft Teams, ntfy, Gotify, Pushover, email and many more. Your scripts and apps post one HTTP request; Apprise delivers it everywhere you configured.
+
+      **What you can do:**
+      - Save notification targets under a Config ID and send to all of them, or to a tag, with one call
+      - Send stateless notifications by passing the Apprise URLs in the request
+      - Attach files to notifications
+      - Build, review and test your configuration from the bundled website
+      - Give each Config ID its own login, or make it public for tagged sends only
+
+      Protected by a built-in login: the administrator password is generated at install.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        Open the app and sign in as `admin` with the password shown when you open it (tile menu → **Credentials**). The same login protects the website and every API call.
+
+        # Your first notification
+
+        1. Open **Configuration** (Config ID `apprise`) and add one Apprise URL per line, for example `tgram://<bot token>/<chat id>` or `discord://<webhook id>/<webhook token>`. The website lists every supported service.
+        2. Press **Save**, then send a test from the **Notifications** tab.
+
+        # From other apps and scripts
+
+        From another app on this server, post to `http://appriseapi:8000/notify/apprise` with the admin login (HTTP Basic Auth), for example:
+
+        `curl -u admin:<password> -d 'title=Backup' -d 'body=Backup finished' http://appriseapi:8000/notify/apprise`
+
+        From outside, use `${APP_URL:-https://appriseapi-${APP_DOMAIN}}/notify/apprise` the same way. To hand a script its own narrower login, open a configuration and use its lock icon (**Authentication**).
+
+x-compose-app:
+  schema_version: 2
+  version: "2.4.0"
+  routes:
+    - { service: appriseapi, name: appriseapi, upstream-port: 8000 }
+  id: appriseapi
+  title:
+    en_us: Apprise API
+  tagline:
+    en_us: One notification API for more than 100 services
+  description:
+    en_us: *description
+  developer: Chris Caron (Apprise), LinuxServer.io (image)
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  # A notification API for scripts and other apps (GUIDELINES › What the user brings).
+  audience: technical
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/AppData/$AppID/attachments
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    # The administrator password (APPRISE_PASSWORD), read on every start.
+    # alnum: it is typed into curl -u and Basic Auth headers, so no shell-special characters.
+    APPRISE_ADMIN_PASSWORD: alnum:32
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${APPRISE_ADMIN_PASSWORD}
+      note:
+        en_us: Signs in to the website and authenticates API calls (HTTP Basic Auth).
+      # The image reads APPRISE_PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env

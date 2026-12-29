@@ -1,0 +1,227 @@
+name: vlc
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  vlc:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: vlc
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: vlc
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "vlc-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/vlc/gate:/data
+    depends_on:
+      - vlc-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - vlc-internal
+
+  vlc-backend:
+    image: lscr.io/linuxserver/vlc:3.0.24-ls56
+    container_name: vlc-backend
+    # Fixed hostname: the desktop session names the host it was started on.
+    hostname: vlc-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and VLC as that user. Besides the app
+    # folder it reads the shared Media folder, read-only (rationale.md).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: VLC
+      # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
+      # image's own basic auth, a second login behind AppShield.
+    volumes:
+      # The whole home of the desktop user: VLC's preferences and media
+      # library (~/.config/vlc, ~/.local/share/vlc), playlists, snapshots
+      # and recordings, and the desktop settings.
+      - ${DATA_ROOT:-/DATA}/AppData/vlc/config:/config
+      # The media it plays: the box's shared Media folder, read-only, at the
+      # desktop user's ~/Media (disclosed in the description, tips and
+      # rationale.md).
+      - ${DATA_ROOT:-/DATA}/Media:/config/Media:ro
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used). /dev/dri is not mapped: a GPU only speeds up
+    # encoding, and a box without one must still start the app.
+    expose:
+      - 3000
+    # The desktop and its stream need far more than Docker's 64M /dev/shm
+    # (the image documents 1gb).
+    shm_size: "1gb"
+    ulimits:
+      # No core dumps: a crash would otherwise leave GBs in /config.
+      core:
+        soft: 0
+        hard: 0
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      # App-private: reached only through the gate.
+      - vlc-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  vlc-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: vlc
+  title:
+    en_us: VLC
+  tagline:
+    en_us: Play the videos and music on your server with VLC media player, from any browser.
+  description:
+    en_us: |
+      VLC is the free and open-source media player from VideoLAN. It plays almost any video and audio file (MKV, MP4, AVI, MOV, WebM, MP3, FLAC, Ogg and many more), DVD and Blu-ray folders and ISO images, network streams and internet radio, with subtitles, audio and subtitle track selection, playback speed, filters and playlists. This app runs the VLC desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies, sound included), so you can use it from any web browser, on any device.
+
+      Your media: VLC opens the box's shared **Media folder, /DATA/Media, mounted read-only** (as ~/Media in the app), so it can play everything in it but never change or delete it. Its preferences, playlists, snapshots and recordings are kept in the app folder and survive restarts, updates and reinstalls.
+
+      Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: VideoLAN
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # A full desktop streamed to the browser, every frame encoded on the server.
+  resources:
+    min: { cpu: 2, memory: 4G }
+    recommended: { cpu: 4, memory: 8G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      **Playing your media.** Put your videos and music in the box's shared Media folder, **/DATA/Media** (for example Media/Movies or Media/Music), from a file manager app or over a network share. In VLC, use **Media > Open File** (Ctrl+O) and open the **Media** folder in your home folder; it is read-only. **Media > Open Network Stream** plays a URL. Preferences, playlists and snapshots (Video > Take Snapshot, saved to ~/Pictures) are kept in the app's storage.
+
+      Sound plays through the browser tab: if you hear nothing, click once in the page (browsers hold audio back until you interact) and check the speaker button in the Selkies side panel (the handle on the left edge of the screen). The side panel also shares the clipboard with your device. Video is re-encoded for the stream, so large or high-resolution files need a well-provisioned server.
+
+      If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again.
+
+  routes:
+    - { service: vlc, name: vlc, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/vlc/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/vlc/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+    # The shared Media folder it plays (read-only), so a box without one
+    # does not get a root-owned folder from Docker.
+    - path: /DATA/Media
+      user: $PUID
+      group: $PGID
+
+x-casaos:
+  store_app_id: vlc
+  main: vlc
+  webui_port: 80
+  index: /
+  title:
+    en_us: VLC
+  tagline:
+    en_us: Play the videos and music on your server with VLC media player, from any browser.
+  description:
+    en_us: |
+      VLC is the free and open-source media player from VideoLAN. It plays almost any video and audio file (MKV, MP4, AVI, MOV, WebM, MP3, FLAC, Ogg and many more), DVD and Blu-ray folders and ISO images, network streams and internet radio, with subtitles, audio and subtitle track selection, playback speed, filters and playlists. This app runs the VLC desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies, sound included), so you can use it from any web browser, on any device.
+
+      Your media: VLC opens the box's shared **Media folder, /DATA/Media, mounted read-only** (as ~/Media in the app), so it can play everything in it but never change or delete it. Its preferences, playlists, snapshots and recordings are kept in the app folder and survive restarts, updates and reinstalls.
+
+      Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: VideoLAN
+  author: Yundera
+  category: Media
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Playing your media.** Put your videos and music in the box's shared Media folder, **/DATA/Media** (for example Media/Movies or Media/Music), from a file manager app or over a network share. In VLC, use **Media > Open File** (Ctrl+O) and open the **Media** folder in your home folder; it is read-only. **Media > Open Network Stream** plays a URL. Preferences, playlists and snapshots (Video > Take Snapshot, saved to ~/Pictures) are kept in the app's storage.
+
+        Sound plays through the browser tab: if you hear nothing, click once in the page (browsers hold audio back until you interact) and check the speaker button in the Selkies side panel (the handle on the left edge of the screen). The side panel also shares the clipboard with your device. Video is re-encoded for the stream, so large or high-resolution files need a well-provisioned server.
+
+        If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again.

@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   davis:
-    image: ghcr.io/tchapi/davis-standalone:5.6.3
+    image: ghcr.io/tchapi/davis-standalone:5.6.4
     container_name: davis
     restart: unless-stopped
     # Standalone image: supervisord (root) runs Caddy on :9000 and PHP-FPM as
@@ -164,7 +164,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "5.6.3"
+  version: "5.6.4"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI, opened at the dashboard.
   routes:

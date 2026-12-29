@@ -266,6 +266,35 @@ With an AppShield gate, the router goes where its job is:
   to one named address (a VPN's) is exempt.
 - Formerly `needs-public-ip-tag`.
 
+### `host-ports` — a port that can be any port is picked by Maison
+
+**Check:** static (`maison lint`) + review · **Severity:** Minor
+**n-a:** the app publishes no port, or every published port must have a set value.
+
+A peer or media port whose number nobody types (peers, browsers or the app's own TURN list
+learn it from the app) is declared under `x-compose-app.host-ports` instead of being
+hard-coded. Maison picks a free port at install, keeps it in the app's `.env` and lists it in
+Settings › Ports, so two apps never fight over 6881 or 1194. See Maison's
+`docs/x-compose-app.md`, "Host ports".
+
+- **Pass, required port** (the app does not work without inbound connections): the listing
+  publishes it itself with a default, `"${BT_PORT:-6881}:${BT_PORT:-6881}/udp"`, tells the
+  app to listen on the same variable, and keeps `requires: [public-ip]`. The default is what
+  an older platform, which picks nothing, publishes.
+- **Pass, optional port** (the app works without it, better with it: a BitTorrent client):
+  `{ protocol, service: <svc>, optional: true }` and no `ports:` entry. Maison publishes it on
+  that service only on a box with a public address; elsewhere the variable stays unset, so
+  the app's listen setting needs a default (`TORRENTING_PORT: ${BT_PORT:-6881}`). No
+  `requires: [public-ip]`, since the app is offered everywhere.
+- The app must listen on the variable **on every start** (an environment variable or a
+  per-start script), so a port Maison moves is the port it listens on. A port held only in a
+  config file the app seeds once or lets the user edit (Deluge, Syncthing, Resilio Sync,
+  Radicle) stays fixed.
+- **Not for** a port the user types into a client or that has a set meaning: a VPN
+  (WireGuard 51820, OpenVPN 1194), SFTP, mail, a game server address, a port also used as the
+  web UI.
+- Tips do not quote the number: it is only known once installed. Point to Settings › Ports.
+
 ---
 
 ## 3. Data and permissions

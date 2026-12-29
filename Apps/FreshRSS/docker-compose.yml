@@ -1,0 +1,216 @@
+name: freshrss
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  freshrss:
+    image: lscr.io/linuxserver/freshrss:1.31.0-ls335
+    container_name: freshrss
+    restart: unless-stopped
+    # LinuxServer's image starts as root (s6 init, nginx, php-fpm, cron) and runs
+    # FreshRSS itself as PUID:PGID. It only touches its own app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - "80"
+    networks:
+      - pcs
+    volumes:
+      # Everything FreshRSS keeps: config.php, each user's SQLite database and
+      # settings, extensions, and the image's nginx/php settings.
+      - ${DATA_ROOT:-/DATA}/AppData/freshrss/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: freshrss
+  webui_port: 80
+  index: /
+  architectures:
+    - amd64
+    - arm64
+  category: Productivity
+  tags: ["rss", "news", "reader"]
+  developer: FreshRSS
+  description:
+    en_us: |
+      FreshRSS is a free, self-hosted aggregator for RSS and Atom feeds. Subscribe to news
+      sites, blogs, podcasts and video channels, and read everything in one fast, clean
+      interface instead of visiting each site.
+
+      - Organise feeds in categories, mark articles read, starred or labelled, and search them
+      - Feeds are refreshed every 15 minutes in the background
+      - Import and export your subscriptions as OPML
+      - Keep reading on your phone with apps that speak the Google Reader or Fever API
+      - Follow sites with no feed of their own through web scraping (XPath / CSS selectors)
+      - Several themes, keyboard shortcuts and extensions
+
+      Your subscriptions and articles stay on your own server, in a SQLite database under
+      `/DATA/AppData/freshrss/`.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: Your own RSS and Atom feed reader.
+  title:
+    en_us: FreshRSS
+  store_app_id: freshrss
+  tips:
+    before_install:
+      en_us: |
+        **Signing in**
+
+        | | |
+        | --- | --- |
+        | Address | `${APP_URL:-https://freshrss-${APP_DOMAIN}}` |
+        | User | `admin` |
+        | Password | shown when you open the app (tile menu → Credentials) |
+
+        FreshRSS is installed for you on first start, so there is no setup wizard. Public
+        sign-up is off: the administrator creates more accounts under **Administration →
+        Manage users**. Change the password from the app's **Security** tab in the
+        dashboard, so the Credentials dialog stays correct.
+
+        **Mobile apps**
+
+        Apps such as NetNewsWire, Reeder, FeedMe or Readrops use the Google Reader or
+        Fever API. In FreshRSS, enable API access under **Administration →
+        Authentication**, then set an **API password** under **Settings → Profile**. The
+        API address is shown there.
+
+        ❓ Questions? Contact us at help@yundera.com
+
+x-compose-app:
+  schema_version: 2
+  version: "1.31.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: freshrss, name: freshrss, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: freshrss
+  title:
+    en_us: FreshRSS
+  tagline:
+    en_us: Your own RSS and Atom feed reader.
+  description:
+    en_us: |
+      FreshRSS is a free, self-hosted aggregator for RSS and Atom feeds. Subscribe to news
+      sites, blogs, podcasts and video channels, and read everything in one fast, clean
+      interface instead of visiting each site.
+
+      - Organise feeds in categories, mark articles read, starred or labelled, and search them
+      - Feeds are refreshed every 15 minutes in the background
+      - Import and export your subscriptions as OPML
+      - Keep reading on your phone with apps that speak the Google Reader or Fever API
+      - Follow sites with no feed of their own through web scraping (XPath / CSS selectors)
+      - Several themes, keyboard shortcuts and extensions
+
+      Your subscriptions and articles stay on your own server, in a SQLite database under
+      `/DATA/AppData/freshrss/`.
+  developer: FreshRSS
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Signing in**
+
+      | | |
+      | --- | --- |
+      | Address | `${APP_URL:-https://freshrss-${APP_DOMAIN}}` |
+      | User | `admin` |
+      | Password | shown when you open the app (tile menu → Credentials) |
+
+      FreshRSS is installed for you on first start, so there is no setup wizard. Public
+      sign-up is off: the administrator creates more accounts under **Administration →
+      Manage users**. Change the password from the app's **Security** tab in the
+      dashboard, so the Credentials dialog stays correct.
+
+      **Mobile apps**
+
+      Apps such as NetNewsWire, Reeder, FeedMe or Readrops use the Google Reader or
+      Fever API. In FreshRSS, enable API access under **Administration →
+      Authentication**, then set an **API password** under **Settings → Profile**. The
+      API address is shown there.
+
+      ❓ Questions? Contact us at help@yundera.com
+  secrets:
+    FRESHRSS_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${FRESHRSS_ADMIN_PASSWORD}
+      # FreshRSS keeps the password hashed in the user's config; its CLI sets it.
+      # The value travels in the environment, never spliced into the script.
+      change:
+        apply: script
+        script: |
+          compose exec -T -u abc -e FRESHRSS_ADMIN_PASSWORD freshrss sh -c '
+            [ -n "$FRESHRSS_ADMIN_PASSWORD" ] || exit 1
+            php /app/www/cli/update-user.php --user admin --password "$FRESHRSS_ADMIN_PASSWORD"'
+  steps:
+    # The image starts on FreshRSS's web setup wizard, which hands the instance to
+    # whoever opens it first. Instead, install it with FreshRSS's documented CLI
+    # (SQLite, form login, no anonymous reading, sign-up closed) and create `admin`
+    # with the generated password. Each half is guarded on the data it creates, so a
+    # restore or reinstall never resets an instance or a password changed since.
+    - name: install
+      at: started
+      run: always
+      timeout: 10m
+      script: |
+        data="$APP_DIR/config/www/freshrss/data"
+        [ -e "$data/config.php" ] && [ -d "$data/users/admin" ] && exit 0
+        # The image's init links /app/www/data into /config and hands /config to `abc`;
+        # nginx starts only once that is done, so wait until it answers.
+        ready=
+        for i in $(seq 120); do
+          if compose exec -T freshrss curl -fsS -o /dev/null http://127.0.0.1/ >/dev/null 2>&1; then
+            ready=1; break
+          fi
+          sleep 3
+        done
+        [ -n "$ready" ] || { echo "freshrss did not finish its init in time" >&2; exit 1; }
+        if [ ! -e "$data/config.php" ]; then
+          # Instance options FreshRSS documents for "data/config.custom.php before the
+          # install process". It cannot ship in seed/ or files: a data folder that exists
+          # before first boot makes the image skip copying FreshRSS's default data tree.
+          # suppress_csp_warning: FreshRSS sends its own CSP, and the in-page self-test
+          # of it only logs a console error for the admin ("working as intended").
+          compose exec -T -u abc freshrss sh -c 'cat > /config/www/freshrss/data/config.custom.php' <<'PHP'
+        <?php
+        return ['suppress_csp_warning' => true];
+        PHP
+          compose exec -T -u abc -e FRESHRSS_BASE_URL="${APP_URL:-https://freshrss-${APP_DOMAIN}}" freshrss sh -c '
+            php /app/www/cli/do-install.php --default-user admin --auth-type form \
+              --environment production --base-url "$FRESHRSS_BASE_URL" \
+              --db-type sqlite --disable-update'
+        fi
+        if [ ! -d "$data/users/admin" ]; then
+          compose exec -T -u abc -e FRESHRSS_ADMIN_PASSWORD freshrss sh -c '
+            [ -n "$FRESHRSS_ADMIN_PASSWORD" ] || exit 1
+            php /app/www/cli/create-user.php --user admin --password "$FRESHRSS_ADMIN_PASSWORD"'
+        fi

@@ -1,0 +1,181 @@
+name: audiosilo
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  audiosilo:
+    image: lscr.io/linuxserver/audiosilo:v2.6.0-ls16
+    container_name: audiosilo
+    restart: unless-stopped
+    # linuxserver image: starts as root for its init, then runs AudioSilo as
+    # $PUID:$PGID (the PUID/PGID variables below). AudioSilo has its own mandatory
+    # login, and its phone apps talk to the same address, so it is routed without a gate.
+    networks:
+      - pcs
+    expose:
+      - "8080" # web player, admin console and the API the apps connect to
+    volumes:
+      # config.yaml, the SQLite database (accounts, progress), backups and caches.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+      # The audiobook library, read-only: AudioSilo never writes to your books.
+      - ${DATA_ROOT:-/DATA}/Media/Audiobooks:/audiobooks:ro
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The platform's proxy terminates TLS, so AudioSilo speaks plain HTTP behind it
+      # (upstream's advice behind a reverse proxy) rather than its self-signed HTTPS.
+      AUDIOSILO_TLS_MODE: "off"
+      # Where invite links and pairing QR codes send the phone apps.
+      AUDIOSILO_PUBLIC_URL: ${APP_URL:-https://audiosilo-${APP_DOMAIN}}
+      # The proxy reaches the app over a private Docker network; trusting its
+      # X-Forwarded-For gives sign-in rate limiting the visitor's real address.
+      AUDIOSILO_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: audiosilo
+  store_app_id: audiosilo
+  webui_port: 8080
+  index: /admin
+  category: Media
+  developer: KodeStar (AudioSilo), LinuxServer.io (image)
+  tags: ["audiobooks", "media", "streaming"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: AudioSilo
+  tagline:
+    en_us: Your own audiobook server, with apps for iOS and Android
+  description:
+    en_us: &description |
+      **Stream your audiobooks from your own server**
+
+      AudioSilo is a self-hosted audiobook server. Point it at your audiobook folders and listen from the built-in web player or the AudioSilo apps for iOS and Android, with listening progress synced across devices.
+
+      **What you can do:**
+      - Browse your library by author, narrator and series, with covers and chapters
+      - Listen in the browser, or pair a phone by scanning a QR code
+      - Pick up where you left off on any device
+      - Invite your household, each with their own account and progress
+
+      **Your books:** AudioSilo reads the `/DATA/Media/Audiobooks` folder, read-only: it never changes or deletes your files. Put one folder per book in it.
+
+      Protected by its own login: the administrator password is generated at install.
+  tips:
+    before_install:
+      en_us: &tips |
+        # Sign in
+
+        Open the app and sign in as `admin` with the password shown when you open it (tile menu → **Credentials**). The sign-in page mentions a password in the server log: you don't need it, the generated password replaces it.
+
+        # Your first library
+
+        Put your audiobooks in `/DATA/Media/Audiobooks`, one folder per book. The first sign-in starts **Set up your server**: add `/audiobooks` as a library there.
+
+        # Listen
+
+        The web player is at `${APP_URL:-https://audiosilo-${APP_DOMAIN}}/web`. To add a phone, install the AudioSilo app and pair it from the admin console, or send someone an invite link.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.6.0"
+  routes:
+    - { service: audiosilo, name: audiosilo, upstream-port: 8080, path: /admin }
+  id: audiosilo
+  title:
+    en_us: AudioSilo
+  tagline:
+    en_us: Your own audiobook server, with apps for iOS and Android
+  description:
+    en_us: *description
+  developer: KodeStar (AudioSilo), LinuxServer.io (image)
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Media/Audiobooks
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    # The administrator's password (step `admin-password` below).
+    AUDIOSILO_ADMIN_PASSWORD: alnum:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${AUDIOSILO_ADMIN_PASSWORD}
+      note:
+        en_us: Signs in to the admin console and the web player. If you change the password inside AudioSilo, this one stops working.
+  steps:
+    # AudioSilo 2.6 has no variable or command for the admin password: its first start
+    # creates `admin` and prints a random password once, in the first-run banner of its
+    # log (upstream: "check the log straight away"). This reads that banner and sets
+    # the generated password above through AudioSilo's own API (POST /auth/password),
+    # so the owner never opens the log. It runs once per data folder: the marker lives
+    # in the data, so a reinstall over existing data, or a password the owner changed
+    # in AudioSilo, is left alone.
+    - name: admin-password
+      at: started
+      run: always
+      script: |
+        marker="$APP_DIR/config/.maison-admin-password"
+        [ -e "$marker" ] && exit 0
+        up=
+        for i in $(seq 60); do
+          if compose exec audiosilo curl -fsS -o /dev/null http://127.0.0.1:8080/healthz; then up=1; break; fi
+          sleep 5
+        done
+        [ -n "$up" ] || { echo "AudioSilo did not answer on /healthz" >&2; exit 1; }
+        logs=$(compose logs --no-log-prefix audiosilo)
+        AUDIOSILO_FIRST_PASSWORD=$(printf '%s\n' "$logs" | sed -n 's/^ *Admin password : *//p' | tail -n 1 | tr -d '\r')
+        export AUDIOSILO_FIRST_PASSWORD
+        compose exec -e AUDIOSILO_ADMIN_PASSWORD -e AUDIOSILO_FIRST_PASSWORD audiosilo sh -c '
+          set -e
+          api=http://127.0.0.1:8080/api/v1
+          login() {
+            jq -n --arg p "$1" "{username:\"admin\",password:\$p,device_name:\"Maison\"}" \
+              | curl -fsS -H "content-type: application/json" --data-binary @- "$api/auth/login" | jq -er .token
+          }
+          # Already set (a step that stopped short of its marker): nothing to do.
+          if tok=$(login "$AUDIOSILO_ADMIN_PASSWORD" 2>/dev/null); then
+            curl -fsS -o /dev/null -X POST -H "authorization: Bearer $tok" "$api/auth/logout"
+            exit 0
+          fi
+          [ -n "$AUDIOSILO_FIRST_PASSWORD" ] || { echo "no first-run password in the log" >&2; exit 1; }
+          tok=$(login "$AUDIOSILO_FIRST_PASSWORD")
+          jq -n --arg n "$AUDIOSILO_ADMIN_PASSWORD" --arg c "$AUDIOSILO_FIRST_PASSWORD" "{password:\$n,current_password:\$c}" \
+            | curl -fsS -o /dev/null -H "authorization: Bearer $tok" -H "content-type: application/json" --data-binary @- "$api/auth/password"
+          curl -fsS -o /dev/null -X POST -H "authorization: Bearer $tok" "$api/auth/logout"
+        '
+        compose exec -u "$PUID:$PGID" audiosilo touch /config/.maison-admin-password

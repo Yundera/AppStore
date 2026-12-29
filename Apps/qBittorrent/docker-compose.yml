@@ -87,21 +87,19 @@ services:
     networks:
       - pcs
       - qbittorrent-net
-    # BitTorrent peer + DHT traffic on 6881 (matching TORRENTING_PORT below). Not
-    # HTTP, so neither the router nor the gate can carry it — reaching it means
-    # publishing it to the host. Shipped commented out because the client is usable
-    # without it: qBittorrent still dials out to peers, so downloads work.
-    # Uncomment to also accept incoming peers, which is faster and is what seeding
-    # needs; that makes 6881 reachable from the internet with no authentication in
-    # front of it. Called out in tips.before_install so the user knows what this
-    # buys before installing.
-    #ports:
-    #  - 6881:6881
-    #  - 6881:6881/udp
+    # BitTorrent peer + DHT traffic. Not HTTP, so neither the router nor the gate
+    # can carry it — reaching it means publishing it to the host. qBittorrent works
+    # without it (it dials out to peers), and better with it (incoming peers are
+    # faster and are what seeding needs), so it is an optional host port
+    # (x-compose-app.host-ports.BT_PORT): on a server with a public IP address Maison
+    # picks a free port, publishes it here and writes BT_PORT; elsewhere nothing is
+    # published and qBittorrent listens on 6881 inside the container only. The image
+    # passes TORRENTING_PORT as --torrenting-port on every start, so a port Maison
+    # moves is the one qBittorrent listens on.
     environment:
       TZ: $TZ
       WEBUI_PORT: 80
-      TORRENTING_PORT: 6881
+      TORRENTING_PORT: ${BT_PORT:-6881}
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/qbittorrent/config/:/config
       - ${DATA_ROOT:-/DATA}/Downloads/:/downloads
@@ -228,11 +226,12 @@ x-casaos:
         not answer the API. Leave the username and password blank, or use
         `admin` and the password shown in the tile menu → Credentials; either works.
 
-        📡 **Incoming peer connections are off by default.** qBittorrent dials out
-        to peers on its own, so downloads work as installed. To also accept
-        incoming peers — usually faster, and what seeding needs — uncomment the
-        `ports:` block in the compose file. That publishes port `6881` (TCP and
-        UDP) to the internet, reachable without authentication.
+        📡 **Incoming peers.** On a server with a public IP address, Maison opens a
+        peer port for qBittorrent (picked at random, listed in Settings › Ports), so
+        other peers can connect to you — usually faster, and what seeding needs. It
+        is reachable from the internet without authentication, as BitTorrent is. On
+        a server without a public address nothing is opened: qBittorrent dials out
+        to peers on its own, so downloads still work.
   architectures:
     - amd64
     - arm64
@@ -279,6 +278,17 @@ x-compose-app:
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
   routes:
     - { service: qbittorrent, name: qbittorrent, upstream-port: 80 }
+  # The BitTorrent peer port. Optional: picked and published (on the backend,
+  # which listens on it via TORRENTING_PORT) only on a server with a public IP
+  # address; elsewhere the client dials out and needs none. See the backend's
+  # comment above.
+  host-ports:
+    BT_PORT:
+      protocol: tcp+udp
+      service: qbittorrent-backend
+      optional: true
+      label:
+        en_us: BitTorrent peers
   # The store card and the tile. Maison reads x-compose-app only: x-casaos is
   # kept for CasaOS and for Maison builds that predate this, and must match.
   id: qbittorrent
@@ -308,7 +318,7 @@ x-compose-app:
     - amd64
     - arm64
   tips:
-    en_us: "\U0001F510 **Protected by your server account (single sign-on).** qBittorrent sits\nbehind the SSO gate, so with single sign-on your existing server login is the\nonly password you need — open the tile and you are already signed in. On a\nserver without single sign-on, use the app password Maison shows on first\nopen (also in the tile menu under **Credentials**). The WebUI's own login is\nbypassed for clients on the server's internal network, which is the only\nplace it can be reached from.\n\n\U0001F4C2 Downloads land in `/DATA/Downloads`; settings live in\n`/DATA/AppData/qbittorrent/`.\n\n\U0001F517 **Wire it into the media stack.** Add it as a *Download Client* in\n**Radarr**, **Sonarr** or **Lidarr** with host `qbittorrent-backend` and\nport `80` — that is the app's own container, reached directly on the\nserver's internal network. The name `qbittorrent` is the SSO gate and will\nnot answer the API. Leave the username and password blank, or use\n`admin` and the password shown in the tile menu → Credentials; either works.\n\n\U0001F4E1 **Incoming peer connections are off by default.** qBittorrent dials out\nto peers on its own, so downloads work as installed. To also accept\nincoming peers — usually faster, and what seeding needs — uncomment the\n`ports:` block in the compose file. That publishes port `6881` (TCP and\nUDP) to the internet, reachable without authentication.\n"
+    en_us: "\U0001F510 **Protected by your server account (single sign-on).** qBittorrent sits\nbehind the SSO gate, so with single sign-on your existing server login is the\nonly password you need — open the tile and you are already signed in. On a\nserver without single sign-on, use the app password Maison shows on first\nopen (also in the tile menu under **Credentials**). The WebUI's own login is\nbypassed for clients on the server's internal network, which is the only\nplace it can be reached from.\n\n\U0001F4C2 Downloads land in `/DATA/Downloads`; settings live in\n`/DATA/AppData/qbittorrent/`.\n\n\U0001F517 **Wire it into the media stack.** Add it as a *Download Client* in\n**Radarr**, **Sonarr** or **Lidarr** with host `qbittorrent-backend` and\nport `80` — that is the app's own container, reached directly on the\nserver's internal network. The name `qbittorrent` is the SSO gate and will\nnot answer the API. Leave the username and password blank, or use\n`admin` and the password shown in the tile menu → Credentials; either works.\n\n\U0001F4E1 **Incoming peers.** On a server with a public IP address, Maison opens a\npeer port for qBittorrent (picked at random, listed in Settings › Ports), so\nother peers can connect to you — usually faster, and what seeding needs. It\nis reachable from the internet without authentication, as BitTorrent is. On\na server without a public address nothing is opened: qBittorrent dials out\nto peers on its own, so downloads still work.\n"
   # The WebUI login seeded into qBittorrent.conf (see seed-config below). Seeded
   # from the box-wide password it replaces: the conf is only written once, so an
   # installed app's WebUI already holds the old value, and showing that is what

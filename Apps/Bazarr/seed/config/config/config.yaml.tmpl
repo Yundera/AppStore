@@ -1,0 +1,12 @@
+# Seeded once by Maison (seed/ is create-if-absent), before Bazarr's first start.
+# Bazarr fills in every other setting with its defaults and rewrites this file.
+#
+# Without it Bazarr starts with authentication off: the web UI opens to anyone
+# and hands them the API key. Form login is turned on here, before the app is
+# ever reachable. Bazarr stores the password as an MD5 hex digest
+# (bazarr/utilities/helper.py, check_credentials); the `admin-hash` step
+# computes it from the generated BAZARR_ADMIN_PASSWORD.
+auth:
+  type: form
+  username: admin
+  password: ${BAZARR_ADMIN_HASH}

@@ -1,0 +1,150 @@
+name: tplinkomadacontroller
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  tplinkomadacontroller:
+    image: mbentley/omada-controller:6.3.0.112
+    container_name: tplinkomadacontroller
+    hostname: tplinkomadacontroller
+    # No user: the entrypoint starts as root, re-owns data/ and logs/ to the image's `omada`
+    # user (508) and drops to it before the controller and its embedded MongoDB start.
+    restart: unless-stopped
+    # Give the embedded MongoDB time to shut down cleanly (upstream: corruption otherwise).
+    stop_grace_period: 60s
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 8192
+    networks:
+      - pcs
+    # 8043: the management web UI (self-signed HTTPS), reached through the platform's router.
+    expose:
+      - 8043
+    ports:
+      # Device channels, none of them HTTP: Omada switches, access points and gateways dial
+      # these from their own network to be discovered, adopted and managed. The controller
+      # expects the same port numbers inside and outside the container.
+      - "29810:29810/udp"               # device discovery
+      - "19810:19810/udp"               # device discovery (v6 firmware)
+      - "29811-29817:29811-29817/tcp"   # manage v1, adopt v1, upgrade v1, manage v2, transfer, remote terminal, monitor
+    environment:
+      TZ: $TZ
+      MANAGE_HTTP_PORT: "8088"
+      MANAGE_HTTPS_PORT: "8043"
+      PORTAL_HTTP_PORT: "8088"
+      PORTAL_HTTPS_PORT: "8843"
+      SHOW_SERVER_LOGS: "true"
+      SHOW_MONGODB_LOGS: "false"
+    volumes:
+      # Embedded MongoDB, keystore, controller settings and its own auto-backups.
+      - ${DATA_ROOT:-/DATA}/AppData/tplinkomadacontroller/data:/opt/tplink/EAPController/data
+      - ${DATA_ROOT:-/DATA}/AppData/tplinkomadacontroller/logs:/opt/tplink/EAPController/logs
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 3G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: tplinkomadacontroller
+  store_app_id: tplinkomadacontroller
+  webui_port: 8043
+  developer: TP-Link (image by mbentley)
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  category: Network
+  # needs-public-ip: Omada devices on your site dial the device ports from the internet.
+  tags: ["network", "wifi", "business", "needs-public-ip"]
+  title:
+    en_us: TP-Link Omada Controller
+  tagline:
+    en_us: Manage your TP-Link Omada access points, switches and gateways from one place
+  description:
+    en_us: &description |
+      **TP-Link Omada Controller** (the Omada Software Controller, also called the Omada Network Application) centrally manages TP-Link Omada hardware: EAP Wi-Fi access points, JetStream switches and ER/Omada gateways.
+
+      **What you can do:**
+      - Adopt and configure every Omada device of one or several sites from a single web UI
+      - Manage Wi-Fi networks, VLANs, guest networks, firewall and VPN rules
+      - Watch clients, traffic and device health
+      - Keep scheduled configuration backups
+
+      **How devices find it:** this PCS is not on your devices' local network, so they cannot discover the controller by broadcast. Point them at it instead (Layer 3 adoption): set the controller's public address with the Omada Discovery Utility, a device's own web page (*Controller Settings → Controller Inform URL*), or DHCP option 138 on your router. The device ports 29810–29817 (TCP) and 29810 / 19810 (UDP) are published for that, so the PCS needs a public IP address.
+
+      Runs the `mbentley/omada-controller` image, which bundles the controller and its MongoDB database; data is kept in `/DATA/AppData/tplinkomadacontroller`.
+  tips:
+    before_install:
+      en_us: &tips |
+        # First start
+
+        The controller takes 2–4 minutes to start the first time (it creates its database); until then the page may not answer.
+
+        # Setup wizard
+
+        On first open the controller shows its setup wizard: name the controller, choose your country and time zone, and **create the administrator account** (username and password of your choice). That account is then required to sign in; the wizard is not offered again. Signing in to a TP-Link ID / Omada Cloud is optional and can be skipped.
+
+        # Adopting devices
+
+        Your devices are not on this PCS's network, so they will not appear by themselves. Tell each one where the controller is (Layer 3 adoption), with the PCS's public IP or hostname:
+        - in the device's own web page: *System → Controller Settings → Controller Inform URL*, or
+        - with TP-Link's Omada Discovery Utility on a computer in the same network as the devices, or
+        - with DHCP option 138 on your router.
+
+        Then, in the controller, enable *Settings → System Settings → Device Management Access* with the same address, and adopt the devices from the *Devices* page. The device ports 29810–29817/TCP and 29810, 19810/UDP must be reachable from your devices' network.
+
+        # Firmware
+
+        The controller's firmware download port is not published (it is an HTTPS port, and only the management web UI goes through the box's router). Upgrade devices with their online upgrade instead of pushing a firmware file from the controller.
+
+        # Backups
+
+        Uninstalling keeps the controller's data. For a portable backup, use *Settings → Maintenance → Backup* (with *Auto Backup*) in the controller.
+
+x-compose-app:
+  schema_version: 2
+  version: "6.3.0.112"
+  # The management UI only speaks self-signed HTTPS on 8043.
+  routes:
+    - { service: tplinkomadacontroller, name: tplinkomadacontroller, upstream-port: 8043, upstream-scheme: https, insecure-upstream: true }
+  id: tplinkomadacontroller
+  title:
+    en_us: TP-Link Omada Controller
+  tagline:
+    en_us: Manage your TP-Link Omada access points, switches and gateways from one place
+  description:
+    en_us: *description
+  developer: TP-Link (image by mbentley)
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # Devices dial the published device ports from their own site: hidden on a box behind
+  # NAT or the tunnel.
+  requires: [public-ip]
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: *tips
+  folders:
+    - { path: /DATA/AppData/tplinkomadacontroller/data, user: 508, group: 508, mode: "0755" }
+    - { path: /DATA/AppData/tplinkomadacontroller/logs, user: 508, group: 508, mode: "0755" }

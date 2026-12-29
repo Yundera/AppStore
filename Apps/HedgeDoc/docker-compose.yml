@@ -1,0 +1,328 @@
+name: hedgedoc
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The login gate. HedgeDoc opens to anyone by default (anonymous notes, open
+  # e-mail sign-up), so the whole app sits behind AppShield: signing in to the box
+  # is signing in to HedgeDoc. Every request reaches it through hedgedoc-router.
+  hedgedoc:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: hedgedoc
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: hedgedoc
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "hedgedoc-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/hedgedoc/gate:/data
+    expose:
+      - "80"
+    depends_on:
+      - hedgedoc-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be reached by back-channel logout; on the app's own network to
+      # be reached by the router and to reach HedgeDoc.
+      - pcs
+      - hedgedoc-internal
+
+  hedgedoc-backend:
+    image: lscr.io/linuxserver/hedgedoc:1.12.3-ls218
+    container_name: hedgedoc-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and runs
+    # HedgeDoc itself as PUID:PGID (`abc`). It touches its own app folder only.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # No DB_HOST: the image then keeps its database in SQLite at
+      # /config/hedgedoc.sqlite, next to config.json and the uploads.
+      # The address HedgeDoc builds its links and checks its origins against:
+      # served over HTTPS on the standard port by the platform's proxy.
+      CMD_DOMAIN: "${APP_HOST:-hedgedoc-${APP_DOMAIN}}"
+      CMD_ALLOW_ORIGIN: "${APP_HOSTS:-hedgedoc-${APP_DOMAIN}}"
+      CMD_PROTOCOL_USESSL: "true"
+      CMD_URL_ADDPORT: "false"
+      # Signs HedgeDoc's session cookie. Without it HedgeDoc picks a random one on
+      # every start and signs everybody out of their HedgeDoc account.
+      CMD_SESSION_SECRET: "${HEDGEDOC_SESSION_SECRET:-}"
+    # Reached only through the gate: no route, no published port, not on `pcs`.
+    expose:
+      - "3000"
+    volumes:
+      # Everything HedgeDoc keeps: hedgedoc.sqlite (notes, accounts, revisions),
+      # config.json and uploads/ (pasted images).
+      - ${DATA_ROOT:-/DATA}/AppData/hedgedoc/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - hedgedoc-internal
+
+  # The app's router: the only routed service. It sends exactly one path,
+  # /icons/site.webmanifest (a static file), straight to HedgeDoc and everything
+  # else to the gate. Browsers fetch a <link rel="manifest"> without cookies, so
+  # behind the gate it was redirected to the SSO and blocked by the page's CSP:
+  # a console error on every page. Same pattern as Apps/ConvertX.
+  hedgedoc-router:
+    image: nginx:1.31.11-alpine
+    container_name: hedgedoc-router
+    restart: unless-stopped
+    depends_on:
+      - hedgedoc
+    expose:
+      - "80"
+    configs:
+      - source: hedgedoc-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - pcs
+      - hedgedoc-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the router, the gate and HedgeDoc.
+  hedgedoc-internal:
+    driver: bridge
+
+
+configs:
+  hedgedoc-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        # Pasted and dropped images: HedgeDoc enforces its own size limit.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+
+        proxy_http_version 1.1;
+        # Real-time editing keeps a websocket open (socket.io pings every few seconds).
+        proxy_read_timeout 300s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate hedgedoc:80;
+        set $$app hedgedoc-backend:3000;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The web app manifest, and nothing else, bypasses the gate. nginx matches
+        # the normalised path exactly (dot segments and %-escapes resolved), and
+        # the URI sent on is fixed, so no other path can ride this location.
+        location = /icons/site.webmanifest {
+          limit_except GET { deny all; }
+          proxy_pass http://$$app/icons/site.webmanifest;
+        }
+
+        # Every other path, including the gate's own /AppShield/ endpoints:
+        # through the SSO gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  main: hedgedoc-router
+  webui_port: 80
+  index: /
+  architectures:
+    - amd64
+    - arm64
+  category: Productivity
+  tags: ["notes", "markdown", "collaboration"]
+  developer: HedgeDoc
+  description:
+    en_us: |
+      HedgeDoc is a real-time, collaborative Markdown editor. Write notes, meeting
+      minutes, documentation or slides together: everyone with the link sees each
+      other's changes as they type, on a desktop, a tablet or a phone.
+
+      - Side-by-side editor and live preview, with syntax highlighting
+      - Diagrams (Mermaid, Graphviz, PlantUML-style sequence and flow charts), maths (MathJax) and code blocks
+      - Present a note as slides, or publish it as a read-only page
+      - Revision history, and paste or drag images straight into a note
+      - Export to Markdown, HTML or raw HTML
+
+      HedgeDoc sits behind your server's sign-in, so only people who can sign in to it
+      can open or edit notes. Notes, accounts and uploaded images stay on your server
+      under `/DATA/AppData/hedgedoc/`.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: Collaborative Markdown notes, in real time.
+  title:
+    en_us: HedgeDoc
+  store_app_id: hedgedoc
+  tips:
+    before_install:
+      en_us: |
+        **Signing in**
+
+        Open HedgeDoc from its tile. On a server with single sign-on you are already
+        signed in; otherwise use the app password from the tile menu → Credentials.
+
+        **Your first note**
+
+        Click **New note** and start typing Markdown. Share the note's address with
+        anyone who can sign in to this server to edit it together. Notes you create
+        without a HedgeDoc account are listed in **History**, kept by your browser.
+
+        **HedgeDoc accounts (optional)**
+
+        To keep your history and own notes across devices, use HedgeDoc's **Sign in**
+        → **Register** with an e-mail address and a password. Only people who got past
+        the server's sign-in can reach that form.
+
+        ❓ Questions? Contact us at help@yundera.com
+
+x-compose-app:
+  schema_version: 2
+  version: "1.12.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: hedgedoc-router, name: hedgedoc, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: hedgedoc
+  title:
+    en_us: HedgeDoc
+  tagline:
+    en_us: Collaborative Markdown notes, in real time.
+  description:
+    en_us: |
+      HedgeDoc is a real-time, collaborative Markdown editor. Write notes, meeting
+      minutes, documentation or slides together: everyone with the link sees each
+      other's changes as they type, on a desktop, a tablet or a phone.
+
+      - Side-by-side editor and live preview, with syntax highlighting
+      - Diagrams (Mermaid, Graphviz, PlantUML-style sequence and flow charts), maths (MathJax) and code blocks
+      - Present a note as slides, or publish it as a read-only page
+      - Revision history, and paste or drag images straight into a note
+      - Export to Markdown, HTML or raw HTML
+
+      HedgeDoc sits behind your server's sign-in, so only people who can sign in to it
+      can open or edit notes. Notes, accounts and uploaded images stay on your server
+      under `/DATA/AppData/hedgedoc/`.
+  developer: HedgeDoc
+  category: Productivity
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Signing in**
+
+      Open HedgeDoc from its tile. On a server with single sign-on you are already
+      signed in; otherwise use the app password from the tile menu → Credentials.
+
+      **Your first note**
+
+      Click **New note** and start typing Markdown. Share the note's address with
+      anyone who can sign in to this server to edit it together. Notes you create
+      without a HedgeDoc account are listed in **History**, kept by your browser.
+
+      **HedgeDoc accounts (optional)**
+
+      To keep your history and own notes across devices, use HedgeDoc's **Sign in**
+      → **Register** with an e-mail address and a password. Only people who got past
+      the server's sign-in can reach that form.
+
+      ❓ Questions? Contact us at help@yundera.com
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # HedgeDoc's session-cookie key; its own, never a login password.
+    HEDGEDOC_SESSION_SECRET: alnum:48
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # Created and owned before every `up`, so Docker never creates a root-owned
+  # bind source. The gate runs as nobody (65534).
+  folders:
+    - path: /DATA/AppData/hedgedoc/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/hedgedoc/gate
+      user: "65534"
+      group: "65534"

@@ -1,0 +1,150 @@
+name: requestrr
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  requestrr:
+    image: lscr.io/linuxserver/requestrr:V2.1.2-ls44
+    container_name: requestrr
+    restart: unless-stopped
+    # LinuxServer image: it starts as root, then drops Requestrr to PUID:PGID
+    # (the box user) and owns /config to that user. It touches only its app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - 4545
+    volumes:
+      # settings.json: the login, the chat client (Discord bot token, channels)
+      # and every connection to Sonarr, Radarr, Ombi or Overseerr.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # The route's service. Requestrr calls Sonarr, Radarr, Ombi or Overseerr
+      # installed on the same box by container name (sonarr:8989), as the tips say.
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "requests", "discord", "chatbot", "sonarr", "radarr"]
+  developer: thomst08
+  description:
+    en_us: &desc_en Requestrr is a Discord chatbot that lets the people on your Discord server request movies and TV shows by chat. They search with a slash command, pick a result, and Requestrr sends the request to Sonarr and Radarr, or to Ombi or Overseerr, and tells them when it is available. You set it up from its web portal, which is protected by its own login (the administrator account is created at install); the bot itself needs a Discord application (bot token) that you create in the Discord developer portal.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: &tagline_en Request movies and TV shows from a Discord chatbot
+  title:
+    en_us: Requestrr
+  store_app_id: requestrr
+  main: requestrr
+  webui_port: 4545
+  tips:
+    before_install:
+      en_us: &tips_en |
+        **Sign-in:** Requestrr has its own login. Sign in as `admin` with the password Maison shows on first open (also in the tile menu under **Credentials**). The account is created for you at install, so nobody else can claim the portal first, and Requestrr refuses any further registration. You can change the password in Requestrr under **Account** (the Credentials dialog keeps showing the initial one).
+
+        **Setup:**
+        1. In the [Discord developer portal](https://discord.com/developers/applications), create an application with a bot, copy its **Bot Token** and **Application ID**, and invite the bot to your server.
+        2. In Requestrr, under **Chat clients**, paste the application ID and bot token and choose **Save Changes**.
+        3. Under **Movies** and **TV Shows**, connect Radarr and Sonarr (from this store: hostname `radarr` port `7878`, hostname `sonarr` port `8989`, with their API keys), or Ombi / Overseerr.
+
+        📂 Requestrr keeps its settings in `/DATA/AppData/requestrr/config/`.
+
+x-compose-app:
+  schema_version: 2
+  version: "2.1.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: requestrr, name: requestrr, upstream-port: 4545 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: requestrr
+  title:
+    en_us: Requestrr
+  tagline:
+    en_us: *tagline_en
+  description:
+    en_us: *desc_en
+  developer: thomst08
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips_en
+  # The bot answers on Discord: without a Discord application the portal works
+  # but nobody can make a request.
+  accounts:
+    - provider: Discord
+      url: https://discord.com/developers/applications
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${REQUESTRR_ADMIN_PASSWORD}
+      note:
+        en_us: The Requestrr portal administrator created at install. Change the password in Requestrr under Account.
+  secrets:
+    # The administrator's initial password (see the step below).
+    REQUESTRR_ADMIN_PASSWORD: alnum:24
+  # Created and chowned to $PUID:$PGID before every `up`, so the bind mount does
+  # not start as a root-owned directory Compose made. Recursive, so a restored
+  # archive is reclaimed too.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+      recursive: true
+  steps:
+    # Requestrr opens on a "create account" page whose first visitor becomes the
+    # only administrator. This step makes that call itself, through the same HTTP
+    # endpoint the page uses (POST /api/auth/register), so the first visit lands
+    # on Requestrr's login with the account shown in Credentials and nobody can
+    # claim a fresh install before its owner does. Guarded on the data: Requestrr
+    # reports whether an account exists (GET /api/auth/registration, read from
+    # /config/settings.json), and once it does, the step does nothing.
+    - name: create-admin
+      at: started
+      run: always
+      script: |
+        api=http://127.0.0.1:4545/api/auth
+        state=
+        for i in $(seq 60); do
+          if state=$(compose exec requestrr curl -fsS "$api/registration"); then break; fi
+          state=
+          sleep 5
+        done
+        [ -n "$state" ] || { echo "Requestrr did not answer on $api/registration" >&2; exit 1; }
+        if printf '%s' "$state" | grep -q '"hasRegistered":true'; then
+          exit 0
+        fi
+        res=$(compose exec -e REQUESTRR_ADMIN_PASSWORD requestrr sh -c '
+          printf "{\"Username\":\"admin\",\"Password\":\"%s\",\"PasswordConfirmation\":\"%s\"}" "$REQUESTRR_ADMIN_PASSWORD" "$REQUESTRR_ADMIN_PASSWORD" |
+            curl -sS -H "content-type: application/json" --data-binary @- http://127.0.0.1:4545/api/auth/register
+        ')
+        printf '%s' "$res" | grep -q '"token"' || { echo "Requestrr refused the administrator: $res" >&2; exit 1; }

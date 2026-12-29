@@ -1,0 +1,289 @@
+name: syncin
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  syncin:
+    # Sync-in's own release image (Node.js server + web UI on 8080); 2.7.0 is a
+    # multi-arch index (amd64 + arm64). No `user:`: the entrypoint starts as root,
+    # chowns /app/data to PUID:PGID (the image's own 8888:8888) and runs the
+    # server as that user through su-exec. It touches only its own app folder.
+    # PUID/PGID are left at the image's 8888 on purpose: the server also writes
+    # its OCR language cache inside the image, which belongs to 8888.
+    image: syncin/server:2.7.0
+    container_name: syncin
+    restart: unless-stopped
+    networks:
+      - syncin-internal
+      - pcs                   # the route's service, and the PCS SMTP relay `smtp`
+    expose:
+      - "8080"
+    environment:
+      TZ: $TZ
+      # First start only (the image's startup script runs it once per container,
+      # after the migrations and before the server listens): create the
+      # administrator `admin` with the generated password. This is Sync-in's
+      # documented INIT_ADMIN mechanism. Its script skips an account whose login
+      # already exists, so a restart, an update or a restored backup keeps the
+      # existing administrator and its password. The well-known fallback
+      # (sync-in / sync-in) is used only when no password over 3 characters is
+      # given; the generated one is 24, so it never exists here.
+      INIT_ADMIN: "true"
+      INIT_ADMIN_LOGIN: admin
+      INIT_ADMIN_PASSWORD: $SYNCIN_ADMIN_PASSWORD
+      # Every other setting is a SYNCIN_<SECTION>_<KEY> override of Sync-in's
+      # environment.yaml (documented), so no config file is shipped. The entrypoint
+      # sets applications.files.dataPath to /app/data itself.
+      # The address used in notification links and share links.
+      SYNCIN_SERVER_PUBLICURL: ${APP_URL:-https://syncin-${APP_DOMAIN}}
+      SYNCIN_MYSQL_URL: mysql://syncin:${SYNCIN_DB_PASSWORD}@syncin-db:3306/sync_in
+      # Token and cookie signing keys (access and refresh), and the key that
+      # encrypts MFA secrets at rest. Never change the last one once MFA is in use.
+      SYNCIN_AUTH_TOKEN_ACCESS_SECRET: $SYNCIN_ACCESS_SECRET
+      SYNCIN_AUTH_TOKEN_REFRESH_SECRET: $SYNCIN_REFRESH_SECRET
+      SYNCIN_AUTH_ENCRYPTIONKEY: $SYNCIN_ENCRYPTION_KEY
+      # Email - delivered via the PCS-bundled SMTP relay (no auth, port 587). The
+      # relay offers STARTTLS with a self-signed certificate, which Nodemailer
+      # upgrades to on its own (secure stays false) once it accepts that cert.
+      # Used for share and comment notifications; signing in never depends on it.
+      SYNCIN_MAIL_HOST: smtp
+      SYNCIN_MAIL_PORT: "587"
+      SYNCIN_MAIL_SECURE: "false"
+      SYNCIN_MAIL_REJECTUNAUTHORIZED: "false"
+      SYNCIN_MAIL_SENDER: Sync-in <syncin@${APP_DOMAIN}>
+    volumes:
+      # All the files: personal spaces (users/), shared spaces (spaces/), public
+      # links, and each user's avatar and temporary uploads. Users, shares,
+      # permissions and the search index are in the database.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data
+    depends_on:
+      syncin-db:
+        condition: service_healthy
+    healthcheck:
+      # The image's own check: /healthz/ready answers 200 once the server is up
+      # and its database is reachable.
+      test: ["CMD", "node", "server/infrastructure/availability/scripts/check-health.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          # Node server, plus full-text indexing with OCR of PDFs (tesseract).
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+
+  syncin-db:
+    # MariaDB 11.8 (LTS), the line Sync-in's own compose uses (`mariadb:11`, the
+    # same digest as 11.8.10 today); multi-arch (amd64 + arm64). No `user:`: the
+    # entrypoint starts as root, owns its data directory and runs the server as
+    # `mysql`. It touches only its own app folder.
+    image: mariadb:11.8.10
+    container_name: syncin-db
+    restart: unless-stopped
+    networks:
+      - syncin-internal
+    # Sync-in's documented server options. The event scheduler runs the cache's
+    # expiry job (Sync-in only needs the EVENT privilege on its own database, which
+    # MARIADB_USER has, so it does not need root).
+    command:
+      - --event-scheduler=ON
+      - --innodb_ft_cache_size=16000000
+      - --max-allowed-packet=1G
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_uca1400_ai_ci
+    environment:
+      MARIADB_ROOT_PASSWORD: $SYNCIN_DB_ROOT_PASSWORD
+      MARIADB_DATABASE: sync_in
+      MARIADB_USER: syncin
+      MARIADB_PASSWORD: $SYNCIN_DB_PASSWORD
+      # Runs mariadb-upgrade on its own when a later store version moves to a
+      # newer MariaDB.
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  syncin-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "2.7.0"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: syncin, name: syncin, upstream-port: 8080 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: syncin
+  title: &title
+    en_us: Sync-in
+  tagline: &tagline
+    en_us: Your own file storage, sharing and collaboration platform
+    ko_kr: 나만의 파일 저장·공유·협업 플랫폼
+    fr_fr: Votre propre plateforme de stockage, de partage et de collaboration de fichiers
+  description: &description
+    en_us: |
+      **Store, share and work on files together, on your own server**
+
+      Sync-in is a free, open-source platform for storing, sharing and collaborating on files, developed in France. Every user gets a personal space, teams work in shared spaces with their own members and permissions, and anything can be shared with other users or through a public link, without handing your files to a commercial cloud.
+
+      **What you can do:**
+      - Upload, organize, preview and download files and folders from the browser
+      - Create shared spaces for a team, with per-member rights, and anchor existing folders into them
+      - Share files with other users or guests, or through public links with a password and an expiry date
+      - Comment on files, follow recent activity and get notified of shares and comments
+      - Find files by name or by content: full-text search, with OCR for PDFs
+      - Keep deleted files in a trash, lock files while you edit them
+      - Sync folders with the Sync-in desktop app, or mount your files over WebDAV
+      - Protect accounts with two-factor authentication (TOTP) and app passwords
+
+      **Ready to use:** Sync-in is private as shipped: sign in as `admin` with the password shown when you open the app. There is no self-registration. Everything is stored in the app's own folder.
+    ko_kr: |
+      **내 서버에서 파일을 저장하고, 공유하고, 함께 작업하기**
+
+      Sync-in은 파일 저장, 공유, 협업을 위한 무료 오픈소스 플랫폼으로 프랑스에서 개발됩니다. 사용자마다 개인 공간이 있고, 팀은 멤버와 권한을 따로 갖춘 공유 공간에서 함께 일하며, 무엇이든 다른 사용자나 공개 링크로 공유할 수 있어 파일을 상업 클라우드에 맡기지 않아도 됩니다.
+
+      **할 수 있는 것:**
+      - 브라우저에서 파일과 폴더 업로드, 정리, 미리보기, 다운로드
+      - 팀을 위한 공유 공간을 만들고 멤버별 권한 설정, 기존 폴더를 공간에 연결(앵커)
+      - 다른 사용자나 게스트에게 공유하거나, 비밀번호와 만료일이 있는 공개 링크로 공유
+      - 파일에 댓글 달기, 최근 활동 확인, 공유와 댓글 알림 받기
+      - 이름이나 내용으로 파일 찾기: 전체 텍스트 검색, PDF는 OCR 지원
+      - 삭제한 파일은 휴지통에 보관, 편집하는 동안 파일 잠금
+      - Sync-in 데스크톱 앱으로 폴더 동기화, 또는 WebDAV로 파일 연결
+      - 2단계 인증(TOTP)과 앱 비밀번호로 계정 보호
+
+      **바로 사용 가능:** Sync-in은 기본적으로 비공개입니다. 앱을 열 때 표시되는 비밀번호로 `admin` 계정에 로그인하세요. 자체 회원가입은 없습니다. 모든 데이터는 앱 전용 폴더에 저장됩니다.
+    fr_fr: |
+      **Stocker, partager et travailler ensemble sur vos fichiers, sur votre propre serveur**
+
+      Sync-in est une plateforme libre et gratuite de stockage, de partage et de collaboration de fichiers, developpee en France. Chaque utilisateur a son espace personnel, les equipes travaillent dans des espaces partages avec leurs propres membres et droits, et tout peut etre partage avec d'autres utilisateurs ou par un lien public, sans confier vos fichiers a un cloud commercial.
+
+      **Ce que vous pouvez faire:**
+      - Envoyer, organiser, previsualiser et telecharger fichiers et dossiers depuis le navigateur
+      - Creer des espaces partages pour une equipe, avec des droits par membre, et y ancrer des dossiers existants
+      - Partager des fichiers avec d'autres utilisateurs ou des invites, ou par lien public avec mot de passe et date d'expiration
+      - Commenter les fichiers, suivre l'activite recente et etre notifie des partages et commentaires
+      - Retrouver un fichier par son nom ou son contenu : recherche plein texte, avec OCR pour les PDF
+      - Garder les fichiers supprimes dans une corbeille, verrouiller un fichier pendant son edition
+      - Synchroniser des dossiers avec l'application de bureau Sync-in, ou monter vos fichiers en WebDAV
+      - Proteger les comptes par double authentification (TOTP) et mots de passe d'application
+
+      **Pret a l'emploi:** Sync-in est prive par defaut : connectez-vous en `admin` avec le mot de passe affiche a l'ouverture de l'application. Il n'y a pas d'inscription libre. Tout est stocke dans le dossier de l'application.
+  developer: Sync-in
+  category: Cloud
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures: &architectures
+    - amd64
+    - arm64
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app and sign in as `admin` with the password Maison shows (also in the tile menu under **Credentials**). Sync-in's well-known default login is never created on this server.
+
+      **Your email address:** the administrator starts with the placeholder address `admin@sync-in.com`. Set your real address under **Administration > Users** (edit `admin`), so share and comment notifications reach you.
+
+      **Private by default:** visitors who are not signed in only see the login page, and there is no self-registration. To work with someone, create an account for them under **Administration > Users** (or a guest account under your avatar > **Guests**), then share files or a space with them.
+
+      **First steps:** open **Personal**, click **Upload** (or drop files on the page). Right-click a file and choose **Share > New share link** to get a public link, with an optional password and expiry date. Shared team folders live under **Spaces**.
+
+      **Email** goes through the server's built-in SMTP relay; nothing you need to sign in, upload or share depends on it.
+
+      **Your data:** files are stored in `/DATA/AppData/syncin/data` and the database in `/DATA/AppData/syncin/db`.
+    ko_kr: |
+      **로그인:** 앱을 열고 Maison이 보여주는 비밀번호로 `admin` 계정에 로그인하세요 (타일 메뉴의 **Credentials**에서도 확인 가능). 널리 알려진 Sync-in 기본 로그인은 이 서버에서 만들어지지 않습니다.
+
+      **이메일 주소:** 관리자 계정은 임시 주소 `admin@sync-in.com`으로 시작합니다. 공유·댓글 알림을 받으려면 **Administration > Users**에서 `admin`을 편집해 실제 주소로 바꾸세요.
+
+      **기본은 비공개:** 로그인하지 않은 방문자는 로그인 페이지만 보며, 자체 회원가입은 없습니다. 다른 사람과 함께 쓰려면 **Administration > Users**에서 계정을 만들거나 (게스트는 아바타 > **Guests**), 파일이나 공간을 공유하세요.
+
+      **첫 사용:** **Personal**을 열고 **Upload**를 누르세요 (파일을 화면에 끌어다 놓아도 됩니다). 파일을 오른쪽 클릭해 **Share > New share link**를 고르면 공개 링크가 만들어지고, 비밀번호와 만료일도 설정할 수 있습니다. 팀 공유 폴더는 **Spaces**에 있습니다.
+
+      **이메일**은 서버 내장 SMTP 릴레이로 보냅니다. 로그인, 업로드, 공유는 이메일 없이도 됩니다.
+
+      **데이터 저장 위치:** 파일은 `/DATA/AppData/syncin/data`, 데이터베이스는 `/DATA/AppData/syncin/db`에 저장됩니다.
+    fr_fr: |
+      **Connexion:** ouvrez l'application et connectez-vous en `admin` avec le mot de passe affiche par Maison (aussi dans le menu de la tuile, sous **Credentials**). L'identifiant par defaut bien connu de Sync-in n'est jamais cree sur ce serveur.
+
+      **Votre adresse e-mail:** l'administrateur commence avec l'adresse provisoire `admin@sync-in.com`. Indiquez votre vraie adresse dans **Administration > Users** (modifier `admin`) pour recevoir les notifications de partage et de commentaire.
+
+      **Prive par defaut:** les visiteurs non connectes ne voient que la page de connexion, et il n'y a pas d'inscription libre. Pour travailler avec quelqu'un, creez-lui un compte sous **Administration > Users** (ou un compte invite sous votre avatar > **Guests**), puis partagez-lui des fichiers ou un espace.
+
+      **Premiers pas:** ouvrez **Personal**, cliquez sur **Upload** (ou deposez des fichiers sur la page). Un clic droit sur un fichier puis **Share > New share link** cree un lien public, avec mot de passe et date d'expiration en option. Les dossiers d'equipe sont sous **Spaces**.
+
+      **L'e-mail** passe par le relais SMTP integre du serveur ; rien de ce qu'il faut pour se connecter, envoyer ou partager des fichiers n'en depend.
+
+      **Vos donnees:** les fichiers sont stockes dans `/DATA/AppData/syncin/data` et la base de donnees dans `/DATA/AppData/syncin/db`.
+  secrets:
+    # The administrator's login.
+    SYNCIN_ADMIN_PASSWORD: password:24
+    # Token/cookie signing keys and the MFA encryption key: one per purpose.
+    SYNCIN_ACCESS_SECRET: hex:32
+    SYNCIN_REFRESH_SECRET: hex:32
+    SYNCIN_ENCRYPTION_KEY: hex:32
+    # Internal: only Sync-in talks to its database (alnum: it sits in a URL).
+    SYNCIN_DB_PASSWORD: alnum:32
+    SYNCIN_DB_ROOT_PASSWORD: alnum:32
+  credentials:
+    - label:
+        en_us: Administrator
+        ko_kr: 관리자
+        fr_fr: Administrateur
+      username: admin
+      password: ${SYNCIN_ADMIN_PASSWORD}
+      # No `change`: the password is read only when the account is created, and
+      # Sync-in has no command to reset it afterwards. The owner changes it in
+      # Sync-in itself.
+      note:
+        en_us: Sync-in's administrator. If you change the password inside Sync-in (avatar > Account), this one stops working.
+        ko_kr: Sync-in 관리자입니다. Sync-in 안에서 (아바타 > Account) 비밀번호를 바꾸면 이 비밀번호는 더 이상 통하지 않습니다.
+        fr_fr: L'administrateur de Sync-in. Si vous changez le mot de passe dans Sync-in (avatar > Account), celui-ci ne fonctionne plus.
+  # Created with the owner the entrypoint gives it anyway (the image's 8888), so
+  # the first start does not begin with a root-owned directory to re-own.
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: "8888"
+      group: "8888"
+
+x-casaos:
+  store_app_id: syncin
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: Sync-in
+  category: Cloud
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: syncin
+  webui_port: 8080
+  index: /

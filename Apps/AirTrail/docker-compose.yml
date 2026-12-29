@@ -1,0 +1,186 @@
+name: airtrail
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  airtrail:
+    image: johly/airtrail:v3.15.1
+    container_name: airtrail
+    restart: unless-stopped
+    # No `user:`: the image's entrypoint starts as root only to hand the uploads
+    # folder to PUID:PGID, then drops to that user before running anything else.
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-UTC}
+      DB_URL: postgres://airtrail:${AIRTRAIL_DB_PASSWORD}@airtrail-db:5432/airtrail
+      UPLOAD_LOCATION: /app/uploads
+      # ORIGIN is left unset on purpose: the entrypoint makes AirTrail read its
+      # address from X-Forwarded-Proto / X-Forwarded-Host, so it answers on every
+      # address the box serves it at. A fixed ORIGIN would refuse logins on the others.
+      # Login rate limits are keyed on the client address: the last
+      # X-Forwarded-For entry, the one the platform proxy appended.
+      ADDRESS_HEADER: X-Forwarded-For
+      XFF_DEPTH: "1"
+    volumes:
+      # Uploaded airline icons and user avatars.
+      - ${DATA_ROOT:-/DATA}/AppData/airtrail/uploads:/app/uploads
+    expose:
+      - 3000
+    # The image checks itself only every 5 minutes, which keeps the tile on
+    # "starting" that long after install. Same probe, checked more often.
+    healthcheck:
+      test: ["CMD", "airtrail-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      airtrail-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    # Interactive web front end.
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On `pcs` for the route; on the app's own network to reach its database.
+      - pcs
+      - airtrail-internal
+
+  airtrail-db:
+    image: postgres:18.7-alpine
+    container_name: airtrail-db
+    restart: unless-stopped
+    stop_grace_period: 1m
+    environment:
+      POSTGRES_DB: airtrail
+      POSTGRES_USER: airtrail
+      POSTGRES_PASSWORD: ${AIRTRAIL_DB_PASSWORD}
+    volumes:
+      # Postgres 18 keeps its cluster in /var/lib/postgresql/18/docker.
+      - ${DATA_ROOT:-/DATA}/AppData/airtrail/db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airtrail -d airtrail"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    # The database behind an interactive app.
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # App-private only: reached solely by airtrail.
+      - airtrail-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  airtrail-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: airtrail
+  webui_port: 3000
+  category: Utilities
+  tags: ["travel", "flights", "maps", "productivity"]
+  developer: Johan Ohly
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  store_app_id: airtrail
+  title:
+    en_us: AirTrail
+  tagline:
+    en_us: A modern, open-source personal flight tracking system
+  description:
+    en_us: |
+      AirTrail keeps a record of every flight you take and shows them on an interactive world map.
+
+      **Features:**
+
+      - **World map** - all your flights drawn as routes between airports
+      - **Flight history** - every flight in one searchable list, with seats, aircraft and airlines
+      - **Statistics** - distance flown, time in the air, most visited airports and countries
+      - **Multiple users** - each with their own flights, roles and sharing between them
+      - **Import** - from MyFlightRadar24, App in the Air, JetLog and more
+      - **Share** - publish a read-only page of your flights
+
+      Flights, users and settings are stored in the app's own PostgreSQL database; uploaded airline icons and avatars are kept in the app folder.
+  tips:
+    before_install:
+      en_us: |
+        **First visit:** AirTrail opens on its setup page. Create the owner account there - it is
+        the administrator. Once it exists, the setup page is closed and everyone lands on the
+        login: there is no public sign-up, and further users are added by the owner under
+        **Settings > Users**.
+        -----------------------------
+        **Getting started:** use **Add flight** in the toolbar at the bottom of the page, or
+        import your history under **Settings > Import**.
+x-compose-app:
+  schema_version: 2
+  version: "3.15.1"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: airtrail, name: airtrail, upstream-port: 3000 }
+  id: airtrail
+  title:
+    en_us: AirTrail
+  tagline:
+    en_us: A modern, open-source personal flight tracking system
+  description:
+    en_us: |
+      AirTrail keeps a record of every flight you take and shows them on an interactive world map.
+
+      **Features:**
+
+      - **World map** - all your flights drawn as routes between airports
+      - **Flight history** - every flight in one searchable list, with seats, aircraft and airlines
+      - **Statistics** - distance flown, time in the air, most visited airports and countries
+      - **Multiple users** - each with their own flights, roles and sharing between them
+      - **Import** - from MyFlightRadar24, App in the Air, JetLog and more
+      - **Share** - publish a read-only page of your flights
+
+      Flights, users and settings are stored in the app's own PostgreSQL database; uploaded airline icons and avatars are kept in the app folder.
+  developer: Johan Ohly
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **First visit:** AirTrail opens on its setup page. Create the owner account there - it is
+      the administrator. Once it exists, the setup page is closed and everyone lands on the
+      login: there is no public sign-up, and further users are added by the owner under
+      **Settings > Users**.
+      -----------------------------
+      **Getting started:** use **Add flight** in the toolbar at the bottom of the page, or
+      import your history under **Settings > Import**.
+  secrets:
+    # Between AirTrail and its own database only.
+    AIRTRAIL_DB_PASSWORD: alnum:32
+  # Created and chowned before every `up`. The database folder is not listed:
+  # the postgres image starts as root and hands it to its own user.
+  folders:
+    # Owned by PUID:PGID, the user AirTrail drops to.
+    - /DATA/AppData/$AppID/uploads

@@ -30,6 +30,7 @@ This app deviates from the default AppStore requirements in two ways:
 
 ## Data protection
 
-- All persistent state is mapped under `/DATA/AppData/$AppID/` (`backups`, `logs`, `servers`, `config`, `import`), so user worlds, server configs, and backups survive uninstall and reinstall.
+- All persistent state is mapped under `/DATA/AppData/$AppID/` (`backups`, `logs`, `servers`, `config`, `import`, and `login-images`, `embed-images`, `logos` for the images uploaded in Panel Settings), so user worlds, server configs, backups, and panel images survive uninstall and reinstall.
 - The app's data directories are declared under `x-compose-app.folders` and are created and owned as `$PUID:$PGID` by Maison before every `up`, so the user can manage or remove them from the Files app.
 - First-run credential seeding is guarded on `$APP_DIR/config/credits.json` in the `seed-config` step, so reinstalling over existing data never overwrites an existing admin account or configuration. It is keyed on a config file rather than on `once` deliberately: the `once` marker lives with the compose, which an uninstall-keep-data removes, so `once` would re-run on reinstall and reset a password the user had changed.
+- The `keep-uploaded-images` step runs once: on a box installed before the image folders were mapped, it copies those uploads out of the old container before the update replaces it. It writes only to the app's own folders, as `$PUID:$PGID`.

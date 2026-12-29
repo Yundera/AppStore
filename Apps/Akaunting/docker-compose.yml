@@ -1,0 +1,324 @@
+name: akaunting
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  akaunting:
+    image: akaunting/akaunting:3.3.3
+    container_name: akaunting
+    restart: unless-stopped
+    # Official image (PHP + Apache). Its entrypoint runs as root, chowns the app tree
+    # to www-data and starts Apache, which serves as www-data. It touches only its own
+    # app folder. The start script below (configs.akaunting-start) wraps it.
+    entrypoint: ["bash", "/usr/local/bin/akaunting-start"]
+    environment:
+      # Laravel's encryption key (sessions, encrypted settings). Fixed here so it
+      # survives container recreation: the .env the installer writes is not persisted.
+      APP_KEY: "${AKAUNTING_APP_KEY}"
+      APP_URL: "${APP_URL:-https://akaunting-${APP_DOMAIN}}"
+      # Akaunting answers only on the host of APP_URL (Laravel's TrustHosts, a 404
+      # anywhere else); configs.akaunting-apache serves the box's other addresses as it.
+      APP_HOST: "${APP_HOST:-akaunting-${APP_DOMAIN}}"
+      APP_LOCALE: en-US
+      APP_DEBUG: "false"
+      FIREWALL_ENABLED: "true"
+      MODEL_CACHE_ENABLED: "true"
+      DB_CONNECTION: mysql
+      DB_HOST: akaunting-db
+      DB_PORT: "3306"
+      DB_DATABASE: akaunting
+      DB_NAME: akaunting
+      DB_USERNAME: akaunting
+      DB_PASSWORD: "${AKAUNTING_DB_PASSWORD}"
+      DB_PREFIX: ak_
+      # Read by the first-boot install (Akaunting's `php artisan install`) only.
+      LOCALE: en-US
+      COMPANY_NAME: My Company
+      COMPANY_EMAIL: admin@akaunting.local
+      ADMIN_EMAIL: admin@akaunting.local
+      ADMIN_PASSWORD: "${AKAUNTING_ADMIN_PASSWORD}"
+    expose:
+      - 80
+    volumes:
+      # storage/app: uploaded attachments and logos, and the add-on modules installed
+      # from Akaunting's App Store (see the start script). Accounting records are in
+      # the database.
+      - ${DATA_ROOT:-/DATA}/AppData/akaunting/storage:/var/www/html/storage/app
+    configs:
+      - source: akaunting-start
+        target: /usr/local/bin/akaunting-start
+        mode: 0755
+      - source: akaunting-apache
+        target: /etc/apache2/conf-enabled/zz-akaunting.conf
+    depends_on:
+      akaunting-db:
+        condition: service_healthy
+    healthcheck:
+      # Apache starts only after the install (first boot) or upgrade has finished,
+      # so "healthy" means the login page is ready.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1/auth/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+      - akaunting-internal
+
+  akaunting-db:
+    image: mariadb:11.8.10
+    container_name: akaunting-db
+    restart: unless-stopped
+    # Official image: starts as root, owns its data directory and runs mysqld as mysql.
+    environment:
+      MARIADB_ROOT_PASSWORD: "${AKAUNTING_DB_ROOT_PASSWORD}"
+      MARIADB_DATABASE: akaunting
+      MARIADB_USER: akaunting
+      MARIADB_PASSWORD: "${AKAUNTING_DB_PASSWORD}"
+      MARIADB_AUTO_UPGRADE: "1"
+      MARIADB_DISABLE_UPGRADE_BACKUP: "1"
+    volumes:
+      # The MariaDB data directory: companies, users, invoices, bills, transactions, settings.
+      - ${DATA_ROOT:-/DATA}/AppData/akaunting/db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+    networks:
+      # App-private: only Akaunting talks to its database.
+      - akaunting-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  akaunting-internal:
+    driver: bridge
+
+configs:
+  akaunting-apache:
+    # Akaunting trusts the proxy's X-Forwarded-* headers but answers only on the host
+    # of APP_URL (Laravel's TrustHosts: a 404 on any other), and has no setting to list
+    # more. Every request is answered as the app's primary address (APP_HOST), so the
+    # box's other addresses (dash form, IP zone) redirect there instead of failing.
+    content: |
+      <IfModule !headers_module>
+        LoadModule headers_module /usr/lib/apache2/modules/mod_headers.so
+      </IfModule>
+      RequestHeader set Host "$${APP_HOST}"
+      RequestHeader set X-Forwarded-Host "$${APP_HOST}"
+  akaunting-start:
+    # Runs before the image's own entrypoint on every start. Guarded on the data:
+    # the install runs only while the database holds no company, so a reinstall or a
+    # restored archive keeps its data and a changed admin password is never touched.
+    # `$$` is compose's escape for `$`.
+    content: |
+      #!/bin/bash
+      set -euo pipefail
+      cd /var/www/html
+
+      store=storage/app
+      mkdir -p "$$store/uploads" "$$store/public" "$$store/temp" "$$store/modules"
+
+      # Add-on modules are installed into ./modules, which is outside the bind mount.
+      # Keep them in storage/app/modules instead: refresh the bundled ones from the
+      # image, then point ./modules at the persistent copy.
+      if [ ! -L modules ]; then
+        cp -a modules/. "$$store/modules/"
+        rm -rf modules
+        ln -s "$$store/modules" modules
+      fi
+
+      version="$$(php -r '$$v = require "config/version.php"; echo "{$$v["major"]}.{$$v["minor"]}.{$$v["patch"]}";')"
+      company="$$(php -r '
+        $$db = new PDO("mysql:host=" . getenv("DB_HOST") . ";port=" . getenv("DB_PORT") . ";dbname=" . getenv("DB_DATABASE"),
+          getenv("DB_USERNAME"), getenv("DB_PASSWORD"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT]);
+        $$q = $$db->query("SELECT MIN(id) FROM " . getenv("DB_PREFIX") . "companies");
+        echo $$q ? $$q->fetchColumn() : "";')"
+
+      if [ -z "$$company" ]; then
+        echo "[akaunting-start] empty database: running the installer"
+        php artisan install --no-interaction \
+          --db-host="$$DB_HOST" --db-port="$$DB_PORT" --db-name="$$DB_DATABASE" \
+          --db-username="$$DB_USERNAME" --db-password="$$DB_PASSWORD" --db-prefix="$$DB_PREFIX" \
+          --company-name="$$COMPANY_NAME" --company-email="$$COMPANY_EMAIL" \
+          --admin-email="$$ADMIN_EMAIL" --admin-password="$$ADMIN_PASSWORD" --locale="$$LOCALE"
+      else
+        # A newer image over existing data: run Akaunting's own post-update tasks.
+        previous="$$(cat "$$store/.akaunting-version" 2>/dev/null || echo "$$version")"
+        if [ "$$previous" != "$$version" ]; then
+          echo "[akaunting-start] updating data from $$previous to $$version"
+          APP_INSTALLED=true php artisan update:finish core "$$company" "$$version" "$$previous" --no-interaction
+          APP_INSTALLED=true php artisan migrate --force --no-interaction
+        fi
+      fi
+      echo "$$version" > "$$store/.akaunting-version"
+
+      export APP_INSTALLED=true
+      exec /usr/local/bin/akaunting.sh --start
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: akaunting
+  webui_port: 80
+  category: Finance
+  tags: ["accounting", "invoicing", "finance", "business"]
+  developer: Akaunting Inc.
+  store_app_id: akaunting
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  title:
+    en_us: Akaunting
+  tagline:
+    en_us: An intuitive accounting solution for small businesses and freelancers
+  description:
+    en_us: |
+      **Online accounting for small businesses and freelancers**
+
+      Akaunting manages your money: send invoices, record bills and expenses, track
+      payments and bank accounts, and see where your business stands at a glance.
+
+      **Key features:**
+      - Invoices, bills and recurring documents, with a client portal
+      - Income, expenses, transfers, bank accounts and reconciliation
+      - Customers, vendors and items, with taxes and discounts
+      - Multiple currencies and multiple companies
+      - Profit & loss, income, expense and tax reports
+      - Roles, permissions and invitations for your team
+
+      **Needs an akaunting.com account:** Akaunting only lets you create invoices, bills,
+      customers, vendors and users once you have entered the API key of an account on
+      akaunting.com (its first setup screen asks for it). The same account opens Akaunting's
+      own App Store, whose extra modules (payroll, inventory, payment gateways…) are mostly paid.
+
+      **Sign-in:** sign in with the administrator account Maison shows on first open
+      (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: |
+        **Sign-in:** Akaunting has its own login. Sign in with the email `admin@akaunting.local`
+        and the password Maison shows on first open (also in the tile menu under
+        **Credentials**). The account is created before the app first starts.
+
+        **akaunting.com API key:** until you enter one, Akaunting refuses to create invoices,
+        bills, customers, vendors or users ("You have not entered your API Key!"). Sign up at
+        akaunting.com, copy the API key from your akaunting.com dashboard, and paste it into the
+        first step of the setup wizard, or follow Akaunting's **Action Required** link later.
+
+        **First steps:** the wizard also asks for your company details, currencies and taxes.
+        Change the password under your profile (top-right menu → **Profile**); the Credentials
+        dialog keeps showing the initial password. There is no public sign-up: invite users
+        from **Settings → Users**.
+
+        **Email:** no mail server is configured. Set one under **Settings → Email** to send
+        invoices and invitations.
+
+x-compose-app:
+  schema_version: 2
+  version: "3.3.3"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: akaunting, name: akaunting, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: akaunting
+  title:
+    en_us: Akaunting
+  tagline:
+    en_us: An intuitive accounting solution for small businesses and freelancers
+  description:
+    en_us: |
+      **Online accounting for small businesses and freelancers**
+
+      Akaunting manages your money: send invoices, record bills and expenses, track
+      payments and bank accounts, and see where your business stands at a glance.
+
+      **Key features:**
+      - Invoices, bills and recurring documents, with a client portal
+      - Income, expenses, transfers, bank accounts and reconciliation
+      - Customers, vendors and items, with taxes and discounts
+      - Multiple currencies and multiple companies
+      - Profit & loss, income, expense and tax reports
+      - Roles, permissions and invitations for your team
+
+      **Needs an akaunting.com account:** Akaunting only lets you create invoices, bills,
+      customers, vendors and users once you have entered the API key of an account on
+      akaunting.com (its first setup screen asks for it). The same account opens Akaunting's
+      own App Store, whose extra modules (payroll, inventory, payment gateways…) are mostly paid.
+
+      **Sign-in:** sign in with the administrator account Maison shows on first open
+      (also in the tile menu under **Credentials**).
+  developer: Akaunting Inc.
+  category: Finance
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  # Akaunting is free to run; many add-on modules from its own App Store are paid.
+  cost: freemium
+  # Creating any document, contact or user needs the API key of an akaunting.com
+  # account, which the user enters in Akaunting's own setup wizard.
+  accounts:
+    - provider: akaunting.com
+      url: https://akaunting.com/
+  tips:
+    en_us: |
+      **Sign-in:** Akaunting has its own login. Sign in with the email `admin@akaunting.local`
+      and the password Maison shows on first open (also in the tile menu under
+      **Credentials**). The account is created before the app first starts.
+
+      **akaunting.com API key:** until you enter one, Akaunting refuses to create invoices,
+      bills, customers, vendors or users ("You have not entered your API Key!"). Sign up at
+      akaunting.com, copy the API key from your akaunting.com dashboard, and paste it into the
+      first step of the setup wizard, or follow Akaunting's **Action Required** link later.
+
+      **First steps:** the wizard also asks for your company details, currencies and taxes.
+      Change the password under your profile (top-right menu → **Profile**); the Credentials
+      dialog keeps showing the initial password. There is no public sign-up: invite users
+      from **Settings → Users**.
+
+      **Email:** no mail server is configured. Set one under **Settings → Email** to send
+      invoices and invitations.
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin@akaunting.local
+      password: ${AKAUNTING_ADMIN_PASSWORD}
+      note:
+        en_us: The initial Akaunting administrator (Akaunting signs in by email). Change the password under Profile in Akaunting.
+  secrets:
+    # The initial administrator's password (see configs.akaunting-start).
+    AKAUNTING_ADMIN_PASSWORD: alnum:24
+    # Laravel APP_KEY: a raw 32-character AES-256 key.
+    AKAUNTING_APP_KEY: alnum:32
+    # MariaDB: the app's own user, and root (used only inside the database container).
+    AKAUNTING_DB_PASSWORD: alnum:32
+    AKAUNTING_DB_ROOT_PASSWORD: alnum:32

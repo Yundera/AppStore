@@ -8,7 +8,7 @@ x-logging: &logging
 
 services:
   trilium:
-    image: triliumnext/trilium:v0.107.0
+    image: triliumnext/trilium:v0.108.1
     container_name: trilium
     restart: unless-stopped
     # Runs straight as the box user: the image's entrypoint skips its root-only
@@ -87,7 +87,7 @@ x-casaos:
         already have a server, then give it this app's address and the same password.
 x-compose-app:
   schema_version: 2
-  version: "0.107.0"
+  version: "0.108.1"
   # How the app is reached; the box's routing setting decides the rest.
   routes:
     - { service: trilium, name: trilium, upstream-port: 8080 }

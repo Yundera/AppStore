@@ -1,0 +1,176 @@
+name: proxy-gateway
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  proxy-gateway:
+    image: gogost/gost:3.3.3
+    container_name: proxy-gateway
+    hostname: proxy-gateway
+    # Stateless: the whole configuration is the environment below. No capability,
+    # no TUN device, no host network: it is an ordinary outbound TCP client.
+    user: "${PUID:-1000}:${PGID:-1000}"
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    restart: unless-stopped
+    # Without an upstream the gateway would forward straight out of the box's own
+    # (datacenter) IP, which is the opposite of what it is for. Until the user has
+    # filled in the setup form, idle instead and say what is missing.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$${UPSTREAM_PROXY}" ]; then
+          echo "proxy-gateway: no upstream proxy configured yet - idling."
+          echo "proxy-gateway: fill in the app's setup form (your provider's proxy URL), then restart the app."
+          trap 'exit 0' TERM INT
+          while :; do sleep 3600 & wait $$!; done
+        fi
+        echo "proxy-gateway: HTTP proxy on proxy-gateway:8080, SOCKS5 on proxy-gateway:1080, forwarding to $${UPSTREAM_PROXY##*@}"
+        exec gost \
+          -L "http://gateway:$${GATEWAY_PASSWORD}@:8080" \
+          -L "socks5://gateway:$${GATEWAY_PASSWORD}@:1080" \
+          -F "$${UPSTREAM_PROXY}"
+    healthcheck:
+      # Listening on both ports, or idling for setup.
+      test: ["CMD-SHELL", "[ -z \"$${UPSTREAM_PROXY}\" ] || (nc -z 127.0.0.1 8080 && nc -z 127.0.0.1 1080)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    environment:
+      TZ: $TZ
+      # gost probes $HOME/.gost for certificates it never needs here; / is not
+      # writable for the non-root user.
+      HOME: /tmp
+      # What the user brings (x-compose-app.inputs), asked for at install.
+      UPSTREAM_PROXY: ${UPSTREAM_PROXY:-}
+      # The gateway's own login, generated at install (x-compose-app.secrets).
+      GATEWAY_PASSWORD: ${PROXY_GATEWAY_PASSWORD}
+    # Reachable from the other apps on the box only: nothing is published.
+    expose:
+      - 8080
+      - 1080
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  id: proxy-gateway
+  version: "3.3.3"
+  title:
+    en_us: Proxy Gateway
+  tagline:
+    en_us: Send your apps' traffic through your own proxy provider, from one place
+  description:
+    en_us: "Proxy Gateway forwards the traffic of your other apps to an upstream proxy you rent from a provider, such as a static residential (ISP) or rotating residential proxy. You enter the provider's proxy URL once, at install; your apps (n8n, ChangeDetection, Playwright, Scrapy, …) then point at the gateway's own password-protected HTTP proxy (proxy-gateway:8080) or SOCKS5 proxy (proxy-gateway:1080) on the box's internal network, and the provider's login never has to be copied into each of them. It is a background service with no web interface, built on GOST. It needs no special permission and changes nothing in the box's network: only the apps you point at it use it. The proxy account is yours, under your provider's terms of use."
+  developer: go-gost
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  cost: paid
+  accounts:
+    - provider: Proxy provider (static residential / ISP, residential or datacenter proxies)
+      url: https://gost.run/en/
+  audience: technical
+  inputs:
+    - env: UPSTREAM_PROXY
+      label: { en_us: "Upstream proxy URL" }
+      description: { en_us: "Your provider's proxy as a URL: http://user:password@host:port or socks5://user:password@host:port. Percent-encode special characters in the username or password (@ as %40, : as %3A)." }
+      required: true
+      secret: true
+  # The gateway's own login, generated at install and kept forever.
+  secrets:
+    PROXY_GATEWAY_PASSWORD: password:24
+  credentials:
+    - label: { en_us: "Gateway proxy (http://proxy-gateway:8080, socks5://proxy-gateway:1080)" }
+      username: gateway
+      password: ${PROXY_GATEWAY_PASSWORD}
+      note: { en_us: "Point another app's proxy setting at host proxy-gateway, port 8080 (HTTP) or 1080 (SOCKS5), with this username and password." }
+      # gost reads the password from its environment on every start.
+      change:
+        apply: env
+  links:
+    - name: { en_us: GOST documentation }
+      url: https://gost.run/en/
+  tips:
+    en_us: |
+      **Setting up the upstream**
+
+      Enter your provider's proxy URL in the setup form at install (tile menu › **Set up…**
+      to change it later), e.g. `http://user:password@203.0.113.10:8000` or
+      `socks5://user:password@gate.example.com:7000`. Until it is set the gateway idles; the
+      **Logs** tab says which upstream it forwards to.
+
+      **Using it from your other apps**
+
+      The gateway is reachable only from apps on this box, never from the internet. The
+      username and password are in the tile menu under **Credentials**.
+
+      - **HTTP proxy:** `http://gateway:<password>@proxy-gateway:8080`
+      - **SOCKS5 proxy:** `socks5h://gateway:<password>@proxy-gateway:1080` (the `h` makes
+        the provider, not the box, look up site names)
+
+      In **n8n**, set it in the HTTP Request node's *Options › Proxy*, or for the whole
+      instance with the `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables in n8n's Env
+      tab. Keep your own box's addresses in `NO_PROXY` so internal calls don't leave
+      through the provider.
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: proxy-gateway
+  store_app_id: proxy-gateway
+  category: Network
+  developer: go-gost
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tags: ["proxy", "network", "scraping"]
+  title:
+    en_us: Proxy Gateway
+  tagline:
+    en_us: Send your apps' traffic through your own proxy provider, from one place
+  description:
+    en_us: "Proxy Gateway forwards the traffic of your other apps to an upstream proxy you rent from a provider, such as a static residential (ISP) or rotating residential proxy. You enter the provider's proxy URL once, at install; your apps (n8n, ChangeDetection, Playwright, Scrapy, …) then point at the gateway's own password-protected HTTP proxy (proxy-gateway:8080) or SOCKS5 proxy (proxy-gateway:1080) on the box's internal network, and the provider's login never has to be copied into each of them. It is a background service with no web interface, built on GOST. It needs no special permission and changes nothing in the box's network: only the apps you point at it use it. The proxy account is yours, under your provider's terms of use."
+  tips:
+    before_install:
+      en_us: |
+        **Setting up the upstream**
+
+        Enter your provider's proxy URL in the setup form at install (tile menu › **Set up…**
+        to change it later), e.g. `http://user:password@203.0.113.10:8000` or
+        `socks5://user:password@gate.example.com:7000`. Until it is set the gateway idles; the
+        **Logs** tab says which upstream it forwards to.
+
+        **Using it from your other apps**
+
+        The gateway is reachable only from apps on this box, never from the internet. The
+        username and password are in the tile menu under **Credentials**.
+
+        - **HTTP proxy:** `http://gateway:<password>@proxy-gateway:8080`
+        - **SOCKS5 proxy:** `socks5h://gateway:<password>@proxy-gateway:1080` (the `h` makes
+          the provider, not the box, look up site names)
+
+        In **n8n**, set it in the HTTP Request node's *Options › Proxy*, or for the whole
+        instance with the `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables in n8n's Env
+        tab. Keep your own box's addresses in `NO_PROXY` so internal calls don't leave
+        through the provider.

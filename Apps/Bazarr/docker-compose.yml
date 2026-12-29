@@ -1,0 +1,170 @@
+name: bazarr
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:v1.6.2-ls376
+    container_name: bazarr
+    restart: unless-stopped
+    # LinuxServer supports non-root operation for this image; it drops the
+    # PUID/PGID env convention in favour of running as the box user outright,
+    # so subtitles it writes beside the media belong to the user.
+    user: $PUID:$PGID
+    expose:
+      - 6767
+    networks:
+      - pcs
+    environment:
+      TZ: $TZ
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/bazarr/config:/config     # settings, database, logs, backups
+      - ${DATA_ROOT:-/DATA}/Media/Movies:/movies              # shared movie library (same path Radarr uses)
+      - ${DATA_ROOT:-/DATA}/Media/TV Shows:/tv                # shared TV library (same path Sonarr uses)
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: bazarr
+  webui_port: 6767
+  index: /
+  tips:
+    before_install:
+      en_us: |
+        💬 **Bazarr** finds and downloads subtitles for the shows and movies managed by **Sonarr** and **Radarr**.
+
+        🔐 **Sign in as `admin`**. The password is shown when you first open the app, and again from the tile menu (Credentials). The login is on from the first start. To change the password, use the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
+
+        📂 Bazarr reads and writes in your media folders: `/DATA/Media/TV Shows` (seen as `/tv`) and `/DATA/Media/Movies` (seen as `/movies`), the same libraries and paths as Sonarr, Radarr and Jellyfin. It saves subtitle files next to the videos there. Its own settings stay in `/DATA/AppData/bazarr/`.
+
+        🔗 Connecting: in Bazarr, open **Settings → Library**. On the **Sonarr** tab, turn it on and enter address `sonarr`, port `8989` and Sonarr's API key (Sonarr → Settings → General). On the **Radarr** tab, use address `radarr` and port `7878`. No path mapping is needed. Then choose your languages and subtitle providers under **Settings → Languages** and **Settings → Providers**.
+
+        ❓ Questions? Contact us at help@yundera.com
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "personal"]
+  developer: morpheus65535 (Bazarr)
+  description:
+    en_us: Bazarr is a companion to Sonarr and Radarr that manages and downloads subtitles. You set your language preferences per TV show or movie, and Bazarr searches the subtitle providers you choose, downloads what is missing and upgrades it when a better match turns up. It reads and writes in the shared `/DATA/Media/TV Shows` and `/DATA/Media/Movies` libraries, saving subtitle files next to your videos.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: Automatic subtitles for your Sonarr and Radarr libraries.
+  title:
+    en_us: Bazarr
+  store_app_id: bazarr
+  is_uncontrolled: false
+
+x-compose-app:
+  schema_version: 2
+  version: "1.6.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: bazarr, name: bazarr, upstream-port: 6767 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: bazarr
+  title:
+    en_us: Bazarr
+  tagline:
+    en_us: Automatic subtitles for your Sonarr and Radarr libraries.
+  description:
+    en_us: Bazarr is a companion to Sonarr and Radarr that manages and downloads subtitles. You set your language preferences per TV show or movie, and Bazarr searches the subtitle providers you choose, downloads what is missing and upgrades it when a better match turns up. It reads and writes in the shared `/DATA/Media/TV Shows` and `/DATA/Media/Movies` libraries, saving subtitle files next to your videos.
+  developer: morpheus65535 (Bazarr)
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      💬 **Bazarr** finds and downloads subtitles for the shows and movies managed by **Sonarr** and **Radarr**.
+
+      🔐 **Sign in as `admin`**. The password is shown when you first open the app, and again from the tile menu (Credentials). The login is on from the first start. To change the password, use the app's settings in Maison (Security tab), so the Credentials dialog stays correct.
+
+      📂 Bazarr reads and writes in your media folders: `/DATA/Media/TV Shows` (seen as `/tv`) and `/DATA/Media/Movies` (seen as `/movies`), the same libraries and paths as Sonarr, Radarr and Jellyfin. It saves subtitle files next to the videos there. Its own settings stay in `/DATA/AppData/bazarr/`.
+
+      🔗 Connecting: in Bazarr, open **Settings → Library**. On the **Sonarr** tab, turn it on and enter address `sonarr`, port `8989` and Sonarr's API key (Sonarr → Settings → General). On the **Radarr** tab, use address `radarr` and port `7878`. No path mapping is needed. Then choose your languages and subtitle providers under **Settings → Languages** and **Settings → Providers**.
+
+      ❓ Questions? Contact us at help@yundera.com
+  # Admin password for the form login seeded into config.yaml. Generated once
+  # into the app's .env and kept. Shown to the user through `credentials`.
+  secrets:
+    BAZARR_ADMIN_PASSWORD: alnum:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${BAZARR_ADMIN_PASSWORD}
+      # Bazarr keeps the password's hash in config.yaml, which seed/ never
+      # rewrites. Change it the way the settings page does: POST it to
+      # /api/system/settings, authenticated with the API key Bazarr wrote
+      # into config.yaml. Bazarr hashes it itself.
+      change:
+        apply: script
+        script: |
+          compose exec -T -e BAZARR_ADMIN_PASSWORD bazarr python3 -c '
+          import os, re, sys, urllib.parse, urllib.request
+          pw = os.environ.get("BAZARR_ADMIN_PASSWORD", "")
+          if not pw:
+              sys.exit(1)
+          cfg = open("/config/config/config.yaml").read()
+          m = re.search(r"^auth:\n(?:[ ].*\n)*?[ ]+apikey: *([0-9a-f]+)", cfg, re.M)
+          if not m:
+              sys.exit(1)
+          req = urllib.request.Request(
+              "http://127.0.0.1:6767/api/system/settings",
+              data=urllib.parse.urlencode({"settings-auth-password": pw}).encode(),
+              headers={"X-API-KEY": m.group(1)},
+              method="POST")
+          urllib.request.urlopen(req, timeout=30)
+          '
+        policy:
+          charset: alnum
+  # Directories Maison creates and chowns to $PUID:$PGID before every up; the
+  # container runs as $PUID:$PGID, so each must be user-owned. config/config
+  # is where the seeded config.yaml lands.
+  folders:
+    - path: /DATA/AppData/bazarr/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/bazarr/config/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/TV Shows
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/Movies
+      user: $PUID
+      group: $PGID
+  steps:
+    # Bazarr stores the login password as MD5(password). This computes the
+    # digest the seeded config.yaml carries. A pure computation, so it is safe
+    # on every up; seed/ only writes config.yaml when it does not exist yet, so
+    # a password changed later is never reset.
+    - name: admin-hash
+      at: setup
+      run: always
+      script: |
+        hash=$(printf '%s' "$BAZARR_ADMIN_PASSWORD" | md5sum | cut -d' ' -f1)
+        echo "BAZARR_ADMIN_HASH=$hash" >> "$MAISON_OUTPUT"

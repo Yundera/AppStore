@@ -1,0 +1,220 @@
+name: warracker
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The AppShield gate: the only service reachable from outside. Warracker leaves
+  # self-registration open by default (site setting `registration_enabled`), so its
+  # own login alone would let anyone who reaches the URL create an account.
+  warracker-proxy:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: warracker
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout: both the app id.
+    hostname: warracker
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "warracker-app"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers from
+      # x-compose-app.oidc and writes into the app's .env. Where the box has no
+      # SSO they stay empty and the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/warracker/gate:/data
+    expose:
+      - 80
+    depends_on:
+      warracker-app:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      - pcs
+      - warracker-internal
+
+  warracker-app:
+    image: ghcr.io/sassanix/warracker/main:1.0.9
+    container_name: warracker-app
+    restart: unless-stopped
+    # Root image: the entrypoint runs migrations, fixes ownership of /data/uploads
+    # and starts nginx (root) and gunicorn (uid 999) under supervisord.
+    environment:
+      DB_HOST: warracker-db
+      DB_PORT: "5432"
+      DB_NAME: warracker
+      DB_USER: warracker
+      DB_PASSWORD: ${WARRACKER_DB_PASSWORD}
+      # Flask session and JWT signing key.
+      SECRET_KEY: ${WARRACKER_SECRET_KEY}
+      # Public URL, used for login redirects and links in e-mails.
+      FRONTEND_URL: ${APP_URL:-https://warracker-${APP_DOMAIN}}
+      APP_BASE_URL: ${APP_URL:-https://warracker-${APP_DOMAIN}}
+      FLASK_ENV: production
+      WARRACKER_MEMORY_MODE: optimized
+      MAX_UPLOAD_MB: "32"
+      NGINX_MAX_BODY_SIZE_VALUE: 32M
+      PYTHONUNBUFFERED: "1"
+      TZ: $TZ
+    volumes:
+      # Receipts, invoices, manuals, product photos and the persisted key files.
+      - ${DATA_ROOT:-/DATA}/AppData/warracker/uploads:/data/uploads
+    expose:
+      - 80
+    depends_on:
+      warracker-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private only: reached solely by the gate.
+      - warracker-internal
+
+  warracker-db:
+    image: postgres:15.20-alpine
+    container_name: warracker-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: warracker
+      POSTGRES_USER: warracker
+      POSTGRES_PASSWORD: ${WARRACKER_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/warracker/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U warracker -d warracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - warracker-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate, the app and its database.
+  warracker-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: warracker-proxy
+  webui_port: 80
+  index: /
+  store_app_id: warracker
+  category: Utilities
+  developer: sassanix
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  title:
+    en_us: Warracker
+  tagline:
+    en_us: Self-hosted warranty tracker
+  description:
+    en_us: &desc |
+      Warracker keeps all your product warranties in one place. Record what you bought, when and where,
+      how long it is covered, its serial numbers and price, and attach the receipt, invoice, manual and a
+      product photo. Warracker shows what is active, expiring soon or expired, and can alert you before a
+      warranty runs out.
+
+      **Features:**
+      • Warranty records with purchase date, duration or lifetime cover, vendor, tags and notes
+      • Document storage for receipts, invoices and manuals
+      • Warranty claims with status, dates and resolution
+      • Status dashboard with charts and totals
+      • Search, filters, archiving, CSV import and export
+      • Multiple users with admin controls, 20 languages
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** Warracker sits behind your server account (single sign-on). On a server without
+        single sign-on, use the app password Maison shows on first open (also in the tile menu under
+        **Credentials**).
+
+        **First use:** Warracker then shows its own login page. Click **Create Account** and create your
+        account: the first account becomes the Warracker administrator. To stop further accounts being
+        created, open **Settings → Admin Settings → Site Settings** and turn off **Registration Enabled**.
+x-compose-app:
+  schema_version: 2
+  id: warracker
+  version: "1.0.9"
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the gate in front of Warracker. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable.
+      prompt: false
+      change:
+        apply: env
+  routes:
+    - { service: warracker-proxy, name: warracker, upstream-port: 80 }
+  title:
+    en_us: Warracker
+  tagline:
+    en_us: Self-hosted warranty tracker
+  description:
+    en_us: *desc
+  developer: sassanix
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Between Warracker and its own database only.
+    WARRACKER_DB_PASSWORD: alnum:32
+    # Flask session / JWT signing key.
+    WARRACKER_SECRET_KEY: alnum:64
+  # Only the gate runs as a non-root user against a bind mount. The uploads folder is
+  # re-owned by the Warracker entrypoint, and the database folder by the postgres image.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"

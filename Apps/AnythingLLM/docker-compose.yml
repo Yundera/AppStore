@@ -1,0 +1,155 @@
+name: anythingllm
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  anythingllm:
+    image: mintplexlabs/anythingllm:1.21.0
+    container_name: anythingllm
+    restart: unless-stopped
+    # The image's own non-root user (anythingllm, uid 1000), stated explicitly
+    # as upstream and Umbrel run it: the app rewrites its settings file inside
+    # the image's /app/server, which belongs to that uid, so it cannot run as
+    # another one. It writes only to its own app folder; no user folder is
+    # mounted.
+    user: "1000:1000"
+    # AnythingLLM keeps its provider settings (LLM, embedder, vector DB, API
+    # keys) in /app/server/.env, which it rewrites from the UI. That file is
+    # kept in the storage folder and linked into place before the upstream
+    # entrypoint runs, so it survives a reinstall like the rest of the data.
+    # On first start it is created from the image's own default.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        [ -e /app/server/storage/.env ] || cp /app/server/.env /app/server/storage/.env
+        ln -sf /app/server/storage/.env /app/server/.env
+        exec /bin/bash /usr/local/bin/docker-entrypoint.sh
+    environment:
+      TZ: $TZ
+      SERVER_PORT: 3001
+      STORAGE_DIR: /app/server/storage
+      # Single-user password mode, AnythingLLM's documented login: with
+      # AUTH_TOKEN and JWT_SECRET set, every page and API call asks for the
+      # password. Values set here win over the settings file on every start.
+      AUTH_TOKEN: "${ANYTHINGLLM_PASSWORD:-}"
+      JWT_SECRET: "${ANYTHINGLLM_JWT_SECRET:-}"
+      # Key and salt that encrypt what the app stores (sessions, connector
+      # secrets). Fixed per app so data stays readable after a restore.
+      SIG_KEY: "${ANYTHINGLLM_SIG_KEY:-}"
+      SIG_SALT: "${ANYTHINGLLM_SIG_SALT:-}"
+      DISABLE_TELEMETRY: "true"
+      # AnythingLLM's built-in model engine for Docker (Lemonade + llama.cpp,
+      # CPU). It is only offered when this flag is set at container start;
+      # the engine and the models the user downloads are kept in storage/.
+      ENABLE_BUILT_IN_LLM: "true"
+    # Only the web UI, reached through the platform's router. Nothing is published.
+    expose:
+      - 3001
+    volumes:
+      # Everything AnythingLLM keeps: the SQLite database (workspaces, chats,
+      # users), uploaded and processed documents, the LanceDB vector store,
+      # downloaded models, and its settings file (.env, see above).
+      - ${DATA_ROOT:-/DATA}/AppData/anythingllm/storage:/app/server/storage
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          # Room for a small local model run by the built-in engine.
+          memory: 4G
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: anythingllm
+  webui_port: 3001
+  index: /
+  category: AI
+  tags: ["ai", "llm", "chat", "rag", "documents", "agent"]
+  developer: Mintplex Labs
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: AnythingLLM
+  tagline:
+    en_us: &tagline AI workspace for chat, documents, and agents
+  description:
+    en_us: &description |
+      AnythingLLM is a private AI workspace. Chat with a language model, give it your documents (PDF, Word, text, web pages and more) so it answers from them, and build AI agents that can browse, search and use tools. Workspaces keep each topic's documents and conversations apart.
+
+      It can run a small language model on the box itself, with nothing to sign up for: choose **Built-in** as the LLM and download a model from its list. It also works with a model server on your network (Ollama, LM Studio) or a cloud provider (OpenAI, Anthropic, Google Gemini, OpenRouter and others) with your own API key. Documents are embedded and searched on the box with the built-in embedder and vector database.
+
+      Sign in with the password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Signing in:** AnythingLLM asks for a password only. It is shown on first open, and in the tile menu under **Credentials**. Change it from the app's **Security** tab in Maison; a password changed inside AnythingLLM lasts only until the app restarts. To give several people their own accounts, turn on **Multi-user mode** in AnythingLLM under **Settings > Security**.
+
+        **Choosing a model:** before the first chat, open **Settings > AI Providers > LLM**. To run a model on this box, choose **Built-in**, download a model from the list (small ones such as Qwen3-0.6B or Qwen3-1.7B suit a box without a GPU) and **Save changes**. You can instead connect a model server this box can reach (**Ollama**, **LM Studio**) or a cloud provider with your own API key. Documents can be uploaded and embedded right away: the embedder and vector database are built in.
+
+        **Your data:** workspaces, chats, documents, vectors, downloaded models and settings are all kept in the app folder under `storage/`.
+
+x-compose-app:
+  schema_version: 2
+  id: anythingllm
+  version: "1.21.0"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: anythingllm, name: anythingllm, upstream-port: 3001 }
+  title:
+    en_us: AnythingLLM
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Mintplex Labs
+  category: AI
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  resources:
+    recommended: { memory: 4G, cpu: 2 }
+  tips:
+    en_us: *tips
+  secrets:
+    # The login password (AUTH_TOKEN).
+    ANYTHINGLLM_PASSWORD: password:24
+    # Signs session tokens (JWT_SECRET).
+    ANYTHINGLLM_JWT_SECRET: hex:32
+    # Encryption key and salt for stored data (SIG_KEY / SIG_SALT).
+    ANYTHINGLLM_SIG_KEY: hex:32
+    ANYTHINGLLM_SIG_SALT: hex:32
+  credentials:
+    - label:
+        en_us: AnythingLLM password
+      password: ${ANYTHINGLLM_PASSWORD}
+      note:
+        en_us: AnythingLLM's login asks for this password only. Once Multi-user mode is turned on in AnythingLLM, sign in with the accounts created there instead.
+      # AUTH_TOKEN is read from the environment on every start.
+      change:
+        apply: env
+        policy:
+          charset: alnum
+  # Created before the first start, owned by the image's user (uid 1000).
+  folders:
+    - path: /DATA/AppData/$AppID/storage
+      user: "1000"
+      group: "1000"

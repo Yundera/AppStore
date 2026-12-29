@@ -1,0 +1,260 @@
+name: tandoor
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  tandoor-db:
+    image: postgres:16.16-alpine
+    container_name: tandoor-db
+    restart: unless-stopped
+    # Root at start: the image hands pgdata to its own postgres user.
+    user: "0:0"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/tandoor/pgdata/:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: tandoor
+      POSTGRES_USER: tandoor
+      POSTGRES_PASSWORD: ${TANDOOR_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tandoor -d tandoor"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - tandoor-network
+    cpu_shares: 50
+    logging: *logging
+
+  tandoor-router:
+    image: nginx:1.31.10-alpine
+    container_name: tandoor-router
+    restart: unless-stopped
+    # Proxies everything to Tandoor's own nginx unchanged, except the first-run
+    # /setup/ page (see the config below).
+    expose:
+      - 80
+    configs:
+      - source: tandoor-router
+        target: /etc/nginx/conf.d/default.conf
+    # Started once Tandoor answers, so the app never opens on a 502 while its
+    # first boot is still migrating.
+    depends_on:
+      tandoor:
+        condition: service_healthy
+    networks:
+      - pcs
+      - tandoor-network
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  tandoor:
+    image: ghcr.io/tandoorrecipes/recipes:2.7.9
+    container_name: tandoor
+    restart: unless-stopped
+    # The image's default (root): it templates its nginx config, runs the
+    # migrations and serves /media itself. It touches only its own app folder.
+    user: "0:0"
+    depends_on:
+      tandoor-db:
+        condition: service_healthy
+    # The image's own nginx: serves /media and /static, proxies the rest to
+    # gunicorn on a unix socket. Request headers (X-Forwarded-Proto) pass through.
+    # Reached only through tandoor-router.
+    expose:
+      - "80"
+    volumes:
+      # Uploaded recipe images and imported files. /opt/recipes/staticfiles is
+      # not state: boot.sh rebuilds it with `collectstatic --clear` on every start.
+      - ${DATA_ROOT:-/DATA}/AppData/tandoor/mediafiles/:/opt/recipes/mediafiles
+    environment:
+      SECRET_KEY: ${TANDOOR_SECRET_KEY}
+      TZ: ${TZ:-UTC}
+      # Django refuses any Host not listed here, and checks POST origins against
+      # the trusted list: every address Maison serves the app at.
+      ALLOWED_HOSTS: ${APP_HOSTS:-tandoor-${APP_DOMAIN},tandoor.${APP_DOMAIN}}
+      CSRF_TRUSTED_ORIGINS: ${APP_URLS:-https://tandoor-${APP_DOMAIN},https://tandoor.${APP_DOMAIN}}
+      DB_ENGINE: django.db.backends.postgresql
+      POSTGRES_HOST: tandoor-db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: tandoor
+      POSTGRES_USER: tandoor
+      POSTGRES_PASSWORD: ${TANDOOR_DB_PASSWORD}
+      # Upstream default, stated: the first visitor creates the admin on /setup,
+      # after that nobody can sign up without an invite link from a space admin.
+      ENABLE_SIGNUP: "0"
+      GUNICORN_WORKERS: "2"
+    # Ready when Django answers through the image's nginx (a redirect to /setup/
+    # or the login is fine); 502 while boot.sh still migrates. The upstream
+    # healthcheck is commented out (TandoorRecipes/recipes#3478).
+    healthcheck:
+      test: ["CMD", "/opt/recipes/venv/bin/python", "-c", "import http.client, os; c = http.client.HTTPConnection('127.0.0.1', 80, timeout=5); c.request('GET', '/account/login/', headers={'Host': os.environ['ALLOWED_HOSTS'].split(',')[0]}); raise SystemExit(c.getresponse().status >= 500)"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 600s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    networks:
+      - tandoor-network
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  tandoor-network:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+configs:
+  tandoor-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      # The client is the LAST X-Forwarded-For entry, the one the platform's proxy
+      # appended; earlier ones are whatever the client sent. Tandoor (allauth's
+      # sign-in rate limits, its access log) is given only this one.
+      map $$http_x_forwarded_for $$client_ip {
+        "~(?:^|,)\s*(?<last>[^,\s]+)\s*$$" $$last;
+        default $$remote_addr;
+      }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Recipe images and app imports (zip files) are uploaded; the app's own
+        # nginx sets its limit (512M), so this one sets none.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # Imports and URL scraping can run for a while. Tandoor uses no websockets.
+        proxy_read_timeout 600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+
+        set $$tandoor tandoor:80;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Upstream's first-run page (cookbook/templates/setup.html) ends with an
+        # inline `$('#id_name').focus()` but never loads jQuery, so every first
+        # visit logs "ReferenceError: $ is not defined". That script only
+        # focuses the username field: mark it inert. Uncompressed so sub_filter
+        # can see the body; the headers above are restated because nginx drops
+        # inherited proxy_set_header once a location sets its own.
+        location = /setup/ {
+          proxy_pass http://$$tandoor;
+          proxy_set_header Accept-Encoding "";
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Real-IP $$client_ip;
+          proxy_set_header X-Forwarded-For $$client_ip;
+          proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+          proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+          sub_filter '<script type="application/javascript">' '<script type="text/plain">';
+          sub_filter_once on;
+        }
+
+        location / { proxy_pass http://$$tandoor; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: tandoor-router
+  webui_port: 80
+  category: Utilities
+  tags: ["personal", "family", "recipes"]
+  developer: Tandoor Recipes
+  store_app_id: tandoor
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Tandoor
+  tagline:
+    en_us: Recipe management, meal planning and shopping lists
+  description:
+    en_us: &desc |
+      **Drop your collection of links and notes**
+
+      Get Tandoor and never look back onto a time without recipe management,
+      storage, sharing and collaborative cooking. Tandoor Recipes keeps your
+      family cookbook in one place, on your own server.
+
+      **What you can do:**
+      - Import recipes from thousands of websites by pasting a link, or write your own
+      - Plan meals for the week and turn them into a shopping list
+      - Search by ingredient, keyword or anything you have in the fridge
+      - Scale servings, track nutrition and keep a cooking log
+      - Share recipes and collaborate with family in shared spaces
+
+      The first person to open Tandoor creates its administrator account.
+      There is no public sign-up: further users join through an invite link.
+  tips:
+    before_install:
+      en_us: &tips |
+        **First visit:** Tandoor opens a setup page. Choose a username and a
+        password there: that account becomes the administrator. Do this right
+        after installing, since the setup page is open until the first account exists.
+
+        Afterwards you sign in with that account. Nobody can sign up on their own:
+        invite family members from **Settings** > **Space Settings** > **Users** >
+        **Invites**.
+  index: /
+
+x-compose-app:
+  schema_version: 2
+  version: "2.7.9"
+  routes:
+    - { service: tandoor-router, name: tandoor, upstream-port: 80 }
+  id: tandoor
+  title:
+    en_us: Tandoor
+  tagline:
+    en_us: Recipe management, meal planning and shopping lists
+  description:
+    en_us: *desc
+  developer: Tandoor Recipes
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The Postgres role password, between the app and its own database.
+    TANDOOR_DB_PASSWORD: alnum:32
+    # Django's SECRET_KEY: signs sessions and tokens.
+    TANDOOR_SECRET_KEY: alnum:50

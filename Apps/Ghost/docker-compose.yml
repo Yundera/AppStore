@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   ghost:
-    image: ghost:6.79.0-alpine
+    image: ghost:6.85.1-alpine
     container_name: ghost
     hostname: ghost
     restart: unless-stopped
@@ -200,7 +200,7 @@ x-casaos:
 
         You'll create your own admin account on first visit.
 
-        **Public site URL:** Your blog is available at `https://ghost-<your-domain>` (without `/ghost` at the end). Share this URL with your readers.
+        **Public site URL:** Your blog is available at `${APP_URL:-https://ghost-${APP_DOMAIN}}` (without `/ghost` at the end). Share this URL with your readers.
 
         **Email:** Ghost 6 emails a one-time code every time you sign in to `/ghost`, and uses the same transport for password resets and newsletters. This app is pre-wired to the server's built-in SMTP relay, so sign-in and recovery work out of the box — nothing to configure. For large newsletter sends you can still point Ghost at an external provider (Mailgun, SendGrid, etc.) from **Settings > Email newsletter**.
       ko_kr: |
@@ -210,7 +210,7 @@ x-casaos:
 
         첫 방문 시 직접 관리자 계정을 생성합니다.
 
-        **블로그 주소:** 일반 방문자용 블로그는 `https://ghost-<도메인>` 입니다 (뒤에 `/ghost` 없이). 이 주소를 독자에게 공유하세요.
+        **블로그 주소:** 일반 방문자용 블로그는 `${APP_URL:-https://ghost-${APP_DOMAIN}}` 입니다 (뒤에 `/ghost` 없이). 이 주소를 독자에게 공유하세요.
 
         **이메일:** Ghost 6는 `/ghost`에 로그인할 때마다 일회용 코드를 이메일로 보내며, 비밀번호 재설정과 뉴스레터도 같은 전송 경로를 사용합니다. 이 앱은 서버 내장 SMTP 릴레이에 미리 연결되어 있어 로그인과 계정 복구가 별도 설정 없이 동작합니다. 대량 뉴스레터 발송이 필요하면 **Settings > Email newsletter**에서 외부 제공자(Mailgun, SendGrid 등)를 지정할 수 있습니다.
       zh_cn: |
@@ -220,7 +220,7 @@ x-casaos:
 
         首次访问时即可创建自己的管理员账户。
 
-        **博客地址:** 访客可通过 `https://ghost-<您的域名>` 访问博客（末尾不带 `/ghost`）。请将此地址分享给读者。
+        **博客地址:** 访客可通过 `${APP_URL:-https://ghost-${APP_DOMAIN}}` 访问博客（末尾不带 `/ghost`）。请将此地址分享给读者。
 
         **邮件:** Ghost 6 每次登录 `/ghost` 都会通过邮件发送一次性验证码，密码重置和新闻通讯也使用同一发信通道。本应用已预先接入服务器内置的 SMTP 中继，登录与账号找回开箱即用，无需配置。若需大量发送新闻通讯，可在 **Settings > Email newsletter** 中改用外部服务商（Mailgun、SendGrid 等）。
       fr_fr: |
@@ -230,7 +230,7 @@ x-casaos:
 
         Vous creez votre propre compte admin lors de la premiere visite.
 
-        **URL du blog:** Votre blog est accessible a `https://ghost-<votre-domaine>` (sans `/ghost` a la fin). Partagez cette URL avec vos lecteurs.
+        **URL du blog:** Votre blog est accessible a `${APP_URL:-https://ghost-${APP_DOMAIN}}` (sans `/ghost` a la fin). Partagez cette URL avec vos lecteurs.
 
         **Email:** Ghost 6 envoie un code a usage unique par email a chaque connexion a `/ghost`, et utilise le meme transport pour la reinitialisation du mot de passe et les newsletters. Cette application est deja reliee au relais SMTP integre du serveur : la connexion et la recuperation de compte fonctionnent sans configuration. Pour des envois massifs de newsletters, vous pouvez toujours choisir un fournisseur externe (Mailgun, SendGrid, etc.) depuis **Settings > Email newsletter**.
       es_es: |
@@ -240,13 +240,13 @@ x-casaos:
 
         Creara su propia cuenta de administrador en la primera visita.
 
-        **URL del blog:** Su blog esta disponible en `https://ghost-<su-dominio>` (sin `/ghost` al final). Comparta esta URL con sus lectores.
+        **URL del blog:** Su blog esta disponible en `${APP_URL:-https://ghost-${APP_DOMAIN}}` (sin `/ghost` al final). Comparta esta URL con sus lectores.
 
         **Email:** Ghost 6 envia un codigo de un solo uso por email cada vez que inicia sesion en `/ghost`, y usa el mismo transporte para el restablecimiento de contrasena y las newsletters. Esta aplicacion ya esta conectada al relay SMTP integrado del servidor, asi que el inicio de sesion y la recuperacion funcionan sin configurar nada. Para envios masivos de newsletters puede apuntar Ghost a un proveedor externo (Mailgun, SendGrid, etc.) desde **Settings > Email newsletter**.
 
 x-compose-app:
   schema_version: 2
-  version: "6.79.0"
+  version: "6.85.1"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -352,7 +352,7 @@ x-compose-app:
 
       You'll create your own admin account on first visit.
 
-      **Public site URL:** Your blog is available at `https://ghost-<your-domain>` (without `/ghost` at the end). Share this URL with your readers.
+      **Public site URL:** Your blog is available at `${APP_URL:-https://ghost-${APP_DOMAIN}}` (without `/ghost` at the end). Share this URL with your readers.
 
       **Email:** Ghost 6 emails a one-time code every time you sign in to `/ghost`, and uses the same transport for password resets and newsletters. This app is pre-wired to the server's built-in SMTP relay, so sign-in and recovery work out of the box — nothing to configure. For large newsletter sends you can still point Ghost at an external provider (Mailgun, SendGrid, etc.) from **Settings > Email newsletter**.
     ko_kr: |
@@ -362,7 +362,7 @@ x-compose-app:
 
       첫 방문 시 직접 관리자 계정을 생성합니다.
 
-      **블로그 주소:** 일반 방문자용 블로그는 `https://ghost-<도메인>` 입니다 (뒤에 `/ghost` 없이). 이 주소를 독자에게 공유하세요.
+      **블로그 주소:** 일반 방문자용 블로그는 `${APP_URL:-https://ghost-${APP_DOMAIN}}` 입니다 (뒤에 `/ghost` 없이). 이 주소를 독자에게 공유하세요.
 
       **이메일:** Ghost 6는 `/ghost`에 로그인할 때마다 일회용 코드를 이메일로 보내며, 비밀번호 재설정과 뉴스레터도 같은 전송 경로를 사용합니다. 이 앱은 서버 내장 SMTP 릴레이에 미리 연결되어 있어 로그인과 계정 복구가 별도 설정 없이 동작합니다. 대량 뉴스레터 발송이 필요하면 **Settings > Email newsletter**에서 외부 제공자(Mailgun, SendGrid 등)를 지정할 수 있습니다.
     zh_cn: |
@@ -372,7 +372,7 @@ x-compose-app:
 
       首次访问时即可创建自己的管理员账户。
 
-      **博客地址:** 访客可通过 `https://ghost-<您的域名>` 访问博客（末尾不带 `/ghost`）。请将此地址分享给读者。
+      **博客地址:** 访客可通过 `${APP_URL:-https://ghost-${APP_DOMAIN}}` 访问博客（末尾不带 `/ghost`）。请将此地址分享给读者。
 
       **邮件:** Ghost 6 每次登录 `/ghost` 都会通过邮件发送一次性验证码，密码重置和新闻通讯也使用同一发信通道。本应用已预先接入服务器内置的 SMTP 中继，登录与账号找回开箱即用，无需配置。若需大量发送新闻通讯，可在 **Settings > Email newsletter** 中改用外部服务商（Mailgun、SendGrid 等）。
     fr_fr: |
@@ -382,7 +382,7 @@ x-compose-app:
 
       Vous creez votre propre compte admin lors de la premiere visite.
 
-      **URL du blog:** Votre blog est accessible a `https://ghost-<votre-domaine>` (sans `/ghost` a la fin). Partagez cette URL avec vos lecteurs.
+      **URL du blog:** Votre blog est accessible a `${APP_URL:-https://ghost-${APP_DOMAIN}}` (sans `/ghost` a la fin). Partagez cette URL avec vos lecteurs.
 
       **Email:** Ghost 6 envoie un code a usage unique par email a chaque connexion a `/ghost`, et utilise le meme transport pour la reinitialisation du mot de passe et les newsletters. Cette application est deja reliee au relais SMTP integre du serveur : la connexion et la recuperation de compte fonctionnent sans configuration. Pour des envois massifs de newsletters, vous pouvez toujours choisir un fournisseur externe (Mailgun, SendGrid, etc.) depuis **Settings > Email newsletter**.
     es_es: |
@@ -392,7 +392,7 @@ x-compose-app:
 
       Creara su propia cuenta de administrador en la primera visita.
 
-      **URL del blog:** Su blog esta disponible en `https://ghost-<su-dominio>` (sin `/ghost` al final). Comparta esta URL con sus lectores.
+      **URL del blog:** Su blog esta disponible en `${APP_URL:-https://ghost-${APP_DOMAIN}}` (sin `/ghost` al final). Comparta esta URL con sus lectores.
 
       **Email:** Ghost 6 envia un codigo de un solo uso por email cada vez que inicia sesion en `/ghost`, y usa el mismo transporte para el restablecimiento de contrasena y las newsletters. Esta aplicacion ya esta conectada al relay SMTP integrado del servidor, asi que el inicio de sesion y la recuperacion funcionan sin configurar nada. Para envios masivos de newsletters puede apuntar Ghost a un proveedor externo (Mailgun, SendGrid, etc.) desde **Settings > Email newsletter**.
   # Seeded: an installed app keeps the shared password its database was

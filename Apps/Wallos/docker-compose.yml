@@ -1,0 +1,150 @@
+name: wallos
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  wallos:
+    image: bellamy/wallos:6.0.1
+    container_name: wallos
+    restart: unless-stopped
+    # The image starts as root only to give www-data the PUID/PGID below and
+    # hand its directories to it; nginx and php-fpm then serve as www-data.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: "${TZ:-UTC}"
+    expose:
+      - 80
+    volumes:
+      # The SQLite database: users, subscriptions, settings.
+      - ${DATA_ROOT:-/DATA}/AppData/wallos/db:/var/www/html/db
+      # Uploaded subscription logos and user avatars.
+      - ${DATA_ROOT:-/DATA}/AppData/wallos/logos:/var/www/html/images/uploads/logos
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: wallos
+  webui_port: 80
+  category: Finance
+  tags: ["finance", "subscriptions", "budget"]
+  developer: Miguel Ribeiro (ellite)
+  store_app_id: wallos
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  index: /
+  title:
+    en_us: Wallos
+  tagline:
+    en_us: Open-source personal subscription tracker
+  description:
+    en_us: |
+      **Keep track of every subscription you pay for**
+
+      Wallos lists your recurring payments in one place: streaming, software, utilities,
+      insurance. It shows what each one costs per month and per year, when the next payment
+      is due, and what you spend in total, converted to your main currency.
+
+      **Key features:**
+      - Subscriptions with price, cycle, next payment, payer, category and payment method
+      - Multiple currencies, with exchange rates updated automatically
+      - Statistics, a calendar of upcoming payments and a budget
+      - Reminders by email, Discord, Telegram, ntfy, Gotify, Pushover and webhooks
+      - Several household members and several user accounts
+      - Logo search, light and dark themes, installable as a web app
+
+      **Sign-in:** on first open, Wallos asks you to create the administrator account. After
+      that it shows a login, and sign-up for other people stays closed unless you open it in
+      the admin settings.
+  tips:
+    before_install:
+      en_us: |
+        **First open:** Wallos shows a registration page. The account you create there is the
+        administrator. Later visitors only get the login page.
+
+        **More users:** registrations are closed by default. Open them, or add users
+        yourself, from Settings > Admin.
+
+x-compose-app:
+  schema_version: 2
+  version: "6.0.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: wallos, name: wallos, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: wallos
+  title:
+    en_us: Wallos
+  tagline:
+    en_us: Open-source personal subscription tracker
+  description:
+    en_us: |
+      **Keep track of every subscription you pay for**
+
+      Wallos lists your recurring payments in one place: streaming, software, utilities,
+      insurance. It shows what each one costs per month and per year, when the next payment
+      is due, and what you spend in total, converted to your main currency.
+
+      **Key features:**
+      - Subscriptions with price, cycle, next payment, payer, category and payment method
+      - Multiple currencies, with exchange rates updated automatically
+      - Statistics, a calendar of upcoming payments and a budget
+      - Reminders by email, Discord, Telegram, ntfy, Gotify, Pushover and webhooks
+      - Several household members and several user accounts
+      - Logo search, light and dark themes, installable as a web app
+
+      **Sign-in:** on first open, Wallos asks you to create the administrator account. After
+      that it shows a login, and sign-up for other people stays closed unless you open it in
+      the admin settings.
+  developer: Miguel Ribeiro (ellite)
+  category: Finance
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **First open:** Wallos shows a registration page. The account you create there is the
+      administrator. Later visitors only get the login page.
+
+      **More users:** registrations are closed by default. Open them, or add users
+      yourself, from Settings > Admin.
+  # The entrypoint re-owns these to PUID:PGID itself; declared so they exist,
+  # owned right, before the first start.
+  folders:
+    - path: /DATA/AppData/wallos/db
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/AppData/wallos/logos
+      user: $PUID
+      group: $PGID
+      mode: "0755"

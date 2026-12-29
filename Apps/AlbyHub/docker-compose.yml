@@ -1,0 +1,238 @@
+name: albyhub
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The app's own router, the route's service. Alby Hub sends a Content-Security-
+  # Policy (as a header and again as a <meta> in its index.html) with no style-src,
+  # so default-src 'self' refuses the inline styles its own UI applies: three
+  # console errors on every page load. The router restates the same policy with
+  # `style-src 'self' 'unsafe-inline'` added and passes everything else on unchanged;
+  # scripts, images, connections and frames keep upstream's rules.
+  albyhub-router:
+    image: nginx:1.31.11-alpine
+    container_name: albyhub-router
+    restart: unless-stopped
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    expose:
+      - 80
+    configs:
+      - source: albyhub-router
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      - pcs
+      - albyhub
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  albyhub:
+    image: ghcr.io/getalby/hub:v1.24.10
+    container_name: albyhub
+    restart: unless-stopped
+    # The image runs as root by default; Alby Hub needs no privilege, so it runs
+    # as the box user against its own folder (declared under `folders`).
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      # Wallet database, node state (LDK), encrypted keys and logs all live here.
+      WORK_DIR: /data/albyhub
+      # The embedded LDK Lightning node: nothing else to install or connect.
+      LN_BACKEND_TYPE: LDK
+      # Required on the first-run setup screen, so nobody else can claim a
+      # freshly installed hub before its owner does. Shown in the Credentials dialog.
+      SETUP_CODE: ${ALBYHUB_SETUP_CODE}
+      # Updates come from the store, not from Alby Hub's own banner.
+      HIDE_UPDATE_BANNER: "true"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/albyhub/data:/data
+    expose:
+      - 8080
+    # Give the node time to close its channel state cleanly.
+    stop_grace_period: 3m
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    # Interactive web front end.
+    cpu_shares: 80
+    logging: *logging
+    # Reached only through the router; this network still has outbound access
+    # for the node (Electrum, Lightning peers, Nostr relays).
+    networks:
+      - albyhub
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  albyhub: {}
+
+configs:
+  albyhub-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      # The upstream is a variable so nginx starts before it exists and re-resolves
+      # it through Docker's DNS when the container is recreated with a new IP.
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      # The proxy in front terminated TLS: keep its scheme, not ours (http).
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client is the last X-Forwarded-For entry, the one the platform proxy
+      # appended; earlier entries are whatever the client sent.
+      map $$http_x_forwarded_for $$client_ip { "~(?:^|,)\s*(?<last>[^,\s]+)\s*$$" $$last; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Backup uploads/downloads and long-lived event streams: no buffering,
+        # no size cap, no early timeout.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+        # Uncompressed from Alby Hub, so sub_filter below can read the HTML.
+        proxy_set_header Accept-Encoding "";
+
+        set $$albyhub albyhub:8080;
+
+        location = /_router/health { access_log off; return 204; }
+        location / {
+          proxy_pass http://$$albyhub;
+          # Upstream's policy (http/http_service.go, v1.24.10) plus style-src.
+          proxy_hide_header Content-Security-Policy;
+          add_header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://uploads.getalby-assets.com https://cdn.getalby-assets.com https://getalby.com; connect-src 'self' https://api.getalby.com https://getalby.com https://zapplanner.albylabs.com wss://relay.getalby.com wss://relay2.getalby.com; frame-src https://www.youtube-nocookie.com" always;
+          # The same policy in index.html's <meta>: both apply, so it gets the same addition.
+          sub_filter "default-src 'self'; img-src" "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src";
+          sub_filter_once on;
+        }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: albyhub-router
+  webui_port: 80
+  category: Finance
+  tags: ["bitcoin", "lightning", "wallet", "nostr", "finance"]
+  developer: Alby
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+  index: /
+  store_app_id: albyhub
+  title:
+    en_us: Alby Hub
+  tagline:
+    en_us: Self-custodial Lightning wallet with integrated node and app connections
+  description:
+    en_us: |
+      Alby Hub is an open-source, self-custodial Bitcoin Lightning wallet with a built-in Lightning node. Your keys stay on your server, encrypted with a password only you know.
+
+      **Features:**
+
+      - **Built-in Lightning node** - an embedded LDK node, nothing else to install
+      - **Send and receive** - Lightning payments and on-chain bitcoin from one wallet
+      - **App connections** - connect the Alby browser extension, Alby Go and other apps over Nostr Wallet Connect, each with its own budget and permissions
+      - **Sub-wallets** - separate wallets for family and friends
+      - **Channels and liquidity** - open channels yourself or buy inbound liquidity from a provider
+
+      The node talks to Alby's public Electrum server and Nostr relays by default; an Alby account is optional and only needed for its extra services (Lightning address, encrypted channel backups).
+
+      Wallet data, node state and logs are stored in the app folder. **Back up your recovery phrase** when Alby Hub shows it: the password protects the wallet on this server, the phrase is what restores your funds elsewhere.
+  tips:
+    before_install:
+      en_us: |
+        **First visit:** Alby Hub asks for the **setup code** shown in its **Credentials** dialog
+        (also in the tile menu under **Credentials**). Then choose a password: it unlocks the
+        wallet and encrypts its keys, and it is the only login from then on. Nobody else can
+        set the hub up, and there are no other accounts.
+        -----------------------------
+        **Keep your password and recovery phrase safe.** Alby Hub cannot reset a lost password:
+        the phrase (under **Settings > Backup**) is the only way back to your funds.
+        -----------------------------
+        **After a restart** (the app's or the box's), Alby Hub opens on a **Start** screen: enter
+        the same password to decrypt its keys and start the Lightning node.
+x-compose-app:
+  schema_version: 2
+  version: "1.24.10"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: albyhub-router, name: albyhub, upstream-port: 80 }
+  id: albyhub
+  title:
+    en_us: Alby Hub
+  tagline:
+    en_us: Self-custodial Lightning wallet with integrated node and app connections
+  description:
+    en_us: |
+      Alby Hub is an open-source, self-custodial Bitcoin Lightning wallet with a built-in Lightning node. Your keys stay on your server, encrypted with a password only you know.
+
+      **Features:**
+
+      - **Built-in Lightning node** - an embedded LDK node, nothing else to install
+      - **Send and receive** - Lightning payments and on-chain bitcoin from one wallet
+      - **App connections** - connect the Alby browser extension, Alby Go and other apps over Nostr Wallet Connect, each with its own budget and permissions
+      - **Sub-wallets** - separate wallets for family and friends
+      - **Channels and liquidity** - open channels yourself or buy inbound liquidity from a provider
+
+      The node talks to Alby's public Electrum server and Nostr relays by default; an Alby account is optional and only needed for its extra services (Lightning address, encrypted channel backups).
+
+      Wallet data, node state and logs are stored in the app folder. **Back up your recovery phrase** when Alby Hub shows it: the password protects the wallet on this server, the phrase is what restores your funds elsewhere.
+  developer: Alby
+  category: Finance
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **First visit:** Alby Hub asks for the **setup code** shown in its **Credentials** dialog
+      (also in the tile menu under **Credentials**). Then choose a password: it unlocks the
+      wallet and encrypts its keys, and it is the only login from then on. Nobody else can
+      set the hub up, and there are no other accounts.
+      -----------------------------
+      **Keep your password and recovery phrase safe.** Alby Hub cannot reset a lost password:
+      the phrase (under **Settings > Backup**) is the only way back to your funds.
+      -----------------------------
+      **After a restart** (the app's or the box's), Alby Hub opens on a **Start** screen: enter
+      the same password to decrypt its keys and start the Lightning node.
+  secrets:
+    # Asked once on the setup screen; useless once the hub has an owner.
+    ALBYHUB_SETUP_CODE: alnum:24
+  credentials:
+    - label:
+        en_us: Setup code
+      password: ${ALBYHUB_SETUP_CODE}
+      note:
+        en_us: Asked once, on Alby Hub's first screen. You then choose your own wallet password, which is the login from then on.
+  # Created and chowned to PUID:PGID before every `up`.
+  folders:
+    - /DATA/AppData/$AppID/data

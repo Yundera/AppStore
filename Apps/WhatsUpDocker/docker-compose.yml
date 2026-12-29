@@ -1,0 +1,174 @@
+name: whatsupdocker
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  whatsupdocker:
+    image: getwud/wud:9.10.1
+    container_name: whatsupdocker
+    restart: unless-stopped
+    # WUD writes only its store; Docker is reached over TCP through the proxy below.
+    user: $PUID:$PGID
+    expose:
+      - 3000
+    environment:
+      TZ: $TZ
+      # WUD's own login is mandatory; this bootstraps its administrator account and
+      # re-applies the password on every start (x-compose-app.credentials).
+      WUD_AUTH_ADMIN_USER: admin
+      WUD_AUTH_ADMIN_PASSWORD: "${WUD_ADMIN_PASSWORD:-}"
+      # Signs browser sessions; stable, so a restart or update keeps users signed in.
+      WUD_AUTH_SESSION_SECRET: "${WUD_SESSION_SECRET:-}"
+      WUD_STORE_PATH: /store
+      # The default "local" watcher, pointed at the read-only proxy instead of the socket.
+      WUD_WATCHER_LOCAL_HOST: whatsupdocker-socket-proxy
+      WUD_WATCHER_LOCAL_PORT: "2375"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/store:/store   # wud.sqlite: users, containers, update history
+    depends_on:
+      - socket-proxy
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # The shared network to be routed; the app's own network to reach the proxy.
+      - pcs
+      - whatsupdocker
+
+  # Read-only Docker API for WUD: it may list and inspect containers and images and
+  # follow events; every other call (any POST, exec, networks, volumes...) is refused.
+  # See rationale.md.
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    container_name: whatsupdocker-socket-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      IMAGES: "1"
+      EVENTS: "1"
+      POST: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - 2375
+    cpu_shares: 30
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      - whatsupdocker
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between WUD and the socket proxy.
+  whatsupdocker:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: whatsupdocker
+  webui_port: 3000
+  index: /
+  store_app_id: whatsupdocker
+  category: Developer
+  tags: ["developer", "docker", "updates", "notifications"]
+  developer: fmartinou
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  title:
+    en_us: What's Up Docker
+  tagline:
+    en_us: &tagline Get notified when your Docker containers have new versions
+  description:
+    en_us: &description |
+      What's Up Docker (WUD) watches the containers running on your server and tells you
+      when a newer version of their image is published, on Docker Hub, GHCR, Quay, LSCR and
+      many other registries. It understands semantic versions and tag patterns, shows each
+      container's current and newest tag with links to the changelog, keeps a history of
+      the updates it found, and can notify you through ntfy, Gotify, Telegram, Discord,
+      Slack, email, MQTT / Home Assistant and more.
+
+      **How it runs here:** WUD reads the list of containers through a read-only Docker
+      proxy, so it can see every container on this PCS (the dashboard's own included) but
+      cannot start, stop or update any of them. It reports updates; installing them stays
+      with the store and with you. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Signing in.** WUD has its own login. Use the user `admin` and the password shown
+        in this app's **Credentials** (tile menu). More users can be added under
+        Configuration > Users.
+
+        **The first check** runs at start-up and then every hour; it can take a minute
+        before every container shows its latest version.
+
+        **Notifications and registry credentials** are configured with `WUD_TRIGGER_*` and
+        `WUD_REGISTRY_*` variables (see the WUD documentation), added in this app's
+        settings. Docker triggers that update containers are not available here: the
+        Docker access is read-only.
+
+x-compose-app:
+  schema_version: 2
+  version: "9.10.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: whatsupdocker, name: whatsupdocker, upstream-port: 3000 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: whatsupdocker
+  title:
+    en_us: What's Up Docker
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: fmartinou
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
+  secrets:
+    # WUD's administrator password (WUD_AUTH_ADMIN_PASSWORD).
+    WUD_ADMIN_PASSWORD: password:24
+    # Signs WUD's browser sessions (WUD_AUTH_SESSION_SECRET, 32 characters minimum).
+    WUD_SESSION_SECRET: alnum:48
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${WUD_ADMIN_PASSWORD}
+      note:
+        en_us: Signs in to What's Up Docker as its administrator.
+      # WUD re-applies WUD_AUTH_ADMIN_PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # WUD runs as $PUID:$PGID and writes its database here.
+  folders:
+    - /DATA/AppData/$AppID/store

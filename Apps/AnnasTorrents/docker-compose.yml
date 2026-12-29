@@ -46,6 +46,16 @@ services:
       PASSWORD: "${APPSHIELD_PASSWORD:-}"
       # Every address the app is served at, primary first (Maison sets it).
       PUBLIC_URL: "${APP_URLS:-}"
+      # The read-only impact page is public on purpose: it is what share links
+      # point to, and behind the gate every visitor would hit the sign-in. Exempted:
+      #   view         the page itself (served in view mode, no controls)
+      #   api/public/  its data: a redacted snapshot (no paths, names, hashes,
+      #                settings or disk capacity) and its event stream
+      #   app.css, app.js  the two static files it loads
+      # Prefix-matched, no leading slash. Nothing else reaches the backend without
+      # a session: the private API (/api/status, /api/controls, ...) stays gated,
+      # which matters because the gate is its only authentication. See rationale.md.
+      ALLOWED_PATHS: "view,api/public/,app.css,app.js"
     volumes:
       # The gate's own state (sessions.json): without it every restart signs everyone out.
       - ${DATA_ROOT:-/DATA}/AppData/annas-torrents-webui/gate:/data
@@ -66,11 +76,13 @@ services:
   # ── Backend (protected) ────────────────────────────────────────────
   # The FastAPI + embedded-libtorrent app. Not routed: the web UI is
   # only reachable through the AppShield sidecar and is never published to
-  # the host. The BitTorrent peer port (6881 TCP+UDP) *is* published: raw
+  # the host. The BitTorrent peer port (TCP+UDP) *is* published: raw
   # swarm traffic cannot go through an HTTP proxy, and without it no peer
-  # can dial in — hence the `needs-public-ip` tag.
+  # can dial in — hence the `needs-public-ip` tag. Any port does, so Maison
+  # picks a free one (x-compose-app.host-ports.BT_PORT); 6881 is what an older
+  # platform that does not pick one publishes.
   annas-torrents-webui-backend:
-    image: ghcr.io/worph/annas-torrents-webui:1.0.2
+    image: ghcr.io/worph/annas-torrents-webui:1.4.0
     container_name: annas-torrents-webui-backend
     restart: unless-stopped
     # Runs unprivileged as the platform-injected PUID:PGID. The data dir is
@@ -79,15 +91,19 @@ services:
     expose:
       - "8080"          # Web UI — internal only, fronted by the sidecar
     ports:
-      - "6881:6881/tcp" # BitTorrent peer traffic
-      - "6881:6881/udp" # DHT / uTP
+      - "${BT_PORT:-6881}:${BT_PORT:-6881}/tcp" # BitTorrent peer traffic
+      - "${BT_PORT:-6881}:${BT_PORT:-6881}/udp" # DHT / uTP
     environment:
       DATA_DIR: /data
-      TORRENT_PORT: "6881"
+      TORRENT_PORT: "${BT_PORT:-6881}"
       # Public base URL for share links (/view). Points at the SSO-fronted
       # domain so shared links resolve for other viewers.
       PUBLIC_URL: "${APP_URL:-https://annas-torrents-webui-${APP_DOMAIN}}"
       TZ: $TZ
+      # The AppShield gate is the authentication: this service is reachable only
+      # through it (app-private network, no published web port), so no API token.
+      # The app still refuses state-changing requests sent from another site.
+      BEHIND_AUTH_GATE: "1"
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/annas-torrents-webui/data/:/data
     networks:
@@ -148,19 +164,25 @@ x-casaos:
       content from an embedded libtorrent session — no separate torrent client to
       install and wire up.
 
+      Anna's Archive's own servers went offline on 2026-12-16; the torrents live on
+      in the swarm. The app ships the full torrent list (snapshot of 2026-12-10),
+      picks what is least seeded itself, adds torrents by magnet link, and checks
+      live seeder counts with the tracker once a day.
+
       **What you can do:**
-      - Set a target size (TB/GB) and start seeding with one click
+      - Let it use a share of your free disk space (70% by default): it keeps that
+        filled with the least-seeded torrents and gives space back when the disk fills up
+      - Or set a fixed amount (TB/GB) and start seeding with one click
       - Watch live **coverage** — how much of Anna's Archive your seeded torrents represent
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
-      - Review your impact on a read-only `/view` vantage page (behind the login gate
-        like the rest of the app, so it is visible to this server's users, not to the public)
-      - Donate to Anna's Archive directly from the UI
+      - Share your impact: share links open a read-only `/view` page that anyone can
+        see, with your contribution figures only (no controls, file names or disk details)
 
-      **Protected by AppShield:** every route, including `/view`, is fronted by your
-      server's single sign-on, so only you can reach it — no login page to configure.
+      **Protected by AppShield:** the dashboard and every control are fronted by your
+      server's single sign-on, so only you can reach them — no login page to configure.
       On a server without single sign-on, use the app password Maison shows on first
-      open (also in the tile menu under **Credentials**).
-      Share links therefore do not open for anyone without access to this server.
+      open (also in the tile menu under **Credentials**). Only the `/view` impact page
+      is public.
 
       **Note on safety:** this app downloads and seeds real content. Distributing
       certain materials may not be legal in all jurisdictions; seed at your own risk.
@@ -173,20 +195,26 @@ x-casaos:
       télécharge et partage le contenu réel via une session libtorrent embarquée —
       aucun client torrent séparé à installer.
 
+      Les serveurs d'Anna's Archive sont hors ligne depuis le 16/12/2026 ; les torrents
+      continuent de vivre dans le swarm. L'application embarque la liste complète des
+      torrents (instantané du 10/12/2026), choisit elle-même les moins partagés, les
+      ajoute par lien magnet et vérifie chaque jour le nombre de seeders auprès du tracker.
+
       **Ce que vous pouvez faire :**
-      - Définir une taille cible (To/Go) et démarrer le partage en un clic
+      - Lui laisser une part de l'espace libre du disque (70 % par défaut) : elle la
+        remplit avec les torrents les moins partagés et rend de la place quand le disque se remplit
+      - Ou fixer une quantité (To/Go) et démarrer le partage en un clic
       - Suivre la **couverture** en direct de la portion d'Anna's Archive que vous préservez
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
-      - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
-        connexion comme le reste de l'app : accessible aux utilisateurs de ce serveur, pas au public)
-      - Faire un don à Anna's Archive directement depuis l'interface
+      - Partager votre impact : les liens de partage ouvrent une page `/view` en lecture
+        seule, visible par tous, qui ne montre que vos chiffres de contribution (ni
+        commandes, ni noms de fichiers, ni détails du disque)
 
-      **Protégé par AppShield :** toutes les routes, y compris `/view`, sont protégées
-      par l'authentification unique de votre serveur — aucune page de connexion à configurer.
+      **Protégé par AppShield :** le tableau de bord et toutes les commandes sont protégés
+      par l'authentification unique de votre serveur, sans page de connexion à configurer.
       Sur un serveur sans authentification unique, utilisez le mot de passe de l'app que
       Maison affiche à la première ouverture (aussi dans le menu de la tuile, sous
-      **Identifiants**). Les liens de partage ne s'ouvrent donc pas pour qui n'a pas
-      d'accès à ce serveur.
+      **Identifiants**). Seule la page d'impact `/view` est publique.
   tips:
     before_install:
       en_us: |
@@ -197,17 +225,20 @@ x-casaos:
           shows on first open (also in the tile menu under **Credentials**).
 
         **BitTorrent connectivity**
-        - Peer traffic uses port **6881 (TCP + UDP)**, published directly to the
-          host. Forward/open 6881 on your router so peers can reach you.
+        - Peer traffic uses one port (TCP + UDP), published directly to the host:
+          Maison picks a free one, listed in Settings › Ports. If your server
+          sits behind a router or firewall, forward/open that port so peers can
+          reach you.
         - Needs a publicly reachable IP. Behind CGNAT, or on a PCS routed through
           the mesh tunnel, the app still runs but only makes outbound
           connections: far fewer peers, and nobody can download from you.
 
         **Getting started**
-        1. Set a contribution target (in TB or GB) and click *Start contributing*.
-        2. The app fetches the prioritized torrent list and begins downloading +
-           seeding to its data volume.
-        3. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
+        1. By default the app uses **70% of the free disk space**: within a minute
+           it starts downloading + seeding the least-seeded torrents, and removes
+           the best-seeded ones if the disk fills up with other things. Change the
+           share, or switch to a **fixed amount**, at the top of *Contribute*.
+        2. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
         **Data** is stored under `/DATA/AppData/annas-torrents-webui/data`
         (.torrent files, seeded content, and libtorrent resume state — seeding
@@ -242,7 +273,7 @@ x-compose-app:
       # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
       change:
         apply: env
-  version: "1.0.2"
+  version: "1.4.0"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -266,19 +297,25 @@ x-compose-app:
       content from an embedded libtorrent session — no separate torrent client to
       install and wire up.
 
+      Anna's Archive's own servers went offline on 2026-12-16; the torrents live on
+      in the swarm. The app ships the full torrent list (snapshot of 2026-12-10),
+      picks what is least seeded itself, adds torrents by magnet link, and checks
+      live seeder counts with the tracker once a day.
+
       **What you can do:**
-      - Set a target size (TB/GB) and start seeding with one click
+      - Let it use a share of your free disk space (70% by default): it keeps that
+        filled with the least-seeded torrents and gives space back when the disk fills up
+      - Or set a fixed amount (TB/GB) and start seeding with one click
       - Watch live **coverage** — how much of Anna's Archive your seeded torrents represent
       - Track **disk used**, **upload/download bandwidth**, and **swarm health** (seeders/leechers) in near real time
-      - Review your impact on a read-only `/view` vantage page (behind the login gate
-        like the rest of the app, so it is visible to this server's users, not to the public)
-      - Donate to Anna's Archive directly from the UI
+      - Share your impact: share links open a read-only `/view` page that anyone can
+        see, with your contribution figures only (no controls, file names or disk details)
 
-      **Protected by AppShield:** every route, including `/view`, is fronted by your
-      server's single sign-on, so only you can reach it — no login page to configure.
+      **Protected by AppShield:** the dashboard and every control are fronted by your
+      server's single sign-on, so only you can reach them — no login page to configure.
       On a server without single sign-on, use the app password Maison shows on first
-      open (also in the tile menu under **Credentials**).
-      Share links therefore do not open for anyone without access to this server.
+      open (also in the tile menu under **Credentials**). Only the `/view` impact page
+      is public.
 
       **Note on safety:** this app downloads and seeds real content. Distributing
       certain materials may not be legal in all jurisdictions; seed at your own risk.
@@ -291,20 +328,26 @@ x-compose-app:
       télécharge et partage le contenu réel via une session libtorrent embarquée —
       aucun client torrent séparé à installer.
 
+      Les serveurs d'Anna's Archive sont hors ligne depuis le 16/12/2026 ; les torrents
+      continuent de vivre dans le swarm. L'application embarque la liste complète des
+      torrents (instantané du 10/12/2026), choisit elle-même les moins partagés, les
+      ajoute par lien magnet et vérifie chaque jour le nombre de seeders auprès du tracker.
+
       **Ce que vous pouvez faire :**
-      - Définir une taille cible (To/Go) et démarrer le partage en un clic
+      - Lui laisser une part de l'espace libre du disque (70 % par défaut) : elle la
+        remplit avec les torrents les moins partagés et rend de la place quand le disque se remplit
+      - Ou fixer une quantité (To/Go) et démarrer le partage en un clic
       - Suivre la **couverture** en direct de la portion d'Anna's Archive que vous préservez
       - Suivre l'**espace disque**, la **bande passante** et la **santé du swarm** en temps quasi réel
-      - Consulter votre impact sur une page `/view` en lecture seule (derrière la barrière de
-        connexion comme le reste de l'app : accessible aux utilisateurs de ce serveur, pas au public)
-      - Faire un don à Anna's Archive directement depuis l'interface
+      - Partager votre impact : les liens de partage ouvrent une page `/view` en lecture
+        seule, visible par tous, qui ne montre que vos chiffres de contribution (ni
+        commandes, ni noms de fichiers, ni détails du disque)
 
-      **Protégé par AppShield :** toutes les routes, y compris `/view`, sont protégées
-      par l'authentification unique de votre serveur — aucune page de connexion à configurer.
+      **Protégé par AppShield :** le tableau de bord et toutes les commandes sont protégés
+      par l'authentification unique de votre serveur, sans page de connexion à configurer.
       Sur un serveur sans authentification unique, utilisez le mot de passe de l'app que
       Maison affiche à la première ouverture (aussi dans le menu de la tuile, sous
-      **Identifiants**). Les liens de partage ne s'ouvrent donc pas pour qui n'a pas
-      d'accès à ce serveur.
+      **Identifiants**). Seule la page d'impact `/view` est publique.
   developer: cparthiv
   category: Downloader
   icon: icon.png
@@ -313,6 +356,13 @@ x-compose-app:
     - screenshot-1.png
   # Raw TCP/UDP must be dialled from the internet: hidden on a box behind NAT or the tunnel.
   requires: [public-ip]
+  # The BitTorrent peer port: any free one, picked by Maison and published by the
+  # backend's own ports: entries.
+  host-ports:
+    BT_PORT:
+      protocol: tcp+udp
+      label:
+        en_us: BitTorrent peers
   # Sum of the service limits (~2.1G: the torrent backend and the gate) plus headroom.
   resources:
     recommended: { memory: 3G }
@@ -328,17 +378,20 @@ x-compose-app:
         shows on first open (also in the tile menu under **Credentials**).
 
       **BitTorrent connectivity**
-      - Peer traffic uses port **6881 (TCP + UDP)**, published directly to the
-        host. Forward/open 6881 on your router so peers can reach you.
+      - Peer traffic uses one port (TCP + UDP), published directly to the host:
+        Maison picks a free one, listed in Settings › Ports. If your server
+        sits behind a router or firewall, forward/open that port so peers can
+        reach you.
       - Needs a publicly reachable IP. Behind CGNAT, or on a PCS routed through
         the mesh tunnel, the app still runs but only makes outbound
         connections: far fewer peers, and nobody can download from you.
 
       **Getting started**
-      1. Set a contribution target (in TB or GB) and click *Start contributing*.
-      2. The app fetches the prioritized torrent list and begins downloading +
-         seeding to its data volume.
-      3. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
+      1. By default the app uses **70% of the free disk space**: within a minute
+         it starts downloading + seeding the least-seeded torrents, and removes
+         the best-seeded ones if the disk fills up with other things. Change the
+         share, or switch to a **fixed amount**, at the top of *Contribute*.
+      2. The dashboard updates coverage, disk, bandwidth, and swarm stats live.
 
       **Data** is stored under `/DATA/AppData/annas-torrents-webui/data`
       (.torrent files, seeded content, and libtorrent resume state — seeding

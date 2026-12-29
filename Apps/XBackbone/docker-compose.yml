@@ -1,0 +1,217 @@
+name: xbackbone
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # XBackBone (PHP) served by nginx + php-fpm, in one LinuxServer image.
+  xbackbone:
+    image: lscr.io/linuxserver/xbackbone:3.8.2-ls253
+    container_name: xbackbone
+    restart: unless-stopped
+    # LinuxServer's image starts as root (s6 init, nginx, php-fpm) and runs the
+    # app as PUID:PGID. It only touches its own app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    # Plain HTTP only: the platform's proxy terminates TLS. The image's 443
+    # listener (self-signed) is not used.
+    expose:
+      - "80"
+    networks:
+      - pcs
+    volumes:
+      # Everything XBackBone keeps: config.php, the SQLite database, uploaded
+      # files (www/xbackbone/storage), logs, and the image's nginx/php settings.
+      # php/php-local.ini is seeded to raise PHP's 2 MB upload limit.
+      - ${DATA_ROOT:-/DATA}/AppData/xbackbone/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: xbackbone
+  webui_port: 80
+  architectures:
+    - amd64
+    - arm64
+  category: Files
+  tags: ["files", "sharing", "sharex", "screenshots"]
+  developer: Sergio Brighenti
+  author: LinuxServer.io
+  title:
+    en_us: XBackBone
+  tagline:
+    en_us: Self-hosted file and screenshot sharing for ShareX and the command line.
+  description:
+    en_us: |
+      XBackBone is a simple, lightweight file manager for instant sharing. Upload
+      screenshots, images, GIFs, videos, code, text or any file, and get a short link
+      to share it. It works as a custom uploader for ShareX on Windows and comes with
+      ready-made upload scripts for Linux and macOS.
+
+      - Image, video, audio, code and text previews, and plain downloads for the rest
+      - Upload from the web page, ShareX, or a shell script generated for your account
+      - Upload history with search, ordering and public/private links
+      - Several users with their own quotas, managed by the administrator
+
+      Sign in as `admin` with the password shown when you first open the app. Uploads
+      are kept under `/DATA/AppData/xbackbone/`.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  store_app_id: xbackbone
+  tips:
+    before_install:
+      en_us: |
+        🔐 Sign in as `admin` with the password Maison generated for this install. It is
+        shown the first time you open the app, and again from the tile menu under
+        **Credentials**. You can change it in XBackBone under **Profile**; the
+        Credentials dialog then keeps showing the first one.
+
+        📤 To upload from **ShareX**, or from Linux/macOS with a script, open your
+        profile in XBackBone: it offers a ready-made ShareX config and upload script with
+        your personal token.
+
+        👥 Sign-up is off: only the administrator creates accounts (**Users**). Shared
+        links of public uploads open without signing in; everything else needs the login.
+
+        📂 Settings, the database and every uploaded file live in
+        `/DATA/AppData/xbackbone/config`.
+
+        🔗 Share links use the address the app was installed at. If the box's address
+        changes later, update `base_url` in
+        `/DATA/AppData/xbackbone/config/www/xbackbone/config.php`.
+
+x-compose-app:
+  schema_version: 2
+  id: xbackbone
+  version: "3.8.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. Its upstream-port is in the service's expose:.
+  routes:
+    - { service: xbackbone, name: xbackbone, upstream-port: 80 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and older Maison builds, and must match.
+  title:
+    en_us: XBackBone
+  tagline:
+    en_us: Self-hosted file and screenshot sharing for ShareX and the command line.
+  description:
+    en_us: |
+      XBackBone is a simple, lightweight file manager for instant sharing. Upload
+      screenshots, images, GIFs, videos, code, text or any file, and get a short link
+      to share it. It works as a custom uploader for ShareX on Windows and comes with
+      ready-made upload scripts for Linux and macOS.
+
+      - Image, video, audio, code and text previews, and plain downloads for the rest
+      - Upload from the web page, ShareX, or a shell script generated for your account
+      - Upload history with search, ordering and public/private links
+      - Several users with their own quotas, managed by the administrator
+
+      Sign in as `admin` with the password shown when you first open the app. Uploads
+      are kept under `/DATA/AppData/xbackbone/`.
+  developer: Sergio Brighenti
+  category: Files
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🔐 Sign in as `admin` with the password Maison generated for this install. It is
+      shown the first time you open the app, and again from the tile menu under
+      **Credentials**. You can change it in XBackBone under **Profile**; the
+      Credentials dialog then keeps showing the first one.
+
+      📤 To upload from **ShareX**, or from Linux/macOS with a script, open your
+      profile in XBackBone: it offers a ready-made ShareX config and upload script with
+      your personal token.
+
+      👥 Sign-up is off: only the administrator creates accounts (**Users**). Shared
+      links of public uploads open without signing in; everything else needs the login.
+
+      📂 Settings, the database and every uploaded file live in
+      `/DATA/AppData/xbackbone/config`.
+
+      🔗 Share links use the address the app was installed at. If the box's address
+      changes later, update `base_url` in
+      `/DATA/AppData/xbackbone/config/www/xbackbone/config.php`.
+  # Created and owned by PUID:PGID before every `up`, so Docker never creates a
+  # root-owned bind source; the image's init then re-owns what it copies in.
+  folders:
+    - path: /DATA/AppData/xbackbone/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    XBACKBONE_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${XBACKBONE_ADMIN_PASSWORD}
+  steps:
+    # Until it is installed, XBackBone sends every visitor to its web installer,
+    # which creates the `admin` account for whoever submits it first. Submit it
+    # here instead, through the app's own installer form, with the generated
+    # password and the app's address as base_url (XBackBone builds every link
+    # from it). The other values are the ones the form itself offers: SQLite and
+    # local storage, both linked into /config by the image. Guarded on
+    # config.php, which the installer writes last, so a restore, reinstall or
+    # update never installs again.
+    #
+    # Then, on every up, the installer is removed and XBackBone's own
+    # `bin/migrate` brings the database up to the image's version (a no-op when
+    # it already is). The installer means to delete itself, but in this image it
+    # is owned by root, so it would stay reachable and offer "Finalize update" to
+    # anyone; each new container brings it back.
+    - name: install
+      at: started
+      run: always
+      timeout: 10m
+      script: |
+        # nginx starts once the image's init has linked config.php, the database
+        # and storage into /config, so wait until the app answers.
+        ready=
+        for i in $(seq 120); do
+          if compose exec -T xbackbone curl -sS -o /dev/null http://127.0.0.1/ >/dev/null 2>&1; then
+            ready=1; break
+          fi
+          sleep 3
+        done
+        [ -n "$ready" ] || { echo "xbackbone did not finish its init in time" >&2; exit 1; }
+        if [ ! -e "$APP_DIR/config/www/xbackbone/config.php" ]; then
+          compose exec -T -e XBACKBONE_ADMIN_PASSWORD \
+            -e XBACKBONE_URL="${APP_URL:-https://xbackbone-${APP_DOMAIN}}" \
+            -e XBACKBONE_ADMIN_EMAIL="admin@${APP_DOMAIN:-localhost}" xbackbone sh -c '
+              [ -n "$XBACKBONE_ADMIN_PASSWORD" ] || exit 1
+              curl -fsS -o /dev/null -X POST http://127.0.0.1/install/ \
+                --data-urlencode "base_url=$XBACKBONE_URL" \
+                --data-urlencode "connection=sqlite" \
+                --data-urlencode "dsn=/app/www/public/resources/database/xbackbone.db" \
+                --data-urlencode "db_user=" --data-urlencode "db_password=" \
+                --data-urlencode "storage_driver=local" \
+                --data-urlencode "storage_path=/app/www/public/storage" \
+                --data-urlencode "email=$XBACKBONE_ADMIN_EMAIL" \
+                --data-urlencode "password=$XBACKBONE_ADMIN_PASSWORD"'
+          [ -e "$APP_DIR/config/www/xbackbone/config.php" ] || {
+            echo "the XBackBone installer did not complete" >&2; exit 1; }
+        fi
+        compose exec -T xbackbone rm -rf /app/www/public/install
+        compose exec -T -u abc -w /app/www/public xbackbone php bin/migrate

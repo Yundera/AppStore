@@ -1,0 +1,218 @@
+name: yaak
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # AppShield: the SSO gate in front of the desktop. It is the only service on
+  # the shared network and the one the route points at; the backend has no login
+  # of its own here and is reachable only through it.
+  yaak:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: yaak
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: yaak
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "yaak-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's sessions (sessions.json): without it every recreate (update,
+      # restore, config save) signs everyone out. The gate runs as uid 65534;
+      # `folders` gives it this directory.
+      - ${DATA_ROOT:-/DATA}/AppData/yaak/gate:/data
+    depends_on:
+      - yaak-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On the shared network for the platform's proxy, and on the app's own
+      # network, where the backend lives.
+      - pcs
+      - yaak-internal
+
+  yaak-backend:
+    image: lscr.io/linuxserver/yaak:v2026.9.1-ls36
+    container_name: yaak-backend
+    # Fixed hostname: the desktop session names the host it was started on.
+    hostname: yaak-backend
+    restart: unless-stopped
+    # No `user:`: the linuxserver s6 init starts as root, owns /config for
+    # PUID:PGID and runs the desktop and Yaak as that user. It touches only
+    # the app folder below.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      TITLE: Yaak
+      # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
+      # image's own basic auth, a second login behind AppShield.
+    volumes:
+      # The whole home of the desktop user (HOME=/config): Yaak's database of
+      # workspaces, requests, environments and response history
+      # (~/.local/share/app.yaak.desktop), its settings, the desktop settings,
+      # and any files the user keeps there (the file dialogs open in /config).
+      - ${DATA_ROOT:-/DATA}/AppData/yaak/config:/config
+    # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
+    # and is not used). /dev/dri is not mapped: a GPU only speeds up
+    # encoding, and a box without one must still start the app.
+    expose:
+      - 3000
+    # The desktop and its stream need far more than Docker's 64M /dev/shm
+    # (the image documents 1gb).
+    shm_size: "1gb"
+    ulimits:
+      # No core dumps: a crash would otherwise leave GBs in /config.
+      core:
+        soft: 0
+        hard: 0
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      # App-private: reached only through the gate.
+      - yaak-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private link between the gate and the desktop.
+  yaak-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: yaak
+  title:
+    en_us: Yaak
+  tagline:
+    en_us: Yaak, the desktop API client for REST, GraphQL and gRPC, streamed to your browser.
+  description:
+    en_us: |
+      Yaak is a desktop API client for organizing and executing REST, GraphQL, WebSocket, Server-Sent Events and gRPC requests: collections in workspaces and folders, environments and variables, request chaining with template functions, authentication helpers (Basic, Bearer, OAuth 2, JWT, AWS), cookie jars, response history, and import from Postman, Insomnia, OpenAPI and cURL. This app runs the full Yaak desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can build and send requests from any web browser, on any device, and reach APIs on your server's network.
+
+      Your workspaces, requests, environments, response history and settings live in the app's home folder (/config), kept in the app folder: they survive restarts, updates and reinstalls. Yaak is open source and free for personal use; using it at work requires a commercial licence from yaak.app. Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: Yaak
+  category: Developer
+  # Developer tooling (an API client).
+  audience: technical
+  # Free for personal use; a commercial licence is sold for work use.
+  cost: freemium
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # A full desktop streamed to the browser, every frame encoded on the server.
+  resources:
+    min: { cpu: 2, memory: 4G }
+    recommended: { cpu: 4, memory: 8G }
+  tips:
+    en_us: |
+      Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      No account is needed. The first start asks how you would like to get started: **Try Yaak with a real API** opens an example workspace with ready-made requests (press the send arrow at the end of the URL bar), **Start fresh** opens an empty one, and **Migrate from another tool** imports a Postman, Insomnia, Bruno, OpenAPI or cURL collection. Workspaces, requests, environments and response history are kept in the app's home folder (/config), in the app folder. Requests run from your server, so addresses on its local network are reachable. Yaak is free for personal use; for work use it starts a 30-day commercial trial (the **Commercial Trial** badge at the top right), and a licence bought at yaak.app is entered under Settings (the gear icon) > **License** > **Activate License**. Update Yaak by updating the app from the store.
+
+      The Selkies side panel (the handle on the left edge of the screen) uploads files from your device (they land in the Desktop folder of the app's home, for example a collection to import), downloads them back, and shares the clipboard. Some shortcuts (Ctrl+W, Ctrl+N) are taken by your browser; full-screen mode (from the side panel) passes more of them through.
+
+      If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If you closed Yaak, right-click the empty desktop and choose **Yaak** to start it again; your workspaces and settings are kept.
+  routes:
+    - { service: yaak, name: yaak, upstream-port: 80 }
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  folders:
+    # AppShield runs as nobody (65534) and keeps its sessions here.
+    - path: /DATA/AppData/yaak/gate
+      user: "65534"
+      group: "65534"
+    # The desktop user runs as $PUID:$PGID and must own its home.
+    - path: /DATA/AppData/yaak/config
+      user: $PUID
+      group: $PGID
+      mode: "0750"
+
+x-casaos:
+  store_app_id: yaak
+  main: yaak
+  webui_port: 80
+  index: /
+  title:
+    en_us: Yaak
+  tagline:
+    en_us: Yaak, the desktop API client for REST, GraphQL and gRPC, streamed to your browser.
+  description:
+    en_us: |
+      Yaak is a desktop API client for organizing and executing REST, GraphQL, WebSocket, Server-Sent Events and gRPC requests: collections in workspaces and folders, environments and variables, request chaining with template functions, authentication helpers (Basic, Bearer, OAuth 2, JWT, AWS), cookie jars, response history, and import from Postman, Insomnia, OpenAPI and cURL. This app runs the full Yaak desktop program on your server (the linuxserver.io image, streamed to your browser with Selkies), so you can build and send requests from any web browser, on any device, and reach APIs on your server's network.
+
+      Your workspaces, requests, environments, response history and settings live in the app's home folder (/config), kept in the app folder: they survive restarts, updates and reinstalls. Yaak is open source and free for personal use; using it at work requires a commercial licence from yaak.app. Everything runs on the server's CPU; a GPU is not required. The app is protected by your server's single sign-on. A streamed desktop is demanding: it needs at least 2 CPU cores and 4 GB of memory, 4 cores and 8 GB recommended.
+  developer: Yaak
+  author: Yundera
+  category: Developer
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    before_install:
+      en_us: |
+        Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        No account is needed. The first start asks how you would like to get started: **Try Yaak with a real API** opens an example workspace with ready-made requests (press the send arrow at the end of the URL bar), **Start fresh** opens an empty one, and **Migrate from another tool** imports a Postman, Insomnia, Bruno, OpenAPI or cURL collection. Workspaces, requests, environments and response history are kept in the app's home folder (/config), in the app folder. Requests run from your server, so addresses on its local network are reachable. Yaak is free for personal use; for work use it starts a 30-day commercial trial (the **Commercial Trial** badge at the top right), and a licence bought at yaak.app is entered under Settings (the gear icon) > **License** > **Activate License**. Update Yaak by updating the app from the store.
+
+        The Selkies side panel (the handle on the left edge of the screen) uploads files from your device (they land in the Desktop folder of the app's home, for example a collection to import), downloads them back, and shares the clipboard. Some shortcuts (Ctrl+W, Ctrl+N) are taken by your browser; full-screen mode (from the side panel) passes more of them through.
+
+        If the screen stays black with "WebSocket disconnected", reload the page: your sign-in has expired and the reload takes you through it again. If you closed Yaak, right-click the empty desktop and choose **Yaak** to start it again; your workspaces and settings are kept.

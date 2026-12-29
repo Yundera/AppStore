@@ -24,6 +24,7 @@ x-authentik-env: &authentik-env
   AUTHENTIK_BOOTSTRAP_EMAIL: akadmin@${APP_DOMAIN}
   # The address authentik writes into links and shows its admins. It seeds the
   # base URL setting while that is empty and never overwrites it afterwards.
+  # Required since 2026.11: without a base URL authentik does not start.
   AUTHENTIK_WEB__BASE_URL: ${APP_URL:-https://authentik-${APP_DOMAIN}}
   AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
 
@@ -56,7 +57,7 @@ services:
     logging: *logging
 
   authentik:
-    image: ghcr.io/goauthentik/server:2026.8.6
+    image: ghcr.io/goauthentik/server:2026.11.1
     container_name: authentik
     restart: unless-stopped
     command: server
@@ -93,7 +94,7 @@ services:
     logging: *logging
 
   authentik-worker:
-    image: ghcr.io/goauthentik/server:2026.8.6
+    image: ghcr.io/goauthentik/server:2026.11.1
     container_name: authentik-worker
     restart: unless-stopped
     command: worker
@@ -189,7 +190,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "2026.8.6"
+  version: "2026.11.1"
   id: authentik
   # How the app is reached, stated without a domain or a proxy: the box's
   # routing setting decides. authentik's plain-HTTP listener is 9000.

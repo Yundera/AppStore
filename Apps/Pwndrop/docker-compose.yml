@@ -1,0 +1,194 @@
+name: pwndrop
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  pwndrop:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: pwndrop
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: pwndrop
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "pwndrop-backend"
+      BACKEND_PORT: "8080"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/pwndrop/gate:/data
+    depends_on:
+      pwndrop-backend:
+        condition: service_healthy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the
+      # app's own network to reach the backend.
+      - pcs
+      - pwndrop-internal
+
+  pwndrop-backend:
+    image: lscr.io/linuxserver/pwndrop:1.0.1-ls173
+    container_name: pwndrop-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and then
+    # runs pwndrop as PUID:PGID. It touches its own app folder only (rule D1).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The admin panel opens only after a visit to this path (it sets pwndrop's
+      # admin cookie); the route below opens the tile on it. Read on first start
+      # only: it can be changed later in pwndrop's settings.
+      SECRET_PATH: "/pwndrop"
+    # Plain HTTP only (8080); pwndrop's self-signed 4443 is not used (the platform
+    # terminates TLS), and nothing is published.
+    expose:
+      - 8080
+    volumes:
+      # Everything pwndrop keeps: /config/data holds its database (pwndrop.db:
+      # account, sessions, settings, file records) and the uploaded files.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    healthcheck:
+      # The image's own readiness probe (nc is in it).
+      test: ["CMD", "nc", "-z", "localhost", "8080"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - pwndrop-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  pwndrop-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: pwndrop
+  webui_port: 80
+  index: /pwndrop
+  category: Utilities
+  tags: ["file-sharing", "webdav", "security", "red-team"]
+  developer: LinuxServer.io
+  author: Kuba Gretzky
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Pwndrop
+  tagline:
+    en_us: &tagline Self-hosted file drop for red teams and private sharing
+  description:
+    en_us: &description |
+      Pwndrop is a self-deployable file hosting service for sending out red teaming payloads or securely sharing your private files over HTTP and WebDAV. Upload a file from its admin panel and it is served at a path you choose. Each file can be disabled, given a different download name and MIME type, served through a redirect, or "paused" so a harmless facade file is served in its place until you switch it back.
+
+      Here the whole app, download links included, sits behind your server account (single sign-on): a link only works for someone signed in to your server. On your first visit, pwndrop asks you to create its admin account; after that the admin panel needs that login too, and nobody else can create an account.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** Pwndrop is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows in the tile menu under **Credentials**.
+
+        **First visit:** the tile opens pwndrop's admin path (`/pwndrop`), which unlocks the admin panel in your browser. Pwndrop then asks you to **create its admin account** (choose a username and password). From then on the admin panel asks for that login.
+
+        **Sharing:** upload files from the admin panel, then copy their link. Links work for anyone signed in to your server; other visitors are stopped at the sign-in.
+
+        **Decoy redirect:** in a browser that has not opened `/pwndrop`, any address that is not one of your files is redirected to pwndrop's decoy page. Open the tile (or `/pwndrop`) to reach the admin panel; the decoy address is set in pwndrop's settings (gear icon).
+
+        Access via: `${APP_URL:-https://pwndrop-${APP_DOMAIN}}/pwndrop`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: pwndrop
+  version: "1.0.1"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to the server-account gate in front of pwndrop. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable. Pwndrop's own admin account is the one you create on your first visit.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest. The tile
+  # opens pwndrop's secret admin path, which unlocks the admin panel.
+  routes:
+    - { service: pwndrop, name: pwndrop, upstream-port: 80, path: /pwndrop }
+  # The gate runs as nobody, so its folder must exist with that owner. Pwndrop's
+  # config folder is created for PUID:PGID, the user its init hands it to.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/$AppID/config
+  title:
+    en_us: Pwndrop
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: LinuxServer.io
+  category: Utilities
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24

@@ -1,0 +1,199 @@
+name: sickgear
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate. It is the routed service, so it is the only service the
+  # internet can reach. SickGear has no login of its own by default, so the gate
+  # is what keeps the dashboard private.
+  #
+  # The gate owns the bare name `sickgear`: its hostname is the gate's APP_NAME
+  # (session cookie, assertion audience) and its container_name is where the
+  # provider POSTs back-channel logout. The backend is therefore
+  # `sickgear-backend`.
+  sickgear-gate:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: sickgear
+    hostname: sickgear
+    restart: unless-stopped
+    expose:
+      - 80
+    networks:
+      - pcs
+    environment:
+      BACKEND_HOST: sickgear-backend
+      BACKEND_PORT: "8081"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/sickgear/gate:/data
+    depends_on:
+      - sickgear-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  sickgear-backend:
+    image: lscr.io/linuxserver/sickgear:release_3.37.12-ls364
+    container_name: sickgear-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init needs root to map PUID/PGID onto its
+    # `abc` user, then runs SickGear as `abc` = $PUID:$PGID (see rationale.md).
+    expose:
+      - 8081
+    # Not routed and not published. It sits on `pcs` because SickGear is the
+    # client of other apps on this server: it sends episodes to qBittorrent,
+    # SABnzbd or Deluge, queries Jackett/Prowlarr Torznab feeds and notifies
+    # Jellyfin, all by container name. Nothing outside the host reaches it.
+    networks:
+      - pcs
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    volumes:
+      # config.ini, sickbeard.db (shows, episodes, history), cache.db,
+      # failed.db, logs and the image cache: SickGear runs with
+      # --datadir /config, so this is all of its state.
+      - ${DATA_ROOT:-/DATA}/AppData/sickgear/config:/config
+      # Shared TV library, the same folder Sonarr and Jellyfin use.
+      - ${DATA_ROOT:-/DATA}/Media/TV Shows:/tv
+      # Shared downloads folder, where the download clients finish their files.
+      - ${DATA_ROOT:-/DATA}/Downloads:/downloads
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: sickgear-gate
+  index: /
+  webui_port: 80
+  tips:
+    before_install:
+      en_us: |
+        📺 **SickGear** watches for new episodes of the shows you follow, downloads them through your download client and files them, renamed, into your TV library.
+
+        🔐 **Protected by your server account (single sign-on).** SickGear sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        ➕ **Getting started:** in **Config → Media Providers**, enable the indexers you use; in **Config → Search**, set your torrent or NZB client; then **Shows → Add Shows**, search for a show and pick `/tv` as its parent folder.
+
+        🔗 **Use container names for other apps on this server:** `http://qbittorrent-backend:80` for qBittorrent, `http://jackett-backend:9117` or `http://prowlarr-backend:9696` for Torznab indexers. In **Config → Post Processing**, use `/downloads` as the folder to scan.
+
+        📂 Settings and the show database live in `/DATA/AppData/sickgear/`. SickGear can read and write `/DATA/Media/TV Shows` (mounted at `/tv`, shared with Sonarr and Jellyfin) and `/DATA/Downloads` (mounted at `/downloads`).
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "personal"]
+  developer: SickGear
+  description:
+    en_us: SickGear manages your TV shows and anime. It watches for new episodes of the shows you follow and, when they are posted, sends them to your torrent or Usenet download client, then renames and files them into your library with artwork and metadata and notifies your media server. It keeps an episode history, handles failed downloads and can track shows across several sources. SickGear has read and write access to /DATA/Media/TV Shows (your TV library) and /DATA/Downloads.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: TV show and anime episode manager for your download clients.
+  title:
+    en_us: SickGear
+  store_app_id: sickgear
+  is_uncontrolled: false
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  version: "3.37.12"
+  # The first route is the web UI.
+  routes:
+    - { service: sickgear-gate, name: sickgear, upstream-port: 80 }
+  id: sickgear
+  title:
+    en_us: SickGear
+  tagline:
+    en_us: TV show and anime episode manager for your download clients.
+  description:
+    en_us: SickGear manages your TV shows and anime. It watches for new episodes of the shows you follow and, when they are posted, sends them to your torrent or Usenet download client, then renames and files them into your library with artwork and metadata and notifies your media server. It keeps an episode history, handles failed downloads and can track shows across several sources. SickGear has read and write access to /DATA/Media/TV Shows (your TV library) and /DATA/Downloads.
+  developer: SickGear
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      📺 **SickGear** watches for new episodes of the shows you follow, downloads them through your download client and files them, renamed, into your TV library.
+
+      🔐 **Protected by your server account (single sign-on).** SickGear sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      ➕ **Getting started:** in **Config → Media Providers**, enable the indexers you use; in **Config → Search**, set your torrent or NZB client; then **Shows → Add Shows**, search for a show and pick `/tv` as its parent folder.
+
+      🔗 **Use container names for other apps on this server:** `http://qbittorrent-backend:80` for qBittorrent, `http://jackett-backend:9117` or `http://prowlarr-backend:9696` for Torznab indexers. In **Config → Post Processing**, use `/downloads` as the folder to scan.
+
+      📂 Settings and the show database live in `/DATA/AppData/sickgear/`. SickGear can read and write `/DATA/Media/TV Shows` (mounted at `/tv`, shared with Sonarr and Jellyfin) and `/DATA/Downloads` (mounted at `/downloads`).
+  # Created and chowned before every up. SickGear runs as $PUID:$PGID once the
+  # image's init has dropped root, so the library and download folders must be
+  # the user's for it to write there.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Media/TV Shows
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID

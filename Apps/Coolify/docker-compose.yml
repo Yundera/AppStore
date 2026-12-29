@@ -13,7 +13,7 @@ services:
   # websocket 6002); its own proxy config sends /app/* and /terminal/ws to the last
   # two, and this does the same, so the browser reaches all of them on one host.
   coolify-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: coolify-router
     restart: unless-stopped
     cpu_shares: 80
@@ -39,7 +39,7 @@ services:
       retries: 3
 
   coolify:
-    image: ghcr.io/coollabsio/coolify:4.7.9
+    image: ghcr.io/coollabsio/coolify:4.7.13
     container_name: coolify-app
     restart: unless-stopped
     cpu_shares: 80
@@ -127,7 +127,7 @@ services:
       - coolify-internal
 
   coolify-redis:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.2-alpine
     container_name: coolify-redis
     restart: unless-stopped
     cpu_shares: 50
@@ -265,7 +265,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "4.7.9"
+  version: "4.7.13"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -302,6 +302,23 @@ x-compose-app:
     COOLIFY_PUSHER_APP_ID: hex:16
     COOLIFY_PUSHER_APP_KEY: hex:16
     COOLIFY_PUSHER_APP_SECRET: hex:32
+  # Coolify registers the machine it runs on as its "localhost" server and reads that
+  # server's SSH key from this file at start; its own installer creates it the same way.
+  # Without it every use of localhost (the Terminal page) is a 404 until Coolify's checks
+  # mark the server unreachable. No `secrets` generator makes a key pair. Coolify imports
+  # the file into its database once, then removes it, and ignores a later one.
+  steps:
+    - name: localhost-ssh-key
+      at: setup
+      run: once
+      script: |
+        [ -e "$APP_DIR/ssh/keys/id.root@host.docker.internal" ] && exit 0
+        docker run --rm -i --entrypoint sh -v "$APP_DIR/ssh:/ssh" \
+          ghcr.io/coollabsio/coolify:4.7.13 -s <<'SH'
+        set -e
+        mkdir -p /ssh/keys
+        ssh-keygen -q -t ed25519 -N "" -C coolify -f /ssh/keys/id.root@host.docker.internal
+        SH
   # The coolify image runs as www-data (uid/gid 9999, as Coolify's own installer
   # chowns /data/coolify). Postgres and Redis start as root and own their folders.
   folders:

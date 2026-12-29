@@ -1,0 +1,282 @@
+name: resiliosync
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── The app's own router: the route's service ──────────────────────
+  # Passes everything to Resilio Sync unchanged, except two sentinel errors
+  # its web UI provokes before a licence is applied (see configs below).
+  resiliosync-router:
+    image: nginx:1.31.11-alpine
+    container_name: resiliosync-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: resiliosync-router
+        target: /etc/nginx/conf.d/default.conf
+    networks:
+      - pcs
+      - resiliosync-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+
+  resiliosync:
+    # 3.1.2.1076-1-ls270 is LinuxServer's current build (amd64 + arm64), the
+    # digest `latest` points at.
+    image: lscr.io/linuxserver/resilio-sync:3.1.2.1076-1-ls270
+    container_name: resiliosync
+    # Resilio Sync names this device after the hostname on first start.
+    hostname: resiliosync
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init needs root to map PUID/PGID onto its
+    # `abc` user, then runs rslsync as abc (see rationale.md).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - 8888
+    # Resilio's sync protocol on 55555 (TCP and UDP). Not HTTP, so the
+    # platform's proxy cannot carry it. Shipped commented out because Sync works
+    # without it: it dials out to its peers and falls back to Resilio's relay
+    # servers when neither side accepts incoming connections. Uncomment to
+    # accept direct incoming connections, which is faster; peers still need the
+    # folder's key to get any data. See tips.
+    #ports:
+    #  - 55555:55555/tcp
+    #  - 55555:55555/udp
+    volumes:
+      # sync.conf (first seeded from seed/config/sync.conf.tmpl), the device
+      # identity, licence, folder list and the index databases.
+      - ${DATA_ROOT:-/DATA}/AppData/resiliosync/config:/config
+      # Synced folders, visible to the user and other apps in Documents.
+      - ${DATA_ROOT:-/DATA}/Documents/ResilioSync:/sync
+    # Reached only through resiliosync-router. This network is not `internal`,
+    # so Sync still dials out to its peers, trackers and relays.
+    networks:
+      - resiliosync-net
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  resiliosync-net: {}
+
+configs:
+  resiliosync-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      # An empty Connection keeps the upstream connection alive for reuse.
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" ""; }
+      # Until a licence is applied there is no "master folder", and rslsync
+      # answers these two calls, which its own web UI makes right after the
+      # Welcome step, with HTTP 500 ("No master folder" / "Master folder not
+      # present"). The web UI already reads that as "nothing yet" (an empty
+      # device list, empty local storage); the router answers the same empty
+      # value with a 200, so the browser does not log a failed request.
+      map $$arg_action $$no_master_folder_sentinel { mdlocalstorage 1; getmfdevices 1; default 0; }
+
+      # rslsync's web server can drop new connections under the burst of
+      # ~100 requests a page load makes. Like the platform's proxy, keep a pool
+      # of upstream connections alive, and retry an idempotent request that
+      # failed to connect once (the server is listed twice for that retry).
+      # `resolve` lets nginx start before the backend exists.
+      upstream resiliosync {
+        zone resiliosync 64k;
+        server resiliosync:8888 resolve max_fails=0;
+        server resiliosync:8888 resolve max_fails=0;
+        keepalive 16;
+      }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # The web UI long-polls `action=events`.
+        proxy_read_timeout 3600s;
+
+        proxy_http_version 1.1;
+        # Set by the platform's proxy in front; passed on as they are.
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$http_x_real_ip;
+        proxy_set_header X-Forwarded-For $$http_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$http_x_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        proxy_next_upstream error timeout;
+        proxy_next_upstream_tries 2;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The web UI's API is `GET /gui/?token=..&action=..`.
+        location = /gui/ {
+          if ($$no_master_folder_sentinel) { rewrite ^ /_router/no-master-folder last; }
+          proxy_pass http://resiliosync;
+        }
+        # Only a 500 is replaced: a real answer (once a licence has created the
+        # master folder) and a 401 from the login pass through untouched.
+        location = /_router/no-master-folder {
+          internal;
+          proxy_pass http://resiliosync/gui/$$is_args$$args;
+          proxy_intercept_errors on;
+          error_page 500 = @no-master-folder;
+        }
+        location @no-master-folder {
+          default_type application/json;
+          if ($$arg_action = getmfdevices) { return 200 '{"value":[]}'; }
+          return 200 '{"value":""}';
+        }
+
+        location / { proxy_pass http://resiliosync; }
+      }
+
+x-casaos:
+  main: resiliosync-router
+  webui_port: 80
+  index: /gui/
+  store_app_id: resiliosync
+  architectures:
+    - amd64
+    - arm64
+  category: Backup
+  tags: ["files", "personal"]
+  developer: Resilio, Inc.
+  author: LinuxServer.io
+  title:
+    en_us: Resilio Sync
+  tagline:
+    en_us: Peer-to-peer file sync between your devices, powered by BitTorrent.
+  description:
+    en_us: &description >-
+      Resilio Sync (formerly BitTorrent Sync) keeps folders in sync between this
+      server and your computers, phones and NAS, directly peer to peer over the
+      BitTorrent protocol, with no cloud storage in between and transfers
+      encrypted end to end. Share a folder with a key or a link, choose read-only
+      or read-write access, and let every device that holds it pull changes from
+      all the others at once. Resilio Sync needs a licence key before it syncs
+      anything: a free personal licence, which you get by registering on
+      resilio.com (the app links there on first open), or a paid Sync Pro
+      licence, which adds selective sync and other features.
+      Synced folders are stored in `/DATA/Documents/ResilioSync`, where you and
+      your other apps can see them; Resilio Sync has read and write access to
+      that folder only. The web interface asks for a login from the first start:
+      username `admin` and the password Maison shows on first open (also in the
+      tile menu under **Credentials**).
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tips:
+    before_install:
+      en_us: &tips |
+        🔐 **Sign in** with username `admin` and the password Maison shows on first
+        open (tile menu → **Credentials**). The login is set in
+        `/DATA/AppData/resiliosync/config/sync.conf`, so Resilio Sync's own
+        settings cannot change it.
+
+        👋 **First visit.** Resilio Sync asks for a name to show to other devices
+        and for you to accept its terms, then for a **licence key**. Click **Free
+        Resilio Sync Registration** to register on resilio.com for a free personal
+        licence (or use a Sync Pro licence you already have), then **Apply New
+        License** with the key or licence file Resilio sends you. Resilio Sync is
+        locked until a licence is applied.
+
+        📂 **Where files go.** Add folders under `/sync` in Resilio Sync: that is
+        `/DATA/Documents/ResilioSync` on this server, where your other apps see
+        them. Folders outside `/sync` cannot be chosen. Settings, keys and the
+        databases live in `/DATA/AppData/resiliosync/`.
+
+        🔗 **Connecting a device.** Add a folder here, then use its **Share** button
+        to copy a key or link to your other device (or paste one from it here with
+        **+ → Enter a key or link**). Devices find each other through Resilio's
+        tracker and relays, so this works as installed, even behind NAT.
+
+        📡 **Direct incoming connections are off by default.** Without them, a
+        device that cannot reach this server directly goes through a relay, which
+        is slower (the data stays encrypted). For faster transfers, uncomment the
+        `ports:` block in the compose file: it publishes port `55555` (TCP and
+        UDP) to the internet; a device without the folder's key gets no data.
+
+x-compose-app:
+  schema_version: 2
+  id: resiliosync
+  version: "3.1.2"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: resiliosync-router, name: resiliosync, upstream-port: 80, path: /gui/ }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  title:
+    en_us: Resilio Sync
+  tagline:
+    en_us: Peer-to-peer file sync between your devices, powered by BitTorrent.
+  description:
+    en_us: *description
+  developer: Resilio, Inc.
+  category: Backup
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # What the user brings (GUIDELINES › What the user brings): Resilio Sync 3
+  # stays locked until a licence key issued by Resilio is applied in its UI. The
+  # personal licence is free with a resilio.com registration; Sync Pro is paid.
+  cost: freemium
+  accounts:
+    - provider: resilio.com
+      url: https://www.resilio.com/sync/
+  tips:
+    en_us: *tips
+  # Resilio Sync's own web UI login, set through its documented sync.conf keys
+  # `webui.login` / `webui.password` (seed/config/sync.conf.tmpl). `alnum` so
+  # the value needs no escaping inside JSON. Seed files are create-if-absent:
+  # after the first start the file is the user's.
+  secrets:
+    RESILIO_WEBUI_PASSWORD: alnum:24
+  credentials:
+    - label:
+        en_us: Resilio Sync web interface
+      username: admin
+      password: ${RESILIO_WEBUI_PASSWORD}
+      note:
+        en_us: Set at first install in /DATA/AppData/resiliosync/config/sync.conf.
+  # Created and chowned to $PUID:$PGID before every up; rslsync runs as
+  # $PUID:$PGID and writes both.
+  folders:
+    - path: /DATA/AppData/resiliosync/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/Documents/ResilioSync
+      user: $PUID
+      group: $PGID

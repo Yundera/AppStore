@@ -1,0 +1,286 @@
+name: wikijs
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The app's own router, and the routed service. Everything goes through the
+  # SSO gate except exactly /_assets/manifest.json, which browsers fetch
+  # without cookies (see rationale.md).
+  wikijs-router:
+    image: nginx:1.31.11-alpine
+    container_name: wikijs-router
+    restart: unless-stopped
+    expose:
+      - 80
+    configs:
+      - source: wikijs-router
+        target: /etc/nginx/conf.d/default.conf
+    depends_on:
+      - wikijs-gate
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    networks:
+      # On `pcs` to be routed; on the app's own network to reach the gate and,
+      # for the manifest only, the backend.
+      - pcs
+      - wikijs-internal
+
+  # The SSO gate. Wiki.js's own login does not keep the wiki private: its
+  # built-in Guests group may read every page by default. The gate keeps the
+  # whole wiki behind a sign-in; Wiki.js's own accounts and permissions then
+  # apply inside it.
+  #
+  # The gate owns the bare name `wikijs`: its hostname is the gate's APP_NAME
+  # (session cookie, assertion audience) and its container_name is where the
+  # provider POSTs back-channel logout.
+  wikijs-gate:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: wikijs
+    hostname: wikijs
+    restart: unless-stopped
+    expose:
+      - 80
+    networks:
+      # On `pcs` to be reached by back-channel logout; on the app's own
+      # network to be reached by the router and to reach the backend.
+      - pcs
+      - wikijs-internal
+    environment:
+      BACKEND_HOST: wikijs-backend
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/wikijs/gate:/data
+    depends_on:
+      wikijs-backend:
+        condition: service_healthy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  wikijs-backend:
+    image: lscr.io/linuxserver/wikijs:v2.5.317-ls235
+    container_name: wikijs-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, chowns /config (and
+    # /data) to PUID:PGID and runs Wiki.js as that user (`abc`). It touches its
+    # own app folder only (rule D1).
+    expose:
+      - 3000
+    # App-private: reached only through the gate (and the router, for the
+    # manifest), never routed or published.
+    networks:
+      - wikijs-internal
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # The built-in SQLite database, kept at /config/db.sqlite (LinuxServer's
+      # default config.yml). Read on first run only.
+      DB_TYPE: sqlite
+    volumes:
+      # config.yml and the SQLite database: every page, user, setting and
+      # uploaded asset (Wiki.js 2 keeps assets in the database).
+      - ${DATA_ROOT:-/DATA}/AppData/wikijs/config:/config
+      # Wiki.js's dataPath: cache, temporary uploads and local backups.
+      - ${DATA_ROOT:-/DATA}/AppData/wikijs/data:/data
+    # The same probe LinuxServer's init uses: Wiki.js is listening. The gate
+    # waits for it, so the first page is not a 502 while Wiki.js starts.
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "3000"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 120s
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  wikijs-internal:
+    name: wikijs-internal
+
+configs:
+  wikijs-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate wikijs:80;
+        set $$app wikijs-backend:3000;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The PWA manifest, which browsers fetch without cookies: an exact match on
+        # the normalised path (nginx resolves `..` and %-escapes before matching, so
+        # /_assets/manifest.json/../x is /_assets/x and goes to the gate), and the
+        # backend is always asked for that one file, never for what the client sent.
+        location = /_assets/manifest.json { proxy_pass http://$$app/_assets/manifest.json; }
+
+        # Everything else -- the wiki, its GraphQL API and websocket, and the
+        # gate's own /AppShield/ endpoints -- through the SSO gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  main: wikijs-router
+  index: /
+  webui_port: 80
+  architectures:
+    - amd64
+    - arm64
+  category: Wiki
+  tags: ["productivity", "documentation", "personal", "business"]
+  developer: Requarks
+  author: LinuxServer.io
+  title:
+    en_us: Wiki.js
+  tagline:
+    en_us: A modern, lightweight and powerful wiki app built on Node.js.
+  description:
+    en_us: Wiki.js is a modern wiki built on Node.js. Write pages in Markdown, a visual editor or raw HTML, organise them in folders and navigation menus, attach images and files, search everything, and keep the full history of every page. Users, groups and page-level permissions decide who can read and edit what. On first open, Wiki.js asks you to create its administrator account. Everything is kept in the app's own folder, in a built-in SQLite database.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  store_app_id: wikijs
+  tips:
+    before_install:
+      en_us: |
+        🔐 **Protected by your server account (single sign-on).** The wiki sits behind the PCS SSO gate: with single sign-on, open the tile and you are already through it. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        🧭 **First open:** Wiki.js shows its setup page. Enter an administrator email and password (this is the wiki's own account, separate from the gate). In **Site URL**, replace the example `https://wiki.yourdomain.com` with this wiki's address, `${APP_URL:-https://wikijs-${APP_DOMAIN}}` (the address in your browser's bar, without a trailing slash), and press **Install**. Wiki.js restarts and asks you to sign in with that account; then create your home page.
+
+        👥 Inside the wiki, the built-in **Guests** group can read pages by default. Only people who get past the gate can be guests, but you can restrict it under **Administration → Groups → Guests**.
+
+        📂 Everything (configuration and the SQLite database with every page, user and upload) is kept in `/DATA/AppData/wikijs/`.
+
+x-compose-app:
+  schema_version: 2
+  id: wikijs
+  version: "2.5.317"
+  # The first route is the web UI: the app's router, in front of the gate.
+  routes:
+    - { service: wikijs-router, name: wikijs, upstream-port: 80 }
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Opens the gate in front of the wiki. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable. The wiki's own administrator account is the one you create on its setup page.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and older Maison builds, and must match.
+  title:
+    en_us: Wiki.js
+  tagline:
+    en_us: A modern, lightweight and powerful wiki app built on Node.js.
+  description:
+    en_us: Wiki.js is a modern wiki built on Node.js. Write pages in Markdown, a visual editor or raw HTML, organise them in folders and navigation menus, attach images and files, search everything, and keep the full history of every page. Users, groups and page-level permissions decide who can read and edit what. On first open, Wiki.js asks you to create its administrator account. Everything is kept in the app's own folder, in a built-in SQLite database.
+  developer: Requarks
+  category: Wiki
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🔐 **Protected by your server account (single sign-on).** The wiki sits behind the PCS SSO gate: with single sign-on, open the tile and you are already through it. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+      🧭 **First open:** Wiki.js shows its setup page. Enter an administrator email and password (this is the wiki's own account, separate from the gate). In **Site URL**, replace the example `https://wiki.yourdomain.com` with this wiki's address, `${APP_URL:-https://wikijs-${APP_DOMAIN}}` (the address in your browser's bar, without a trailing slash), and press **Install**. Wiki.js restarts and asks you to sign in with that account; then create your home page.
+
+      👥 Inside the wiki, the built-in **Guests** group can read pages by default. Only people who get past the gate can be guests, but you can restrict it under **Administration → Groups → Guests**.
+
+      📂 Everything (configuration and the SQLite database with every page, user and upload) is kept in `/DATA/AppData/wikijs/`.
+  # Created and chowned before every up.
+  folders:
+    - path: /DATA/AppData/wikijs/gate
+      user: "65534"
+      group: "65534"
+      mode: "0755"
+    - path: /DATA/AppData/wikijs/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+    - path: /DATA/AppData/wikijs/data
+      user: $PUID
+      group: $PGID
+      mode: "0755"

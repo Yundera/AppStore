@@ -1,0 +1,169 @@
+name: arcane
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  arcane:
+    # Arcane 3 publishes as getarcaneapp/manager; getarcaneapp/arcane stopped at 2.17.3.
+    image: ghcr.io/getarcaneapp/manager:v3.3.1
+    container_name: arcane
+    restart: unless-stopped
+    stop_grace_period: 15s
+    # The image starts as root only to set up its user: with PUID/PGID it runs
+    # Arcane as $PUID:$PGID, mapping the Docker socket's group for it.
+    # The Docker socket is how it manages containers. See rationale.md.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Encrypts the secrets Arcane stores in its database (registry and Git credentials).
+      ARCANE_ENCRYPTION_KEY: ${ARCANE_ENCRYPTION_KEY}
+      # The first administrator, created with this password on the first start only.
+      ARCANE_DEFAULT_ADMIN_USERNAME: arcane
+      ARCANE_DEFAULT_ADMIN_PASSWORD: ${ARCANE_ADMIN_LOGIN}
+      ARCANE_APP_URL: ${APP_URL:-https://arcane-${APP_DOMAIN}}
+      # Requests arrive through the box's proxy on a private network: trust its
+      # X-Forwarded-* headers for the scheme and the client address.
+      ARCANE_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      # The projects folder is mounted at the same path as on the host: Arcane hands
+      # each project's compose file to the host's Docker daemon, which resolves its
+      # relative bind mounts (./data) against the host's filesystem.
+      ARCANE_PROJECTS_DIRECTORY: ${DATA_ROOT:-/DATA}/AppData/$AppID/projects
+      ARCANE_DISK_USAGE_PATH: ${DATA_ROOT:-/DATA}/AppData/$AppID/projects
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock                    # manages the box's containers and projects
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data            # database: users, settings, environments, templates
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/projects:${DATA_ROOT:-/DATA}/AppData/$AppID/projects  # one folder per project: compose.yaml, .env, its data
+    expose:
+      - 3552
+    healthcheck:
+      test: ["CMD", "./arcane", "health", "--timeout", "2s"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: arcane
+  webui_port: 3552
+  index: /
+  store_app_id: arcane
+  category: Developer
+  tags: ["developer", "docker"]
+  developer: Arcane
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Arcane
+  tagline:
+    en_us: &tagline An easy and modern Docker management platform
+  description:
+    en_us: &description |
+      Arcane is a modern web interface for Docker: see every container, image,
+      volume and network on the box with live status and resource use, start, stop,
+      restart and inspect them, follow their logs and open a terminal in them. Write
+      and deploy Docker Compose projects in its editor, start from templates or sync
+      them from a Git repository, check images for updates and scan them for
+      vulnerabilities, and add other Docker hosts through Arcane agents.
+
+      **How it runs here:** Arcane is given the Docker socket, which lets it create
+      and control every container on this PCS, the dashboard's own included: it
+      amounts to full control of the box's Docker. It has its own login, with an
+      administrator account generated at install. Projects you create live in
+      `/DATA/AppData/arcane/projects`, one folder per project. For technical users.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Signing in.** Arcane's administrator is `arcane`, with a password generated
+        at install: the first click on the tile shows it, and the tile menu's
+        **Credentials** entry shows it again. Change it in Arcane (your avatar >
+        **Profile**) if you like; the shown password is only what it was set to at
+        install. Add more users under **Settings > Users**.
+
+        **Where projects live.** Each project you create is a folder under
+        `/DATA/AppData/arcane/projects/<project>/`. A relative bind mount such as
+        `./data` in a project's compose file lands in that folder, so it is kept with
+        Arcane's archive. Named volumes are kept by Docker, outside it. A port a
+        project publishes is open on this PCS with no login in front of it.
+
+        **Stopping and uninstalling.** Your projects keep running when Arcane stops or
+        is uninstalled. If you are removing Arcane for good, stop and delete your
+        projects in Arcane first.
+
+        Do not use Arcane to change or remove apps installed from this store: manage
+        those from the dashboard.
+
+x-compose-app:
+  schema_version: 2
+  version: "3.3.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: arcane, name: arcane, upstream-port: 3552 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: arcane
+  title:
+    en_us: Arcane
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Arcane
+  category: Developer
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  audience: technical
+  tips:
+    en_us: *tips
+  # One secret per purpose.
+  secrets:
+    ARCANE_ENCRYPTION_KEY: alnum:32
+    ARCANE_ADMIN_PASSWORD: password:24
+  # `password:N` draws only from [A-Za-z0-9] with no guaranteed class, and Arcane's
+  # password policy wants an upper- and lower-case letter, a digit and a symbol: the
+  # login is the generated secret plus "!Aa1". Derived on every up, so it follows the secret.
+  variables:
+    ARCANE_ADMIN_LOGIN: ${ARCANE_ADMIN_PASSWORD}!Aa1
+  credentials:
+    - label:
+        en_us: Administrator
+      username: arcane
+      password: ${ARCANE_ADMIN_LOGIN}
+      note:
+        en_us: Set on the first install only. If you change the password in Arcane, this one no longer works.
+  # Directories Maison creates and chowns to $PUID:$PGID before every `up`.
+  folders:
+    - path: /DATA/AppData/$AppID/data
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/projects
+      user: $PUID
+      group: $PGID

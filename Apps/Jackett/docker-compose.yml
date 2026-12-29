@@ -1,0 +1,192 @@
+name: jackett
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The SSO gate. It is the routed service, so it is the only service the
+  # internet can reach. Jackett's own admin password is off by default, so the
+  # gate is what keeps the dashboard private.
+  #
+  # The gate owns the bare name `jackett`: its hostname is the gate's APP_NAME
+  # (session cookie, assertion audience) and its container_name is where the
+  # provider POSTs back-channel logout. The backend is therefore
+  # `jackett-backend`; two containers claiming `jackett` on `pcs` would
+  # round-robin in Docker's DNS.
+  jackett-gate:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: jackett
+    hostname: jackett
+    restart: unless-stopped
+    expose:
+      - 80
+    networks:
+      - pcs
+    environment:
+      BACKEND_HOST: jackett-backend
+      BACKEND_PORT: "9117"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate uses PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/jackett/gate:/data
+    depends_on:
+      - jackett-backend
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  jackett-backend:
+    image: lscr.io/linuxserver/jackett:v0.25.126-ls62
+    container_name: jackett-backend
+    restart: unless-stopped
+    # LinuxServer's non-root mode: Jackett runs as the box user, and the
+    # in-container self-updater stays off (the image tag is the version).
+    user: $PUID:$PGID
+    expose:
+      - 9117
+    # Not routed and not published. It sits on `pcs` so Sonarr, Radarr and the
+    # other *arr apps on this server can reach the Torznab feeds at
+    # `jackett-backend:9117` with Jackett's API key. That path is
+    # container-to-container and never leaves the host.
+    networks:
+      - pcs
+    environment:
+      TZ: $TZ
+      AUTO_UPDATE: "false"
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/jackett/config:/config
+      # Torrent blackhole: where Jackett saves .torrent files grabbed from its
+      # search page (Jackett's "Blackhole directory" setting, set to /downloads).
+      - ${DATA_ROOT:-/DATA}/Downloads:/downloads
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: jackett-gate
+  index: /
+  webui_port: 80
+  tips:
+    before_install:
+      en_us: |
+        🔍 **Jackett** turns the search pages of hundreds of torrent trackers into Torznab feeds that Sonarr, Radarr, Lidarr and other apps can query.
+
+        🔐 **Protected by your server account (single sign-on).** Jackett sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**). Jackett may warn that external access is on without an admin password: the gate is that password, so you can dismiss the warning, or also set an admin password in Jackett if you want a second login.
+
+        ➕ **Getting started:** click **Add indexer**, pick your trackers, then use **Copy Torznab Feed** and the **API Key** at the top of the dashboard to add each one as a *Torznab* indexer in Sonarr or Radarr.
+
+        🔗 **Use the internal address from other apps.** In Sonarr/Radarr, replace the start of the copied feed URL with `http://jackett-backend:9117` (Jackett's own container on this server). The public address is behind the SSO gate and will not answer them.
+
+        📂 Settings live in `/DATA/AppData/jackett/`. Jackett can read and write `/DATA/Downloads`, mounted at `/downloads`: set it as the *Blackhole directory* in Jackett's settings to save `.torrent` files there.
+  architectures:
+    - amd64
+    - arm64
+  category: Media
+  tags: ["media", "personal"]
+  developer: Jackett
+  description:
+    en_us: Jackett works as a proxy server for torrent trackers. It translates queries from apps such as Sonarr, Radarr, Lidarr and Mylar into tracker-specific searches, parses the results and sends them back as standard Torznab feeds, for recent uploads (RSS) and searches alike. It keeps the scraping logic for hundreds of trackers in one place. Jackett has read and write access to /DATA/Downloads, used as its torrent blackhole folder.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: One API for hundreds of torrent trackers, for Sonarr, Radarr and friends.
+  title:
+    en_us: Jackett
+  store_app_id: jackett
+  is_uncontrolled: false
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  version: "0.25.126"
+  # The first route is the web UI.
+  routes:
+    - { service: jackett-gate, name: jackett, upstream-port: 80 }
+  id: jackett
+  title:
+    en_us: Jackett
+  tagline:
+    en_us: One API for hundreds of torrent trackers, for Sonarr, Radarr and friends.
+  description:
+    en_us: Jackett works as a proxy server for torrent trackers. It translates queries from apps such as Sonarr, Radarr, Lidarr and Mylar into tracker-specific searches, parses the results and sends them back as standard Torznab feeds, for recent uploads (RSS) and searches alike. It keeps the scraping logic for hundreds of trackers in one place. Jackett has read and write access to /DATA/Downloads, used as its torrent blackhole folder.
+  developer: Jackett
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      🔍 **Jackett** turns the search pages of hundreds of torrent trackers into Torznab feeds that Sonarr, Radarr, Lidarr and other apps can query.
+
+      🔐 **Protected by your server account (single sign-on).** Jackett sits behind the PCS SSO gate: with single sign-on, open the tile and you are already signed in. On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**). Jackett may warn that external access is on without an admin password: the gate is that password, so you can dismiss the warning, or also set an admin password in Jackett if you want a second login.
+
+      ➕ **Getting started:** click **Add indexer**, pick your trackers, then use **Copy Torznab Feed** and the **API Key** at the top of the dashboard to add each one as a *Torznab* indexer in Sonarr or Radarr.
+
+      🔗 **Use the internal address from other apps.** In Sonarr/Radarr, replace the start of the copied feed URL with `http://jackett-backend:9117` (Jackett's own container on this server). The public address is behind the SSO gate and will not answer them.
+
+      📂 Settings live in `/DATA/AppData/jackett/`. Jackett can read and write `/DATA/Downloads`, mounted at `/downloads`: set it as the *Blackhole directory* in Jackett's settings to save `.torrent` files there.
+  # Created and chowned before every up. The backend runs as $PUID:$PGID, so its
+  # config directory must be the user's or Jackett cannot write.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+    - path: /DATA/Downloads
+      user: $PUID
+      group: $PGID

@@ -1,0 +1,139 @@
+name: thelounge
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  thelounge:
+    image: lscr.io/linuxserver/thelounge:v4.5.2-ls237
+    container_name: thelounge
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root and runs The Lounge as
+    # PUID:PGID. It touches its own app folder only (rule D1).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    # The Lounge's web UI (HTTP + websocket). Reached through the platform's
+    # router only; nothing is published.
+    expose:
+      - 9000
+    volumes:
+      # LinuxServer's /config is THELOUNGE_HOME: config.js, users/ (accounts,
+      # their networks and settings), logs/ (message history) and packages/.
+      - ${DATA_ROOT:-/DATA}/AppData/thelounge/config:/config
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "9000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: thelounge
+  webui_port: 9000
+  index: /
+  category: Chat
+  tags: ["irc", "chat", "web-client", "self-hosted"]
+  developer: LinuxServer.io
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: The Lounge
+  tagline:
+    en_us: &tagline A modern, always-connected web IRC client
+  description:
+    en_us: &description |
+      The Lounge is a self-hosted web IRC client (a fork of Shout). It stays connected to your IRC networks while you are away, keeps your message history, and lets you pick up the conversation from any browser, on desktop or phone, with push notifications, link previews and a responsive interface.
+
+      This server runs The Lounge in private mode: everyone signs in with an account. An `admin` account is created at install; its username and generated password are shown on first open (also in the tile menu under **Credentials**). Each account keeps its own networks, channels and history.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** use the `admin` username and the password Maison shows on first open (also in the tile menu under **Credentials**). You can change the password in The Lounge under **Settings > Account**.
+
+        **Getting started:** after signing in, The Lounge offers to connect to Libera.Chat; change the server, nick and channels as you like, or add more networks with the **+** button. Your networks stay connected and your history is kept while you are away.
+
+        Access via: `${APP_URL:-https://thelounge-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: thelounge
+  version: "4.5.2"
+  credentials:
+    - label:
+        en_us: The Lounge login
+      username: admin
+      password: ${THELOUNGE_ADMIN_PASSWORD}
+      note:
+        en_us: Created at install. You can change the password in The Lounge under Settings > Account.
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: thelounge, name: thelounge, upstream-port: 9000 }
+  # Created for PUID:PGID, the user LinuxServer's init runs The Lounge as.
+  # `thelounge add` refuses to run unless users/ exists.
+  folders:
+    - /DATA/AppData/thelounge/config
+    - /DATA/AppData/thelounge/config/users
+  title:
+    en_us: The Lounge
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: LinuxServer.io
+  category: Chat
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The `admin` account's login password.
+    THELOUNGE_ADMIN_PASSWORD: password:24
+  steps:
+    # Private mode has no sign-up: accounts are made with The Lounge's own CLI
+    # (`thelounge add`, https://thelounge.chat/docs/usage#add). Guarded on the
+    # account file, so a reinstall over existing data leaves it untouched.
+    # `-c public=false` because config.js is seeded after setup steps, and the
+    # user commands only exist in private mode.
+    - name: create-admin
+      at: setup
+      run: always
+      images:
+        - lscr.io/linuxserver/thelounge:v4.5.2-ls237
+      script: |
+        [ -e "$APP_DIR/config/users/admin.json" ] && exit 0
+        docker run --rm -i --entrypoint sh --user "$PUID:$PGID" \
+          -v "$APP_DIR/config:/config" -e THELOUNGE_HOME=/config -e THELOUNGE_ADMIN_PASSWORD \
+          lscr.io/linuxserver/thelounge:v4.5.2-ls237 -s <<'SH'
+        set -e
+        thelounge -c public=false add admin --password "$THELOUNGE_ADMIN_PASSWORD" --save-logs
+        SH
+        # `thelounge add` exits 0 even when it refuses; check that the account exists.
+        [ -e "$APP_DIR/config/users/admin.json" ]

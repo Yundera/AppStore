@@ -9,7 +9,7 @@ x-logging: &logging
 
 services:
   ansiblesemaphore:
-    image: semaphoreui/semaphore:v2.20.24
+    image: semaphoreui/semaphore:v2.20.26
     container_name: ansiblesemaphore
     restart: unless-stopped
     # The image's own non-root user (uid 1001, group root). Its home, its Ansible
@@ -113,7 +113,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "2.20.24"
+  version: "2.20.26"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI.
   routes:

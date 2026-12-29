@@ -10,8 +10,8 @@ services:
   foundryvtt:
     # Community image (felddy/foundryvtt-docker). Foundry itself is not in the image:
     # the entrypoint downloads the release with the user's foundryvtt.com account on
-    # first start, so the image tag also selects the Foundry version (14.370).
-    image: felddy/foundryvtt:14.370.1
+    # first start, so the image tag also selects the Foundry version (14.371).
+    image: felddy/foundryvtt:14.371.2
     container_name: foundryvtt
     # Foundry binds its software license to the hostname. Without a fixed one Docker
     # uses the random container ID and the license fails verification after every
@@ -34,7 +34,8 @@ services:
       FOUNDRY_LICENSE_KEY: ${FOUNDRY_LICENSE_KEY:-}
       # Administrator password for the setup screen (worlds, systems, modules).
       FOUNDRY_ADMIN_KEY: $FOUNDRYVTT_ADMIN_PASSWORD
-      # Behind the router on HTTPS 443: invitation links and A/V need to know it.
+      # Behind the router on HTTPS 443: invitation links and A/V need to know it, and
+      # since 14.371 Foundry refuses the browser's WebSocket when these don't match.
       FOUNDRY_HOSTNAME: ${APP_HOST:-foundryvtt-${APP_DOMAIN}}
       FOUNDRY_PROXY_SSL: "true"
       FOUNDRY_PROXY_PORT: "443"
@@ -201,7 +202,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "14.370.1"
+  version: "14.371.2"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).

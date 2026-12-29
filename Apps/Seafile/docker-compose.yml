@@ -43,7 +43,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.2-alpine
     user: 0:0
     container_name: seafile-redis
     restart: unless-stopped
@@ -69,7 +69,7 @@ services:
       retries: 5
 
   seafile:
-    image: seafileltd/seafile-mc:13.0.30
+    image: seafileltd/seafile-mc:13.0.32
     container_name: seafile
     restart: unless-stopped
     user: 0:0
@@ -141,7 +141,7 @@ services:
       retries: 5
 
   seafile-notification-server:
-    image: seafileltd/notification-server:13.0.29
+    image: seafileltd/notification-server:13.0.31
     container_name: seafile-notification-server
     restart: unless-stopped
     user: 0:0
@@ -183,7 +183,7 @@ services:
       retries: 5
 
   seafile-seadoc:
-    image: seafileltd/sdoc-server:2.0.14
+    image: seafileltd/sdoc-server:2.0.15
     container_name: seafile-seadoc
     hostname: seafile-seadoc
     restart: unless-stopped
@@ -212,10 +212,6 @@ services:
       - SEAHUB_SERVICE_URL=${APP_URL:-https://seafile-${APP_DOMAIN}}
       - SEAFILE_SERVER_HOSTNAME=${APP_HOST:-seafile-${APP_DOMAIN}}
       - SEAFILE_SERVER_PROTOCOL=https
-      # sdoc-server 2.0.13+ rate-limits HTTP per client IP. Requests reach it through
-      # the platform proxy, seafile-router and its own internal nginx, so trust the
-      # private hops and key on the client the platform proxy saw.
-      - TRUST_PROXY=loopback,uniquelocal
     depends_on:
       db:
         condition: service_healthy
@@ -228,7 +224,7 @@ services:
   # Caddy handle_path tree lives here instead. The platform only ever routes a
   # host to this container's port 80.
   seafile-router:
-    image: nginx:1.31.10-alpine
+    image: nginx:1.31.11-alpine
     container_name: seafile-router
     restart: unless-stopped
     cpu_shares: 50
@@ -297,6 +293,12 @@ configs:
 
         location = /_router/health { access_log off; return 204; }
 
+        # The web UI opens its websocket on exactly /notification. With only the prefix
+        # location below, nginx answers 301 to /notification/, which a websocket cannot follow.
+        location = /notification {
+          rewrite ^ / break;
+          proxy_pass http://$$notification;
+        }
         location /notification/ {
           rewrite ^/notification/(.*)$$ /$$1 break;
           proxy_pass http://$$notification;
@@ -371,7 +373,7 @@ x-casaos:
 
 x-compose-app:
   schema_version: 2
-  version: "13.0.30"
+  version: "13.0.32"
   # How the app is reached, stated without a domain or a proxy: the box's routing
   # setting decides. The first route is the web UI; each name is the host the app
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
@@ -590,3 +592,4 @@ x-compose-app:
       at: unclean-boot
       timeout: 3h
       file: scripts/repair-after-crash.sh
+

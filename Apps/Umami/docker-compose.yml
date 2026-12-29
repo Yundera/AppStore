@@ -1,0 +1,342 @@
+name: umami
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The app's own router: the only routed service. Umami's tracking endpoints are
+  # called by the websites you track, whose visitors cannot sign in (the tracker and
+  # recorder scripts and the events they send, tracking pixels and links), so exactly
+  # those paths go straight to Umami; everything else, the dashboard and its API
+  # included, goes through the AppShield gate.
+  umami-router:
+    image: nginx:1.31.10-alpine
+    container_name: umami-router
+    restart: unless-stopped
+    depends_on:
+      - umami-gate
+      - umami-app
+    expose:
+      - 80
+    configs:
+      - source: umami-router
+        target: /etc/nginx/conf.d/default.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      - pcs
+      - umami-internal
+
+  # The login gate. Umami's first database migration creates an `admin` account with
+  # the well-known password `umami`, and Umami has no setting to change it, so the
+  # dashboard sits behind the platform SSO.
+  umami-gate:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: umami
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: umami
+    restart: unless-stopped
+    environment:
+      BACKEND_HOST: "umami-app"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env.
+      # Where the box has no SSO they are empty and the gate protects the app
+      # with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/umami/gate:/data
+    expose:
+      - 80
+    depends_on:
+      umami-app:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    cpu_shares: 80
+    logging: *logging
+    networks:
+      # On the shared network to be reached by back-channel logout, and on the app's
+      # own network, where the router and the backend live.
+      - pcs
+      - umami-internal
+
+  umami-db:
+    image: postgres:15.17-alpine
+    container_name: umami-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${UMAMI_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/umami/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private only: reached solely by umami-app.
+      - umami-internal
+
+  umami-app:
+    image: ghcr.io/umami-software/umami:3.5.1
+    container_name: umami-app
+    restart: unless-stopped
+    # The image runs as its own user (nextjs); all its state is in Postgres, it
+    # writes no bind mount.
+    depends_on:
+      umami-db:
+        condition: service_healthy
+    expose:
+      - 3000
+    environment:
+      DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD}@umami-db:5432/umami
+      # Signs Umami's login tokens; generated once and kept in .env.
+      APP_SECRET: ${UMAMI_APP_SECRET}
+      # The visitor address is the one the router sets from the platform proxy's
+      # X-Forwarded-For entry; headers a visitor could forge are not read.
+      CLIENT_IP_HEADER: x-real-ip
+      # No anonymous usage reports to the Umami project.
+      DISABLE_TELEMETRY: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://127.0.0.1:3000/api/heartbeat >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    cpu_shares: 50
+    logging: *logging
+    networks:
+      # App-private only: reached by the gate and, for the tracking paths, the router.
+      - umami-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  umami-internal:
+    driver: bridge
+
+configs:
+  umami-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The client address is the LAST X-Forwarded-For entry: the one the proxy in
+      # front appended, which a client cannot forge. Umami reads it for visitor geo.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+      # Requests made by Umami's own login page (see /api/auth/verify below).
+      map $$http_referer $$from_login { "~^https?://[^/]+/login/?(\?.*)?$$" 1; default 0; }
+
+      server {
+        listen 80;
+        absolute_redirect off;
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+
+        proxy_http_version 1.1;
+        proxy_read_timeout 300s;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$gate umami:80;
+        set $$app umami-app:3000;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # Public tracking, straight to Umami (no dashboard, no data read-back):
+        # the tracker and recorder scripts,
+        location = /script.js { limit_except GET { deny all; } proxy_pass http://$$app; }
+        location = /recorder.js { limit_except GET { deny all; } proxy_pass http://$$app; }
+        # the events, batches and session recordings they post,
+        location = /api/send { proxy_pass http://$$app; }
+        location = /api/batch { proxy_pass http://$$app; }
+        location = /api/record { proxy_pass http://$$app; }
+        # the recorder's per-website settings (on or off, sample rates),
+        location ~ ^/api/websites/[0-9a-fA-F-]+/recorder$$ { limit_except GET { deny all; } proxy_pass http://$$app; }
+        # and tracking pixels (/p/<slug>) and tracked links (/q/<slug>).
+        location /p/ { limit_except GET { deny all; } proxy_pass http://$$app; }
+        location /q/ { limit_except GET { deny all; } proxy_pass http://$$app; }
+
+        # Umami's login page asks whether someone is signed in and gets a 401 when nobody
+        # is, which the browser logs as a console error. On that page only, answer the
+        # 401 as "no user" (null), which the page handles; elsewhere the 401 is what
+        # sends a signed-out visitor to the login page, so it passes unchanged.
+        location = /api/auth/verify {
+          if ($$from_login) { rewrite ^ /_router/login-verify last; }
+          proxy_pass http://$$gate;
+        }
+        location = /_router/login-verify {
+          internal;
+          proxy_pass http://$$gate/api/auth/verify;
+          proxy_intercept_errors on;
+          error_page 401 = @no_user;
+        }
+        location @no_user { default_type application/json; return 200 'null'; }
+
+        # Everything else, including the gate's own /AppShield/ endpoints: through the gate.
+        location / { proxy_pass http://$$gate; }
+      }
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: umami-router
+  webui_port: 80
+  category: Analytics
+  tags: ["analytics", "privacy", "web"]
+  developer: Umami Software
+  store_app_id: umami
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  index: /
+  title:
+    en_us: Umami
+  tagline:
+    en_us: Simple, fast, privacy-focused alternative to Google Analytics
+  description:
+    en_us: &description |
+      **Privacy-focused website analytics**
+
+      Umami is a simple, fast, privacy-focused alternative to Google Analytics. Add one
+      small script to your websites and see who visits them: page views, visitors,
+      referrers, browsers, devices and countries, without cookies and without sending
+      your visitors' data to a third party.
+
+      **Key features:**
+      - Real-time and historical traffic for any number of websites
+      - Custom events, goals, funnels, journeys and retention reports
+      - Session replay and heatmaps (optional, per website)
+      - Tracking pixels and tracked links
+      - Teams, users and API keys
+
+      **Sign-in:** the dashboard is protected by your server account (single sign-on);
+      Umami then asks for its own login, `admin` / `umami` on first start, and makes you
+      replace that password at the first sign-in. The tracker script and the endpoints it sends data to stay
+      public so that your websites can report visits.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** Umami is protected by your server account (single sign-on). On a
+        server without single sign-on, use the app password Maison shows on first open
+        (also in the tile menu under **Credentials**).
+
+        **First run:** past the sign-in, Umami shows its own login. Its first account is
+        `admin` with password `umami`, created by Umami itself. Sign in with it: Umami
+        then asks you to replace that password before anything else.
+
+        **Tracking a website:** under **Websites**, add your site, then copy the tracking
+        code it shows into your site's `<head>`. The tracker and recorder scripts, the
+        event collection endpoints, tracking pixels (`/p/…`) and tracked links (`/q/…`)
+        are public on purpose; the dashboard is not. Share links (`/share/…`) stay behind
+        the sign-in too.
+
+x-compose-app:
+  schema_version: 2
+  id: umami
+  version: "3.5.1"
+  # The gate's OIDC client: Maison registers it with these paths on every address
+  # of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET into
+  # the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  # How the app is reached, stated without a domain or a proxy. The first route is the web UI.
+  routes:
+    - { service: umami-router, name: umami, upstream-port: 80 }
+  # Maison reads x-compose-app only: x-casaos is kept for CasaOS and older Maison, and must match.
+  title:
+    en_us: Umami
+  tagline:
+    en_us: Simple, fast, privacy-focused alternative to Google Analytics
+  description:
+    en_us: *description
+  developer: Umami Software
+  category: Analytics
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to the gate in front of Umami. On a server with single sign-on, use that instead; this password then works only while single sign-on is unavailable. Umami's own login (admin / umami until you change it) comes after.
+      # Behind SSO nobody needs it on the first click: tile menu only. Without SSO, Maison shows it anyway.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # The Postgres role password.
+    UMAMI_DB_PASSWORD: alnum:32
+    # Umami's token signing key.
+    UMAMI_APP_SECRET: hex:32
+  # Directories Maison creates and chowns before every `up`. Only the gate runs as a
+  # non-root user; postgres hands pgdata to its own user.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"

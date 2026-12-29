@@ -1,0 +1,207 @@
+name: raneto
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  raneto:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: raneto
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: raneto
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "raneto-backend"
+      BACKEND_PORT: "3000"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      # `groups` is no longer a default in 5.0; Dex (the box's provider) has it.
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/raneto/gate:/data
+    depends_on:
+      raneto-backend:
+        condition: service_healthy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the
+      # app's own network to reach the backend.
+      - pcs
+      - raneto-internal
+
+  raneto-backend:
+    image: lscr.io/linuxserver/raneto:0.18.1-ls217
+    container_name: raneto-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and then
+    # runs Raneto (node) as PUID:PGID. It touches its own app folder only (rule D1).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Read by the seeded config/config.js: the editor account's password and
+      # the secret that signs Raneto's session cookie.
+      RANETO_EDITOR_PASSWORD: "${RANETO_EDITOR_PASSWORD:-}"
+      RANETO_SECRET: "${RANETO_SECRET:-}"
+    expose:
+      - 3000
+    volumes:
+      # Everything Raneto keeps: config/config.js (first seeded from
+      # seed/config/config/config.js), the Markdown pages under content/,
+      # uploaded images under images/ and its sessions.
+      - ${DATA_ROOT:-/DATA}/AppData/raneto/config:/config
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+      start_interval: 5s
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - raneto-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  raneto-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: raneto
+  webui_port: 80
+  index: /
+  category: Wiki
+  tags: ["knowledgebase", "wiki", "markdown", "documentation"]
+  developer: Raneto Team
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Raneto
+  tagline:
+    en_us: &tagline A Markdown-powered knowledge base
+  description:
+    en_us: &description |
+      Raneto is an open-source knowledge base built on plain Markdown files. Each page is a `.md` file and each category a folder, so your documentation stays readable, portable and easy to back up. Raneto adds a clean, responsive site on top: a navigation menu, full-text search across every page, and a built-in web editor to create, edit and delete pages and categories right from the browser.
+
+      Your pages are stored in `/DATA/AppData/raneto/config/content/pages`. The knowledge base starts with Raneto's own documentation as example content, which you can edit or delete.
+
+      The app is protected by your server account (single sign-on); on a server without single sign-on, use the app password in the tile menu under **Credentials**. To add, edit or delete pages, click **Login** in Raneto and use the editor login shown there too.
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** Raneto is protected by your server account (single sign-on). On a server without single sign-on, or while it is unavailable, sign in with the **App password** (tile menu > **Credentials**).
+
+        **Editing:** reading needs nothing more. To add, edit or delete pages, click **Login** at the top right of Raneto and sign in with the **Raneto editor login** (user `editor`, password in the tile menu under **Credentials**).
+
+        **Getting started:** the knowledge base opens with Raneto's own documentation as sample pages, which you can edit or delete. Once logged in, open a page and use **Actions > Edit** to change it, the **+** next to a category to add a page, or the **Add category** box to start a new category. (The sample page *Default Password* describes upstream's `admin` / `password` accounts: this app does not have them, only `editor`.) Markdown files can also be dropped into `/DATA/AppData/raneto/config/content/pages` (one folder per category).
+
+        **Settings** (site title, footer, table of contents, language) are in `/DATA/AppData/raneto/config/config/config.js`; restart the app after editing it.
+
+        Access via: `${APP_URL:-https://raneto-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: raneto
+  version: "0.18.1"
+  credentials:
+    - label:
+        en_us: Raneto editor login
+      username: editor
+      password: ${RANETO_EDITOR_PASSWORD}
+      note:
+        en_us: Reading needs only your server sign-in. To add, edit or delete pages, click Login at the top right of Raneto and use this account.
+      # config.js reads it from the environment on every start: .env plus a recreate.
+      change:
+        apply: env
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: raneto, name: raneto, upstream-port: 80 }
+  # The gate runs as nobody, so its folder must exist with that owner. Raneto's
+  # config folder is created for PUID:PGID, the user its init hands it to.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - path: /DATA/AppData/$AppID/config
+      user: $PUID
+      group: $PGID
+  title:
+    en_us: Raneto
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Raneto Team
+  category: Wiki
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # Raneto's editor login (config.js credentials).
+    RANETO_EDITOR_PASSWORD: password:24
+    # Raneto's session-cookie secret (config.js `secret`, at least 16 characters).
+    RANETO_SECRET: hex:32

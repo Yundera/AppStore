@@ -1,0 +1,53 @@
+[server]
+hidden_host          =
+port                 = 8080
+bind                 = 0.0.0.0
+tls_cert_path        =
+tls_key_path         =
+autocert             = false
+templates_parent_dir = /var/www/writefreely-live
+static_parent_dir    = /var/www/writefreely-live
+pages_parent_dir     = /var/www/writefreely-live
+keys_parent_dir      = /mnt/config/data
+hash_seed            =
+gopher_port          = 0
+
+[database]
+type     = sqlite3
+filename = /mnt/config/data/writefreely.db
+username =
+password =
+database =
+host     = localhost
+port     = 3306
+tls      = false
+
+[app]
+site_name             = WriteFreely
+site_description      = A minimalist blogging platform.
+host                  = ${WRITEFREELY_URL}
+theme                 = write
+editor                =
+disable_js            = false
+webfonts              = true
+landing               = /login
+simple_nav            = false
+wf_modesty            = true
+chorus                = false
+forest                = false
+disable_drafts        = false
+single_user           = false
+open_registration     = false
+open_deletion         = false
+min_username_len      = 3
+max_blogs             = 3
+federation            = false
+public_stats          = false
+monetization          = false
+notes_only            = false
+private               = false
+local_timeline        = false
+user_invites          = admin
+default_visibility    = unlisted
+update_checks         = false
+disable_password_auth = false

@@ -1,0 +1,216 @@
+name: grav
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  grav:
+    image: lscr.io/linuxserver/grav:2.2.42-ls305
+    container_name: grav
+    restart: unless-stopped
+    # LinuxServer's image starts as root (s6 init, nginx, php-fpm) and runs Grav
+    # itself as PUID:PGID. It only touches its own app folder.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+    expose:
+      - "80"
+    networks:
+      - pcs
+    volumes:
+      # Everything Grav keeps: user/ (pages, media, accounts, config, themes,
+      # plugins), backup/, logs/ and the image's nginx/php settings. The nginx
+      # site is seeded (seed/config/nginx/site-confs/default.conf) with Grav
+      # 2.2.42's own security rules, so tmp/ and the other private paths are
+      # blocked; the image copies its older sample only when that file is absent.
+      - ${DATA_ROOT:-/DATA}/AppData/grav/config:/config
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  main: grav
+  webui_port: 80
+  index: /admin
+  architectures:
+    - amd64
+    - arm64
+  category: Web
+  tags: ["cms", "website", "blog", "flat-file"]
+  developer: Trilby Media
+  description:
+    en_us: |
+      Grav is a fast, simple and flexible flat-file CMS: build a website, a blog or a
+      documentation site without a database. Pages are Markdown files with a little YAML
+      on top, so your whole site is a folder you can read, copy and back up.
+
+      - Write and organise pages, blog posts and media from the Grav admin panel
+      - Hundreds of free themes and plugins, installed in a click from the admin panel
+      - Twig templates, taxonomies, multi-language sites and built-in caching
+      - Built-in backups of the whole site from the admin dashboard
+
+      The website itself is public, like any website: anyone who knows its address can
+      read the pages you publish. Editing happens in the admin panel at `/admin`, which
+      needs the administrator login created for you at install.
+
+      Your site is stored under `/DATA/AppData/grav/`.
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  tagline:
+    en_us: A fast, flat-file website and blog builder.
+  title:
+    en_us: Grav
+  store_app_id: grav
+  tips:
+    before_install:
+      en_us: |
+        **Signing in**
+
+        The tile opens the admin panel, `${APP_URL:-https://grav-${APP_DOMAIN}}/admin`.
+        Sign in as `admin` with the password shown when you open the app (tile menu →
+        Credentials). Change it from the app's **Security** tab in the dashboard, so the
+        Credentials dialog stays correct.
+
+        **Your website**
+
+        The site itself is at `${APP_URL:-https://grav-${APP_DOMAIN}}/` and is public:
+        anyone with the address can read the pages you publish. Keep drafts unpublished
+        until they are ready.
+
+        ❓ Questions? Contact us at help@yundera.com
+
+x-compose-app:
+  schema_version: 2
+  version: "2.2.42"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI; the tile opens the admin panel.
+  routes:
+    - { service: grav, name: grav, upstream-port: 80, path: /admin }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos is
+  # kept for CasaOS and for Maison builds that predate this, and must match.
+  id: grav
+  title:
+    en_us: Grav
+  tagline:
+    en_us: A fast, flat-file website and blog builder.
+  description:
+    en_us: |
+      Grav is a fast, simple and flexible flat-file CMS: build a website, a blog or a
+      documentation site without a database. Pages are Markdown files with a little YAML
+      on top, so your whole site is a folder you can read, copy and back up.
+
+      - Write and organise pages, blog posts and media from the Grav admin panel
+      - Hundreds of free themes and plugins, installed in a click from the admin panel
+      - Twig templates, taxonomies, multi-language sites and built-in caching
+      - Built-in backups of the whole site from the admin dashboard
+
+      The website itself is public, like any website: anyone who knows its address can
+      read the pages you publish. Editing happens in the admin panel at `/admin`, which
+      needs the administrator login created for you at install.
+
+      Your site is stored under `/DATA/AppData/grav/`.
+  developer: Trilby Media
+  category: Web
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: |
+      **Signing in**
+
+      The tile opens the admin panel, `${APP_URL:-https://grav-${APP_DOMAIN}}/admin`.
+      Sign in as `admin` with the password shown when you open the app (tile menu →
+      Credentials). Change it from the app's **Security** tab in the dashboard, so the
+      Credentials dialog stays correct.
+
+      **Your website**
+
+      The site itself is at `${APP_URL:-https://grav-${APP_DOMAIN}}/` and is public:
+      anyone with the address can read the pages you publish. Keep drafts unpublished
+      until they are ready.
+
+      ❓ Questions? Contact us at help@yundera.com
+  # Created and owned by PUID:PGID before every `up`, so Docker never creates a
+  # root-owned bind source; the image's init then re-owns what it copies in.
+  folders:
+    - path: /DATA/AppData/grav/config
+      user: $PUID
+      group: $PGID
+      mode: "0755"
+  secrets:
+    # Grav refuses a password without a digit, a lower- and an upper-case letter
+    # (system.pwd_regex). The generator does not force classes, so it is long
+    # enough that one is missing about once in 4,500 installs; the Security tab's
+    # policy below always forces them, and its script creates the account if the
+    # first attempt was refused.
+    GRAV_ADMIN_PASSWORD: password:48
+  credentials:
+    - label:
+        en_us: Administrator
+      username: admin
+      password: ${GRAV_ADMIN_PASSWORD}
+      # Grav keeps the password hashed in user/accounts/admin.yaml; the Login
+      # plugin's CLI sets it. The value travels in the environment only.
+      change:
+        apply: script
+        policy:
+          min_length: 12
+          require: [lower, upper, digit]
+        script: |
+          compose exec -T -u abc -w /app/www/public -e GRAV_ADMIN_PASSWORD \
+            -e GRAV_ADMIN_EMAIL="admin@${APP_DOMAIN:-localhost}" grav sh -c '
+              [ -n "$GRAV_ADMIN_PASSWORD" ] || exit 1
+              if [ -e user/accounts/admin.yaml ]; then
+                php bin/plugin login change-password --no-interaction --user admin \
+                  --password "$GRAV_ADMIN_PASSWORD"
+              else
+                php bin/plugin login new-user --no-interaction --user admin \
+                  --password "$GRAV_ADMIN_PASSWORD" --email "$GRAV_ADMIN_EMAIL" \
+                  --language en --permissions b --fullname Administrator \
+                  --title Administrator --state enabled
+              fi'
+  steps:
+    # Without an account, Grav's admin panel offers "create the first administrator"
+    # to whoever opens it first. Create `admin` with the generated password instead,
+    # through the Login plugin's documented CLI. Guarded on the account file, so a
+    # restore or reinstall never resets an account or a password changed since.
+    - name: admin-account
+      at: started
+      run: always
+      timeout: 10m
+      script: |
+        [ -e "$APP_DIR/config/www/user/accounts/admin.yaml" ] && exit 0
+        # The image's init moves user/ into /config and hands it to `abc`; nginx
+        # starts only once that is done, so wait until it answers.
+        ready=
+        for i in $(seq 120); do
+          if compose exec -T grav curl -fsS -o /dev/null http://127.0.0.1/ >/dev/null 2>&1; then
+            ready=1; break
+          fi
+          sleep 3
+        done
+        [ -n "$ready" ] || { echo "grav did not finish its init in time" >&2; exit 1; }
+        compose exec -T -u abc -w /app/www/public -e GRAV_ADMIN_PASSWORD \
+          -e GRAV_ADMIN_EMAIL="admin@${APP_DOMAIN:-localhost}" grav sh -c '
+            [ -n "$GRAV_ADMIN_PASSWORD" ] || exit 1
+            php bin/plugin login new-user --no-interaction --user admin \
+              --password "$GRAV_ADMIN_PASSWORD" --email "$GRAV_ADMIN_EMAIL" \
+              --language en --permissions b --fullname Administrator \
+              --title Administrator --state enabled'

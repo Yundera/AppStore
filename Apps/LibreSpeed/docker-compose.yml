@@ -1,0 +1,204 @@
+name: librespeed
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  librespeed:
+    image: ghcr.io/nsl-sh/appshield:5.1.1
+    container_name: librespeed
+    # The gate's hostname is its APP_NAME (cookie name, assertion audience), and its
+    # container name is where the provider POSTs back-channel logout
+    # (http://<container_name>/AppShield/sso/backchannel-logout): both the app id.
+    hostname: librespeed
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      BACKEND_HOST: "librespeed-backend"
+      BACKEND_PORT: "80"
+      LISTEN_PORT: "80"
+      # SSO: a client of this app's own, which Maison registers at the box's
+      # provider from x-compose-app.oidc below and writes into the app's .env
+      # (AppShield 5.x static mode). Where the box has no SSO they are empty and
+      # the gate protects the app with PASSWORD.
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      # Set only by a deployment that reaches its provider on a private address.
+      OIDC_INTERNAL_ISSUER_URL: "${OIDC_INTERNAL_ISSUER_URL:-}"
+      OIDC_SCOPES: "openid,profile,email,groups"
+      # Break-glass login while SSO is unavailable; the only login without SSO.
+      PASSWORD: "${APPSHIELD_PASSWORD:-}"
+      # Every address the app is served at, primary first (Maison sets it).
+      PUBLIC_URL: "${APP_URLS:-}"
+    volumes:
+      # The gate's own state (sessions.json): without it every restart signs everyone out.
+      - ${DATA_ROOT:-/DATA}/AppData/librespeed/gate:/data
+    depends_on:
+      librespeed-backend:
+        condition: service_healthy
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    networks:
+      # On `pcs` to be routed and reached by back-channel logout; on the
+      # app's own network to reach the backend.
+      - pcs
+      - librespeed-internal
+
+  librespeed-backend:
+    image: lscr.io/linuxserver/librespeed:v6.3.2-ls306
+    container_name: librespeed-backend
+    restart: unless-stopped
+    # No `user:`: LinuxServer's s6 init starts as root, takes /config, and then
+    # runs nginx and PHP as PUID:PGID. It touches its own app folder only (rule D1).
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      # Password of the results page (/results/stats.php). Its own secret.
+      PASSWORD: "${LIBRESPEED_STATS_PASSWORD:-}"
+      # Results are kept in SQLite under /config (the image's default).
+      DB_TYPE: "sqlite"
+    # Plain HTTP only; the image's self-signed 443 is not used (the platform
+    # terminates TLS), and nothing is published.
+    expose:
+      - 80
+    volumes:
+      # Everything LibreSpeed keeps: the results database
+      # (speedtest_telemetry.sql), the editable pages and settings under www/
+      # (index.html, config.json, settings.json, server-list.json), and the
+      # nginx/PHP configuration and logs.
+      - ${DATA_ROOT:-/DATA}/AppData/librespeed/config:/config
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:80/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+      start_interval: 5s
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    networks:
+      # App-private: reached only through the gate, never routed.
+      - librespeed-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  librespeed-internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: librespeed
+  webui_port: 80
+  index: /
+  category: Network
+  tags: ["speedtest", "network", "bandwidth", "utilities"]
+  developer: LinuxServer.io
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: LibreSpeed
+  tagline:
+    en_us: &tagline Test the speed between your devices and your server
+  description:
+    en_us: &description |
+      LibreSpeed is a very lightweight speed test that runs in your browser, using plain JavaScript (XMLHttpRequest and Web Workers): no Flash, no Java, no WebSocket. Open it from any device and measure download, upload, ping and jitter between that device and your server, for example to check your Wi-Fi, your VPN or your server's upload.
+
+      Every result is saved and can be shared as an image link. The results page lists past tests and is protected by its own password (in the tile menu under **Credentials**).
+
+      The app is protected by your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Sign-in:** LibreSpeed is protected by your server account (single sign-on).
+        On a server without single sign-on, or while it is unavailable, sign in with the app password Maison shows on first open (also in the tile menu under **Credentials**).
+
+        **Running a test:** open the app and press **Start**. The test measures the link between your browser and this server, so results depend on the device and network you test from.
+
+        **Past results:** open `${APP_URL:-https://librespeed-${APP_DOMAIN}}/results/stats.php` and sign in with the **Results page password** (tile menu, **Credentials**).
+
+        Access via: `${APP_URL:-https://librespeed-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  # The gate's OIDC client: Maison registers it with these paths on every
+  # address of the app, and writes OIDC_ISSUER_URL / OIDC_CLIENT_ID /
+  # OIDC_CLIENT_SECRET into the app's .env. Nothing is written on a box without SSO.
+  oidc:
+    callbacks: [/AppShield/sso/callback]
+    post_logout: [/AppShield/logged-out]
+    backchannel_logout: /AppShield/sso/backchannel-logout
+    scopes: [openid, profile, email, groups]
+  id: librespeed
+  version: "6.3.2"
+  credentials:
+    - label:
+        en_us: App password
+      username: admin
+      password: ${APPSHIELD_PASSWORD}
+      note:
+        en_us: Signs in to this app. On a server with single sign-on, use that instead. This password then works only while single sign-on is unavailable.
+      # Behind SSO nobody needs it on the first click: tile menu only.
+      prompt: false
+      # The gate reads PASSWORD on every start, so .env plus a recreate is the change.
+      change:
+        apply: env
+    - label:
+        en_us: Results page password
+      password: ${LIBRESPEED_STATS_PASSWORD}
+      note:
+        en_us: Opens the list of past tests at /results/stats.php.
+      prompt: false
+      # The image writes PASSWORD into its settings on every start.
+      change:
+        apply: env
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: librespeed, name: librespeed, upstream-port: 80 }
+  # The gate runs as nobody, so its folder must exist with that owner. The
+  # config folder is created for PUID:PGID, the user the image's init hands it to.
+  folders:
+    - path: /DATA/AppData/$AppID/gate
+      user: "65534"
+      group: "65534"
+    - /DATA/AppData/$AppID/config
+  title:
+    en_us: LibreSpeed
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: LinuxServer.io
+  category: Network
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  tips:
+    en_us: *tips
+  secrets:
+    # The AppShield gate's fallback password (see its PASSWORD).
+    APPSHIELD_PASSWORD: password:24
+    # The results page password (the backend's PASSWORD).
+    LIBRESPEED_STATS_PASSWORD: password:24

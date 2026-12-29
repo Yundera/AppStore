@@ -1,0 +1,155 @@
+name: agentzero
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  agentzero:
+    image: agent0ai/agent-zero:v2.16
+    container_name: agentzero
+    restart: unless-stopped
+    # No `user:`: the image is a full Kali system run by supervisord as root
+    # (the web UI, a SearXNG instance for the agent's searches, cron and sshd
+    # inside the container). It writes only to its own app folder (rule D1).
+    environment:
+      TZ: $TZ
+      # Agent Zero's own login (documented in its VPS deployment guide): with
+      # AUTH_LOGIN set, every page and API call asks for these credentials.
+      # The password is this app's own generated secret, shown in Maison's
+      # Credentials dialog. The app keeps a copy in usr/.env, which wins over
+      # these values once the user changes them in Settings > Authentication.
+      AUTH_LOGIN: admin
+      AUTH_PASSWORD: "${AGENTZERO_PASSWORD:-}"
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    # Only the web UI, reached through the platform's router. Nothing is published.
+    expose:
+      - 80
+    volumes:
+      # Everything the user owns, as the upstream install guide mounts it:
+      # settings.json, .env (API keys, login, the persistent runtime id), chats,
+      # memory, knowledge, projects, skills, plugins, the scheduler, uploads and
+      # the agent's working directory (workdir).
+      - ${DATA_ROOT:-/DATA}/AppData/agentzero/usr:/a0/usr
+      # The agent's browser profiles (saved tabs and site sign-ins), which the
+      # app keeps under tmp/ rather than usr/.
+      - ${DATA_ROOT:-/DATA}/AppData/agentzero/browser:/a0/tmp/browser
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:80/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+      start_interval: 10s
+    # Playwright's Chromium crashes on Docker's default 64M of shared memory.
+    shm_size: 1gb
+    cpu_shares: 70
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    networks:
+      - pcs
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: agentzero
+  webui_port: 80
+  index: /
+  category: AI
+  tags: ["ai", "agent", "llm", "automation", "developer"]
+  developer: Agent Zero
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Agent Zero
+  tagline:
+    en_us: &tagline A personal, organic agentic framework that grows and learns with you
+  description:
+    en_us: &description |
+      Agent Zero is a general-purpose AI agent that uses its own Linux computer to get things done. Ask it in a chat and it writes and runs code, uses the terminal, searches the web, browses sites, reads and writes files, and splits large jobs between subordinate agents. It remembers what it learns, can be taught skills and knowledge, and runs scheduled tasks.
+
+      Agent Zero brings no model of its own. On first use it asks you to connect one: paste an API key from a cloud provider (OpenRouter, OpenAI, Anthropic, Google and others), sign in with an AI account, or point it at a local model server such as Ollama.
+
+      ⚠️ The agent runs commands as root inside its own container, with internet access. Its data, chats and working files stay in the app folder.
+
+      Sign in with the username and password Maison shows on first open (also in the tile menu under **Credentials**).
+  tips:
+    before_install:
+      en_us: &tips |
+        **Signing in:** the username and password are shown on first open, and in the tile menu under **Credentials**. You can change them in Agent Zero under **Settings > Authentication**.
+
+        **Connecting a model:** send a first message, or open **Settings**, and choose **Cloud provider** (paste an API key, for example from OpenRouter), **AI account** or **Local model** (for example Ollama on your network). Agent Zero answers once a main model is configured. A chat is saved when the agent has answered it: a message still waiting for a model is not kept across a restart.
+
+        **Your files:** the agent's working directory and everything it keeps (chats, memory, knowledge, skills, settings) are in the app folder under `usr/`.
+
+        Access via: `${APP_URL:-https://agentzero-${APP_DOMAIN}}`
+
+x-compose-app:
+  schema_version: 2
+  id: agentzero
+  version: "2.16"
+  # How the app is reached; the box's routing setting decides the rest.
+  routes:
+    - { service: agentzero, name: agentzero, upstream-port: 80 }
+  title:
+    en_us: Agent Zero
+  tagline:
+    en_us: *tagline
+  description:
+    en_us: *description
+  developer: Agent Zero
+  category: AI
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  # The service limit (4G) covers the agent, its browser and SearXNG.
+  resources:
+    recommended: { memory: 4G, cpu: 2 }
+  # Agent Zero brings no model: the user connects one in its own onboarding,
+  # with a key or an account from any of these providers (or a local model).
+  cost: freemium
+  accounts:
+    - provider: OpenRouter
+      url: https://openrouter.ai/
+    - provider: OpenAI
+      url: https://platform.openai.com/
+    - provider: Anthropic
+      url: https://claude.com/
+  audience: technical
+  tips:
+    en_us: *tips
+  secrets:
+    # Agent Zero's login password (AUTH_PASSWORD).
+    AGENTZERO_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Agent Zero login
+      username: admin
+      password: ${AGENTZERO_PASSWORD}
+      note:
+        en_us: Signs in to Agent Zero. If you change it under Settings > Authentication, the app keeps the new one and this one no longer works.
+  # Created before the first start. The container runs as root, so the
+  # default owner is fine.
+  folders:
+    - /DATA/AppData/$AppID/usr
+    - /DATA/AppData/$AppID/browser
+
