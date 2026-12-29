@@ -491,71 +491,75 @@ x-casaos:
   title:
     en_us: MetaWatch
   tagline:
-    en_us: Stremio-style video player for the decentralized MetaMesh network
-    fr_fr: Lecteur vidéo façon Stremio pour le réseau décentralisé MetaMesh
+    en_us: "Your own Netflix: watch films and series for free, shared by people instead of a big company."
+    fr_fr: "Votre propre Netflix : regardez films et séries gratuitement, partagés par des gens plutôt que par une grande entreprise."
   description:
     en_us: |
-      **A Stremio-style, video-only player for the decentralized MetaMesh network.**
+      **Watch films and series, for free, on your own server.**
 
-      MetaWatch browses curated rows and filtered search across the MetaMesh
-      federation and plays back in your browser — the server does zero media
-      work (flat byte-range streaming, no transcode). Anything without a poster
-      and a description is hidden, so the wall stays clean.
+      MetaWatch works like Netflix. You open it, browse rows of films and series with posters, and press play. The difference: there's no company behind it and no subscription. The films and series come from other people running MetaWatch, connected together in a network called MetaMesh.
 
-      This is a **self-contained** stack: it ships its own discovery
-      (meta-search), content transport (meta-share, IPFS + BitTorrent) and a
-      dedicated meta-core for identity and user state. Install it on its own —
-      it needs no companion app and no public IP.
+      **What you can do**
+      - **Browse like on Netflix:** Popular, Trending, Top rated, Anime, and a search bar to find any title.
+      - **Press play and watch:** it plays straight in your web browser, on your computer, phone, tablet or TV.
+      - **Series grouped by show:** all the episodes of a series are on one page, season by season.
+      - **My List and Continue Watching:** save titles for later and pick up where you stopped.
+      - **One account per person:** everyone in the family gets their own profile, with their own list and history. Nobody sees what the others watch.
+      - **Use it from your couch:** works with a TV remote, and a TV signs in by showing a QR code you scan with your phone. Nothing to type.
+      - **Clean and simple:** only titles with a poster and a description are shown, so there's no clutter.
 
-      **Key features:**
-      - **Curated rows + search** — popular / trending / top-rated / anime rows, plus federated search
-      - **Browser-side playback** — streams via Range/206; the server never transcodes
-      - **Poster-gated wall** — only titles with a poster and a description are shown
-      - **Show aggregation** — per-episode records grouped into show pages
-      - **My List + Continue Watching** — persistent, in your own user-data store
-      - **TV remote navigation** — D-pad spatial navigation for the 10-foot UI
-      - **Profiles** — multiple profiles per box, each signing in with its own key
+      **Works on its own**
 
-      **Its own sign-in, made for the living room.** Every profile signs in to
-      MetaWatch itself, so a shared box holds several people's lists without
-      them seeing each other's. A TV signs in by showing a QR code you scan with
-      a phone that is already signed in — nothing to type with a remote.
+      Install MetaWatch and you're done. It doesn't need any other app, and it doesn't need a public IP.
 
-      **Note on content:** MetaWatch is a *client*. It discovers and plays what
-      other peers on the MetaMesh network publish. It ships no indexer and no content of its own. What is lawful to
-      download or share differs by jurisdiction — use it accordingly.
+      **Private by default**
+
+      Every profile signs in to MetaWatch with its own key. Your list and your history stay on your server, not with a company.
+
+      **Good to know**
+
+      MetaWatch doesn't come with any films of its own. It shows and plays what other people on the network share. What you're allowed to watch depends on the laws of your country, so use it responsibly.
+
+      **For the technical folks**
+      - **Network:** MetaWatch is a client for MetaMesh, a decentralized network (no central server) where each server publishes and shares content.
+      - **No server-side video processing:** videos are streamed to the browser in small pieces (HTTP range requests, status 206). The server never converts videos (no transcoding), so it uses very little CPU.
+      - **Self-contained stack:** MetaWatch ships with its own meta-search (finds content across the network), meta-share (moves the video files, over IPFS and BitTorrent) and meta-core (handles profiles, keys and user data).
+      - **Its own sign-in:** there is no extra login page in front of it. MetaWatch's own sign-in is mandatory, and its dashboards (core, search, share) sign in with the same MetaMesh key.
+      - **Outbound only:** every peer dials out, so it works behind CGNAT or a tunnel. The trade-off: nobody dials in, so your server doesn't seed content back to the network.
+      - **Requirements:** amd64, recommended 4 CPU cores and 6 GB of memory.
     fr_fr: |
-      **Un lecteur vidéo façon Stremio pour le réseau décentralisé MetaMesh.**
+      **Regardez films et séries, gratuitement, sur votre propre serveur.**
 
-      MetaWatch parcourt des rangées sélectionnées et une recherche filtrée à
-      travers la fédération MetaMesh et lit la vidéo dans votre navigateur — le
-      serveur ne fait aucun travail média (streaming par plages d'octets, sans
-      transcodage). Tout ce qui n'a ni affiche ni description est masqué.
+      MetaWatch fonctionne comme Netflix. Vous l'ouvrez, parcourez des rangées de films et de séries avec leurs affiches, et appuyez sur lecture. La différence : il n'y a aucune entreprise derrière, et aucun abonnement. Les films et séries viennent d'autres personnes qui utilisent MetaWatch, reliées entre elles dans un réseau appelé MetaMesh.
 
-      C'est une stack **autonome** : elle embarque sa propre découverte
-      (meta-search), son transport de contenu (meta-share, IPFS + BitTorrent) et
-      un meta-core dédié pour l'identité et les données utilisateur. Installez-la
-      seule — elle ne dépend d'aucune autre app ni d'une IP publique.
+      **Ce que vous pouvez faire**
+      - **Parcourir comme sur Netflix :** Populaires, Tendances, Les mieux notés, Anime, et une barre de recherche pour trouver n'importe quel titre.
+      - **Appuyer sur lecture et regarder :** la vidéo se lit directement dans votre navigateur, sur ordinateur, téléphone, tablette ou TV.
+      - **Séries regroupées :** tous les épisodes d'une série sont sur une seule page, saison par saison.
+      - **Ma liste et Reprendre :** gardez des titres pour plus tard et reprenez là où vous vous êtes arrêté.
+      - **Un compte par personne :** chaque membre de la famille a son propre profil, avec sa liste et son historique. Personne ne voit ce que regardent les autres.
+      - **Depuis votre canapé :** fonctionne avec une télécommande TV, et une TV se connecte en affichant un QR code que vous scannez avec votre téléphone. Rien à taper.
+      - **Simple et clair :** seuls les titres avec une affiche et une description sont affichés, sans encombrement.
 
-      **Fonctionnalités clés :**
-      - **Rangées + recherche** — populaire / tendances / mieux notés / anime, plus recherche fédérée
-      - **Lecture côté navigateur** — streaming en Range/206 ; le serveur ne transcode jamais
-      - **Mur à affiches** — seuls les titres avec affiche et description sont montrés
-      - **Agrégation de séries** — épisodes regroupés en pages de série
-      - **Ma Liste + Reprendre** — persistant, dans votre propre espace de données
-      - **Navigation télécommande** — navigation spatiale D-pad pour l'interface salon
-      - **Profils** — plusieurs profils par machine, chacun avec sa propre clé
+      **Fonctionne seul**
 
-      **Sa propre connexion, pensée pour le salon.** Chaque profil se connecte
-      à MetaWatch lui-même : une machine partagée héberge plusieurs listes sans
-      que chacun voie celle des autres. Une TV se connecte en affichant un QR
-      code à scanner avec un téléphone déjà connecté — rien à taper à la
-      télécommande.
+      Installez MetaWatch, c'est tout. Aucune autre application n'est nécessaire, et aucune IP publique non plus.
 
-      **À propos du contenu :** MetaWatch est un *client*. Il découvre et lit ce
-      que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
-      de télécharger ou partager varie selon les juridictions — utilisez-le en
-      conséquence.
+      **Privé par défaut**
+
+      Chaque profil se connecte à MetaWatch avec sa propre clé. Votre liste et votre historique restent sur votre serveur, pas chez une entreprise.
+
+      **Bon à savoir**
+
+      MetaWatch n'est fourni avec aucun film. Il affiche et lit ce que d'autres personnes du réseau partagent. Ce que vous avez le droit de regarder dépend des lois de votre pays : utilisez-le de manière responsable.
+
+      **Pour les techniciens**
+      - **Réseau :** MetaWatch est un client de MetaMesh, un réseau décentralisé (sans serveur central) où chaque serveur publie et partage du contenu.
+      - **Aucun traitement vidéo côté serveur :** les vidéos sont envoyées au navigateur par petits morceaux (requêtes HTTP Range, statut 206). Le serveur ne convertit jamais les vidéos (pas de transcodage) et consomme donc très peu de CPU.
+      - **Stack autonome :** MetaWatch embarque son propre meta-search (trouve le contenu sur le réseau), meta-share (transfère les fichiers vidéo, via IPFS et BitTorrent) et meta-core (gère les profils, les clés et les données utilisateur).
+      - **Sa propre connexion :** aucune page de connexion supplémentaire devant. La connexion de MetaWatch est obligatoire, et ses tableaux de bord (core, search, share) se connectent avec la même clé MetaMesh.
+      - **Connexions sortantes uniquement :** chaque pair se connecte vers l'extérieur, donc l'application fonctionne derrière un CGNAT ou un tunnel. En contrepartie, personne ne se connecte à vous : votre serveur ne repartage pas de contenu sur le réseau.
+      - **Prérequis :** amd64, 4 cœurs CPU et 6 Go de mémoire recommandés.
   tips:
     before_install:
       en_us: |
@@ -632,71 +636,75 @@ x-compose-app:
   title:
     en_us: MetaWatch
   tagline:
-    en_us: Stremio-style video player for the decentralized MetaMesh network
-    fr_fr: Lecteur vidéo façon Stremio pour le réseau décentralisé MetaMesh
+    en_us: "Your own Netflix: watch films and series for free, shared by people instead of a big company."
+    fr_fr: "Votre propre Netflix : regardez films et séries gratuitement, partagés par des gens plutôt que par une grande entreprise."
   description:
     en_us: |
-      **A Stremio-style, video-only player for the decentralized MetaMesh network.**
+      **Watch films and series, for free, on your own server.**
 
-      MetaWatch browses curated rows and filtered search across the MetaMesh
-      federation and plays back in your browser — the server does zero media
-      work (flat byte-range streaming, no transcode). Anything without a poster
-      and a description is hidden, so the wall stays clean.
+      MetaWatch works like Netflix. You open it, browse rows of films and series with posters, and press play. The difference: there's no company behind it and no subscription. The films and series come from other people running MetaWatch, connected together in a network called MetaMesh.
 
-      This is a **self-contained** stack: it ships its own discovery
-      (meta-search), content transport (meta-share, IPFS + BitTorrent) and a
-      dedicated meta-core for identity and user state. Install it on its own —
-      it needs no companion app and no public IP.
+      **What you can do**
+      - **Browse like on Netflix:** Popular, Trending, Top rated, Anime, and a search bar to find any title.
+      - **Press play and watch:** it plays straight in your web browser, on your computer, phone, tablet or TV.
+      - **Series grouped by show:** all the episodes of a series are on one page, season by season.
+      - **My List and Continue Watching:** save titles for later and pick up where you stopped.
+      - **One account per person:** everyone in the family gets their own profile, with their own list and history. Nobody sees what the others watch.
+      - **Use it from your couch:** works with a TV remote, and a TV signs in by showing a QR code you scan with your phone. Nothing to type.
+      - **Clean and simple:** only titles with a poster and a description are shown, so there's no clutter.
 
-      **Key features:**
-      - **Curated rows + search** — popular / trending / top-rated / anime rows, plus federated search
-      - **Browser-side playback** — streams via Range/206; the server never transcodes
-      - **Poster-gated wall** — only titles with a poster and a description are shown
-      - **Show aggregation** — per-episode records grouped into show pages
-      - **My List + Continue Watching** — persistent, in your own user-data store
-      - **TV remote navigation** — D-pad spatial navigation for the 10-foot UI
-      - **Profiles** — multiple profiles per box, each signing in with its own key
+      **Works on its own**
 
-      **Its own sign-in, made for the living room.** Every profile signs in to
-      MetaWatch itself, so a shared box holds several people's lists without
-      them seeing each other's. A TV signs in by showing a QR code you scan with
-      a phone that is already signed in — nothing to type with a remote.
+      Install MetaWatch and you're done. It doesn't need any other app, and it doesn't need a public IP.
 
-      **Note on content:** MetaWatch is a *client*. It discovers and plays what
-      other peers on the MetaMesh network publish. It ships no indexer and no content of its own. What is lawful to
-      download or share differs by jurisdiction — use it accordingly.
+      **Private by default**
+
+      Every profile signs in to MetaWatch with its own key. Your list and your history stay on your server, not with a company.
+
+      **Good to know**
+
+      MetaWatch doesn't come with any films of its own. It shows and plays what other people on the network share. What you're allowed to watch depends on the laws of your country, so use it responsibly.
+
+      **For the technical folks**
+      - **Network:** MetaWatch is a client for MetaMesh, a decentralized network (no central server) where each server publishes and shares content.
+      - **No server-side video processing:** videos are streamed to the browser in small pieces (HTTP range requests, status 206). The server never converts videos (no transcoding), so it uses very little CPU.
+      - **Self-contained stack:** MetaWatch ships with its own meta-search (finds content across the network), meta-share (moves the video files, over IPFS and BitTorrent) and meta-core (handles profiles, keys and user data).
+      - **Its own sign-in:** there is no extra login page in front of it. MetaWatch's own sign-in is mandatory, and its dashboards (core, search, share) sign in with the same MetaMesh key.
+      - **Outbound only:** every peer dials out, so it works behind CGNAT or a tunnel. The trade-off: nobody dials in, so your server doesn't seed content back to the network.
+      - **Requirements:** amd64, recommended 4 CPU cores and 6 GB of memory.
     fr_fr: |
-      **Un lecteur vidéo façon Stremio pour le réseau décentralisé MetaMesh.**
+      **Regardez films et séries, gratuitement, sur votre propre serveur.**
 
-      MetaWatch parcourt des rangées sélectionnées et une recherche filtrée à
-      travers la fédération MetaMesh et lit la vidéo dans votre navigateur — le
-      serveur ne fait aucun travail média (streaming par plages d'octets, sans
-      transcodage). Tout ce qui n'a ni affiche ni description est masqué.
+      MetaWatch fonctionne comme Netflix. Vous l'ouvrez, parcourez des rangées de films et de séries avec leurs affiches, et appuyez sur lecture. La différence : il n'y a aucune entreprise derrière, et aucun abonnement. Les films et séries viennent d'autres personnes qui utilisent MetaWatch, reliées entre elles dans un réseau appelé MetaMesh.
 
-      C'est une stack **autonome** : elle embarque sa propre découverte
-      (meta-search), son transport de contenu (meta-share, IPFS + BitTorrent) et
-      un meta-core dédié pour l'identité et les données utilisateur. Installez-la
-      seule — elle ne dépend d'aucune autre app ni d'une IP publique.
+      **Ce que vous pouvez faire**
+      - **Parcourir comme sur Netflix :** Populaires, Tendances, Les mieux notés, Anime, et une barre de recherche pour trouver n'importe quel titre.
+      - **Appuyer sur lecture et regarder :** la vidéo se lit directement dans votre navigateur, sur ordinateur, téléphone, tablette ou TV.
+      - **Séries regroupées :** tous les épisodes d'une série sont sur une seule page, saison par saison.
+      - **Ma liste et Reprendre :** gardez des titres pour plus tard et reprenez là où vous vous êtes arrêté.
+      - **Un compte par personne :** chaque membre de la famille a son propre profil, avec sa liste et son historique. Personne ne voit ce que regardent les autres.
+      - **Depuis votre canapé :** fonctionne avec une télécommande TV, et une TV se connecte en affichant un QR code que vous scannez avec votre téléphone. Rien à taper.
+      - **Simple et clair :** seuls les titres avec une affiche et une description sont affichés, sans encombrement.
 
-      **Fonctionnalités clés :**
-      - **Rangées + recherche** — populaire / tendances / mieux notés / anime, plus recherche fédérée
-      - **Lecture côté navigateur** — streaming en Range/206 ; le serveur ne transcode jamais
-      - **Mur à affiches** — seuls les titres avec affiche et description sont montrés
-      - **Agrégation de séries** — épisodes regroupés en pages de série
-      - **Ma Liste + Reprendre** — persistant, dans votre propre espace de données
-      - **Navigation télécommande** — navigation spatiale D-pad pour l'interface salon
-      - **Profils** — plusieurs profils par machine, chacun avec sa propre clé
+      **Fonctionne seul**
 
-      **Sa propre connexion, pensée pour le salon.** Chaque profil se connecte
-      à MetaWatch lui-même : une machine partagée héberge plusieurs listes sans
-      que chacun voie celle des autres. Une TV se connecte en affichant un QR
-      code à scanner avec un téléphone déjà connecté — rien à taper à la
-      télécommande.
+      Installez MetaWatch, c'est tout. Aucune autre application n'est nécessaire, et aucune IP publique non plus.
 
-      **À propos du contenu :** MetaWatch est un *client*. Il découvre et lit ce
-      que d'autres pairs du réseau MetaMesh publient. Il n'embarque ni indexeur ni contenu propre. Ce qui est légal
-      de télécharger ou partager varie selon les juridictions — utilisez-le en
-      conséquence.
+      **Privé par défaut**
+
+      Chaque profil se connecte à MetaWatch avec sa propre clé. Votre liste et votre historique restent sur votre serveur, pas chez une entreprise.
+
+      **Bon à savoir**
+
+      MetaWatch n'est fourni avec aucun film. Il affiche et lit ce que d'autres personnes du réseau partagent. Ce que vous avez le droit de regarder dépend des lois de votre pays : utilisez-le de manière responsable.
+
+      **Pour les techniciens**
+      - **Réseau :** MetaWatch est un client de MetaMesh, un réseau décentralisé (sans serveur central) où chaque serveur publie et partage du contenu.
+      - **Aucun traitement vidéo côté serveur :** les vidéos sont envoyées au navigateur par petits morceaux (requêtes HTTP Range, statut 206). Le serveur ne convertit jamais les vidéos (pas de transcodage) et consomme donc très peu de CPU.
+      - **Stack autonome :** MetaWatch embarque son propre meta-search (trouve le contenu sur le réseau), meta-share (transfère les fichiers vidéo, via IPFS et BitTorrent) et meta-core (gère les profils, les clés et les données utilisateur).
+      - **Sa propre connexion :** aucune page de connexion supplémentaire devant. La connexion de MetaWatch est obligatoire, et ses tableaux de bord (core, search, share) se connectent avec la même clé MetaMesh.
+      - **Connexions sortantes uniquement :** chaque pair se connecte vers l'extérieur, donc l'application fonctionne derrière un CGNAT ou un tunnel. En contrepartie, personne ne se connecte à vous : votre serveur ne repartage pas de contenu sur le réseau.
+      - **Prérequis :** amd64, 4 cœurs CPU et 6 Go de mémoire recommandés.
   developer: Worph
   category: Media
   icon: icon.png
