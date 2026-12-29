@@ -1,0 +1,375 @@
+name: mattermost
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ── Mattermost server (Go server + web app on 8065) ────────────────
+  # Mattermost's own free Team Edition image. 12.2.1 is published for amd64 only
+  # (so is the Enterprise Edition image; Mattermost ships no arm64 image), hence
+  # `architectures: [amd64]` below. The image is distroless (no shell, no curl):
+  # the healthcheck and the steps use the bundled `mmctl` in local mode, which
+  # talks to the server over a unix socket inside the container
+  # (/var/tmp/mattermost_local.socket) and never over the network. No `user:`:
+  # the image runs as its own `mattermost` user (2000:2000) and touches only its
+  # own app folder, whose directories are created with that owner (`folders`).
+  mattermost:
+    image: mattermost/mattermost-team-edition:12.2.1
+    container_name: mattermost
+    restart: unless-stopped
+    networks:
+      - mattermost-internal
+      - pcs                   # the route's service, and the PCS SMTP relay `smtp`
+    expose:
+      - "8065"
+    environment:
+      TZ: $TZ
+      # Every setting below is an MM_<SECTION>_<KEY> override of config.json,
+      # Mattermost's documented environment configuration. An overridden setting is
+      # shown read-only in the System Console; everything else stays editable there.
+      MM_SQLSETTINGS_DRIVERNAME: postgres
+      MM_SQLSETTINGS_DATASOURCE: postgres://mattermost:${MATTERMOST_DB_PASSWORD}@mattermost-db:5432/mattermost?sslmode=disable&connect_timeout=10
+      # The address Mattermost builds links, emails and invitations with. The web app
+      # and its websocket (/api/v4/websocket) use the address the browser opened, and
+      # the websocket only checks that the Origin matches that host, so it works
+      # behind the platform proxy without any CORS setting.
+      MM_SERVICESETTINGS_SITEURL: ${APP_URL:-https://mattermost-${APP_DOMAIN}}
+      MM_SERVICESETTINGS_LISTENADDRESS: ":8065"
+      # mmctl --local (healthcheck, admin-account step, password change). The image
+      # already sets it; stated here because the listing depends on it.
+      MM_SERVICESETTINGS_ENABLELOCALMODE: "true"
+      # Private by default: nobody can sign up on their own. Accounts are created
+      # only through an invitation (email or invite link) sent from a team, so user
+      # creation itself stays on for invited people. The administrator is created at
+      # install by the admin-account step below.
+      MM_TEAMSETTINGS_ENABLEOPENSERVER: "false"
+      MM_TEAMSETTINGS_ENABLEUSERCREATION: "true"
+      MM_SERVICESETTINGS_ENABLEEMAILINVITATIONS: "true"
+      # The administrator and team exist before anyone opens the app: skip the
+      # "set up your workspace" wizard and the "open in the desktop app" page.
+      MM_SERVICESETTINGS_ENABLEONBOARDINGFLOW: "false"
+      MM_SERVICESETTINGS_ENABLEDESKTOPLANDINGPAGE: "false"
+      # Nothing phones home: no usage telemetry, no error reports to Mattermost's
+      # Sentry, no in-product notices fetched from Mattermost's servers.
+      MM_LOGSETTINGS_ENABLEDIAGNOSTICS: "false"
+      MM_LOGSETTINGS_ENABLESENTRY: "false"
+      MM_ANNOUNCEMENTSETTINGS_ADMINNOTICESENABLED: "false"
+      MM_ANNOUNCEMENTSETTINGS_USERNOTICESENABLED: "false"
+      # Email - delivered via the PCS-bundled SMTP relay (no auth, port 587). The
+      # relay offers STARTTLS with a self-signed certificate, which is accepted.
+      # SMTP auth is turned off explicitly: Mattermost turns it on by default as
+      # soon as a connection security is set. Used for invitations, notifications
+      # of missed messages and password resets; signing in never depends on it.
+      MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS: "true"
+      MM_EMAILSETTINGS_SMTPSERVER: smtp
+      MM_EMAILSETTINGS_SMTPPORT: "587"
+      MM_EMAILSETTINGS_CONNECTIONSECURITY: STARTTLS
+      MM_EMAILSETTINGS_SKIPSERVERCERTIFICATEVERIFICATION: "true"
+      MM_EMAILSETTINGS_ENABLESMTPAUTH: "false"
+      MM_EMAILSETTINGS_FEEDBACKNAME: Mattermost
+      MM_EMAILSETTINGS_FEEDBACKEMAIL: noreply@${APP_DOMAIN}
+      MM_EMAILSETTINGS_REPLYTOADDRESS: noreply@${APP_DOMAIN}
+    volumes:
+      # Each path the image declares a volume, so none ends up in an anonymous one.
+      # config.json (everything set in the System Console).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/mattermost/config
+      # Uploaded files, images, avatars, emoji and plugin bundles (local file store).
+      # Users, teams, channels and messages are in the database.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/mattermost/data
+      # Mattermost's own rotating log file, read by System Console > Server Logs.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/logs:/mattermost/logs
+      # Installed plugins: server side and the web app bundles they serve.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/plugins:/mattermost/plugins
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/client-plugins:/mattermost/client/plugins
+    depends_on:
+      mattermost-db:
+        condition: service_healthy
+    healthcheck:
+      # The image's own check: mmctl asks the server for its status over the local
+      # socket, which exists once the server has started.
+      test: ["CMD", "/mattermost/bin/mmctl", "system", "status", "--local"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # The first start creates the whole schema and unpacks the bundled plugins.
+      start_period: 180s
+    deploy:
+      resources:
+        limits:
+          # The server, plus one process per active plugin (Playbooks, Agents, ...).
+          memory: 2G
+    cpu_shares: 80
+    logging: *logging
+
+  # ── PostgreSQL ─────────────────────────────────────────────────────
+  # Mattermost supports PostgreSQL only. Official image, multi-arch. No `user:`:
+  # the entrypoint starts as root to own its data directory and runs the server
+  # as `postgres`; it touches only its own app folder.
+  mattermost-db:
+    image: postgres:17.12-alpine
+    container_name: mattermost-db
+    restart: unless-stopped
+    networks:
+      # App-private only. A database on the shared network would answer every
+      # other app's lookups.
+      - mattermost-internal
+    environment:
+      TZ: $TZ
+      POSTGRES_USER: mattermost
+      POSTGRES_PASSWORD: ${MATTERMOST_DB_PASSWORD}
+      POSTGRES_DB: mattermost
+    volumes:
+      # Accounts, teams, channels, messages, reactions, sessions.
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mattermost -d mattermost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    cpu_shares: 70
+    logging: *logging
+
+networks:
+  mattermost-internal:
+    driver: bridge
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+
+x-compose-app:
+  schema_version: 2
+  version: "12.2.1"
+  # How the app is reached, stated without a domain or a proxy: the box's routing
+  # setting decides. The first route is the web UI.
+  routes:
+    - { service: mattermost, name: mattermost, upstream-port: 8065 }
+  # The store card and the tile. Maison reads x-compose-app only: x-casaos below
+  # is kept for CasaOS and for Maison builds that predate this, and reuses these
+  # values through YAML anchors so the two blocks cannot drift apart.
+  id: mattermost
+  title: &title
+    en_us: Mattermost
+  tagline: &tagline
+    en_us: Team chat with channels, threads and direct messages, on your own server
+    ko_kr: 내 서버에서 쓰는 채널·스레드·DM 팀 채팅
+    fr_fr: La messagerie d'équipe avec canaux, fils et messages directs, sur votre propre serveur
+  description: &description
+    en_us: |
+      **Slack-like team chat, on your own server**
+
+      Mattermost is an open-source team messaging platform: conversations are organised in teams and channels, discussions continue in threads, and everyone can message each other directly. It is the software behind Framasoft's *Framateam*. Your messages and files stay on your server instead of a commercial cloud.
+
+      **What you can do:**
+      - Talk in public and private channels, grouped in one or more teams
+      - Send direct and group messages, reply in threads and follow the ones you care about
+      - Share files and images, react with emoji, format with Markdown, mention people with @
+      - Search every message and file, pin and save important posts
+      - Get notified in the browser, by email, or in the Mattermost desktop and mobile apps
+      - Connect tools with incoming and outgoing webhooks, slash commands, bots and plugins
+
+      **Ready to use:** Mattermost is private as shipped: sign in as `admin` with the password shown when you open the app, and you land in a team that is ready to use. Nobody can sign up on their own: people join through the invitations you send by email or with an invite link. Email works out of the box through the server's built-in relay. Everything is stored in the app's own folder.
+    ko_kr: |
+      **내 서버에서 쓰는 Slack 같은 팀 채팅**
+
+      Mattermost는 오픈소스 팀 메신저입니다. 대화는 팀과 채널로 정리되고, 토론은 스레드로 이어지며, 누구에게나 바로 DM을 보낼 수 있습니다. Framasoft의 *Framateam*이 바로 이 소프트웨어입니다. 메시지와 파일은 상업 클라우드가 아니라 내 서버에 남습니다.
+
+      **할 수 있는 것:**
+      - 하나 이상의 팀 안에서 공개·비공개 채널로 대화
+      - 1:1 메시지와 그룹 메시지, 스레드로 답하고 관심 있는 스레드 팔로우
+      - 파일과 이미지 공유, 이모지 반응, Markdown 서식, @로 사람 언급
+      - 모든 메시지와 파일 검색, 중요한 글 고정·저장
+      - 브라우저, 이메일, Mattermost 데스크톱·모바일 앱으로 알림 받기
+      - 수신·발신 웹훅, 슬래시 명령, 봇, 플러그인으로 다른 도구 연결
+
+      **바로 사용 가능:** Mattermost는 기본적으로 비공개입니다. 앱을 열 때 표시되는 비밀번호로 `admin` 계정에 로그인하면 바로 쓸 수 있는 팀으로 들어갑니다. 아무도 스스로 가입할 수 없고, 이메일이나 초대 링크로 보낸 초대를 통해서만 들어옵니다. 이메일은 서버 내장 릴레이로 별도 설정 없이 동작합니다. 모든 데이터는 앱 전용 폴더에 저장됩니다.
+    fr_fr: |
+      **La messagerie d'équipe façon Slack, sur votre propre serveur**
+
+      Mattermost est une messagerie d'équipe libre : les conversations sont organisées en équipes et en canaux, les discussions se poursuivent en fils, et chacun peut écrire directement à n'importe qui. C'est le logiciel derrière *Framateam* de Framasoft. Vos messages et vos fichiers restent sur votre serveur plutôt que dans un cloud commercial.
+
+      **Ce que vous pouvez faire :**
+      - Discuter dans des canaux publics et privés, regroupés dans une ou plusieurs équipes
+      - Envoyer des messages directs et de groupe, répondre en fil et suivre ceux qui vous intéressent
+      - Partager fichiers et images, réagir avec des emoji, mettre en forme en Markdown, mentionner avec @
+      - Rechercher dans tous les messages et fichiers, épingler et enregistrer les messages importants
+      - Être notifié dans le navigateur, par e-mail ou dans les applications Mattermost de bureau et mobiles
+      - Connecter vos outils avec des webhooks entrants et sortants, des commandes slash, des bots et des plugins
+
+      **Prêt à l'emploi :** Mattermost est privé par défaut : connectez-vous en `admin` avec le mot de passe affiché à l'ouverture de l'application, et vous arrivez dans une équipe prête à l'emploi. Personne ne peut s'inscrire de lui-même : on entre par les invitations que vous envoyez par e-mail ou avec un lien d'invitation. L'e-mail fonctionne d'emblée grâce au relais intégré du serveur. Tout est stocké dans le dossier de l'application.
+  developer: Mattermost, Inc.
+  category: Chat
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  # Mattermost publishes its server images for amd64 only (Team and Enterprise
+  # Edition alike), so the store does not offer the app on arm64 boxes.
+  architectures: &architectures
+    - amd64
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips: &tips
+    en_us: |
+      **Signing in:** open the app and sign in as `admin` with the password Maison shows (also in the tile menu under **Credentials**). You land in the team **Team**, in its **Town Square** channel: write a message at the bottom and press Enter. Rename the team under its menu (the team name at the top left) > **Team settings**.
+
+      **Inviting people:** nobody can sign up on their own. Open the team menu > **Invite people** and either enter email addresses (the invitation is sent through the server's built-in SMTP relay) or copy the invite link and send it yourself. People create their account from that invitation.
+
+      **Your email:** `admin@<your domain>` is only the administrator's address on file, not a mailbox. To receive notifications and password resets, set your real address under your avatar > **Profile**.
+
+      **Administration:** the **System Console** (grid menu at the top left) holds every setting. The few the app sets itself (address, database, email relay, closed sign-up) are shown there as set by the environment.
+
+      **Apps:** in the Mattermost desktop and mobile apps, enter this app's address as the server URL.
+
+      **Calls** (the built-in voice and video plugin) is turned off at install: it needs a UDP port reachable from the internet that this app does not open. Messaging, files and everything else work without it.
+
+      **Your data:** the database is stored in `/DATA/AppData/mattermost/db` and uploaded files in `/DATA/AppData/mattermost/data`.
+    ko_kr: |
+      **로그인:** 앱을 열고 Maison이 보여주는 비밀번호로 `admin` 계정에 로그인하세요 (타일 메뉴의 **Credentials**에서도 확인 가능). **Team** 팀의 **Town Square** 채널로 들어갑니다. 아래 입력창에 메시지를 쓰고 Enter를 누르면 됩니다. 팀 이름은 팀 메뉴(왼쪽 위 팀 이름) > **Team settings**에서 바꿀 수 있습니다.
+
+      **사람 초대하기:** 아무도 스스로 가입할 수 없습니다. 팀 메뉴 > **Invite people**에서 이메일 주소를 입력하거나 (초대장은 서버 내장 SMTP 릴레이로 발송됩니다), 초대 링크를 복사해 직접 보내세요. 초대받은 사람은 그 초대로 계정을 만듭니다.
+
+      **내 이메일:** `admin@<내 도메인>`은 관리자에게 등록된 주소일 뿐 실제 메일함이 아닙니다. 알림과 비밀번호 재설정 메일을 받으려면 아바타 > **Profile**에서 실제 주소로 바꾸세요.
+
+      **관리:** 모든 설정은 **System Console**(왼쪽 위 격자 메뉴)에 있습니다. 앱이 직접 정하는 몇 가지(주소, 데이터베이스, 이메일 릴레이, 가입 차단)는 환경 변수로 설정된 항목으로 표시됩니다.
+
+      **앱:** Mattermost 데스크톱·모바일 앱에서는 이 앱의 주소를 서버 URL로 입력하세요.
+
+      **Calls**(내장 음성·영상 통화 플러그인)는 설치 때 꺼 둡니다. 인터넷에서 접근 가능한 UDP 포트가 필요한데 이 앱은 그 포트를 열지 않습니다. 메시지, 파일 등 나머지 기능은 모두 그대로 동작합니다.
+
+      **데이터 저장 위치:** 데이터베이스는 `/DATA/AppData/mattermost/db`, 업로드한 파일은 `/DATA/AppData/mattermost/data`에 저장됩니다.
+    fr_fr: |
+      **Connexion :** ouvrez l'application et connectez-vous en `admin` avec le mot de passe affiché par Maison (aussi dans le menu de la tuile, sous **Credentials**). Vous arrivez dans l'équipe **Team**, sur son canal **Town Square** : écrivez un message en bas et appuyez sur Entrée. Renommez l'équipe depuis son menu (le nom de l'équipe en haut à gauche) > **Team settings**.
+
+      **Inviter des personnes :** personne ne peut s'inscrire de lui-même. Ouvrez le menu de l'équipe > **Invite people** et saisissez des adresses e-mail (l'invitation part par le relais SMTP intégré du serveur) ou copiez le lien d'invitation pour l'envoyer vous-même. Les personnes invitées créent leur compte depuis cette invitation.
+
+      **Votre e-mail :** `admin@<votre domaine>` n'est que l'adresse enregistrée de l'administrateur, pas une boîte mail. Pour recevoir les notifications et les réinitialisations de mot de passe, indiquez votre vraie adresse sous votre avatar > **Profile**.
+
+      **Administration :** la **System Console** (menu en grille en haut à gauche) regroupe tous les réglages. Les quelques-uns que l'application fixe elle-même (adresse, base de données, relais e-mail, inscriptions fermées) y apparaissent comme définis par l'environnement.
+
+      **Applications :** dans les applications Mattermost de bureau et mobiles, saisissez l'adresse de cette application comme URL du serveur.
+
+      **Calls** (le plugin d'appels audio et vidéo intégré) est désactivé à l'installation : il a besoin d'un port UDP joignable depuis internet que cette application n'ouvre pas. La messagerie, les fichiers et tout le reste fonctionnent sans lui.
+
+      **Vos données :** la base de données est dans `/DATA/AppData/mattermost/db` et les fichiers envoyés dans `/DATA/AppData/mattermost/data`.
+  # One secret per purpose: the login password is never the database password.
+  secrets:
+    # The administrator's login.
+    MATTERMOST_ADMIN_PASSWORD: password:24
+    # Internal: only Mattermost talks to its database (alnum: it sits in a URL).
+    MATTERMOST_DB_PASSWORD: alnum:32
+  credentials:
+    - label:
+        en_us: Administrator
+        ko_kr: 관리자
+        fr_fr: Administrateur
+      # Mattermost signs in with a username or an email; this is the account the
+      # admin-account step below creates.
+      username: admin
+      password: ${MATTERMOST_ADMIN_PASSWORD}
+      note:
+        en_us: Mattermost's system administrator. If you change the password inside Mattermost instead of here, this one stops working.
+        ko_kr: Mattermost 시스템 관리자입니다. 여기서가 아니라 Mattermost 안에서 비밀번호를 바꾸면 이 비밀번호는 더 이상 통하지 않습니다.
+        fr_fr: L'administrateur système de Mattermost. Si vous changez le mot de passe dans Mattermost plutôt qu'ici, celui-ci ne fonctionne plus.
+      # A script, not env: Mattermost keeps the password hashed in its database.
+      # The change goes through Mattermost's documented CLI (mmctl, local mode),
+      # which hashes it itself and exits non-zero when nothing changed. mmctl has no
+      # non-interactive way to read a password except its flag, so the value is a
+      # single argument of the exec (no shell inside the image parses it).
+      change:
+        apply: script
+        script: |
+          compose exec -T mattermost mmctl --local user change-password admin \
+            "--password=$MATTERMOST_ADMIN_PASSWORD"
+  # Created with the image's own user (2000), so Mattermost can write to them on
+  # its first start. The database folder is owned by postgres' entrypoint itself.
+  folders:
+    - path: /DATA/AppData/$AppID/config
+      user: "2000"
+      group: "2000"
+    - path: /DATA/AppData/$AppID/data
+      user: "2000"
+      group: "2000"
+    - path: /DATA/AppData/$AppID/logs
+      user: "2000"
+      group: "2000"
+    - path: /DATA/AppData/$AppID/plugins
+      user: "2000"
+      group: "2000"
+    - path: /DATA/AppData/$AppID/client-plugins
+      user: "2000"
+      group: "2000"
+  steps:
+    # Mattermost has no default account, and its only built-in way to get one is a
+    # sign-up page offered to whoever opens a fresh server first. This step closes
+    # that page within seconds of the first start: it creates the system
+    # administrator with Mattermost's documented CLI (mmctl, local mode), a first
+    # team, and adds the administrator to it, so the owner signs in and lands in a
+    # usable workspace. From then on sign-up is refused (EnableOpenServer=false)
+    # unless the person holds an invitation.
+    #
+    # `started`: mmctl talks to the running server. The step waits, with a bounded
+    # loop, until the server answers on its local socket.
+    #
+    # `run: always`, guarded on the data: once any system administrator exists in
+    # the database (this step ran before, or the data was restored from a backup),
+    # it does nothing. Success is read back from Mattermost: `admin` must be a
+    # system administrator and a member of the team.
+    - name: admin-account
+      at: started
+      run: always
+      timeout: 15m
+      script: |
+        mm() { compose exec -T mattermost mmctl --local "$@"; }
+        ready=
+        for i in $(seq 100); do
+          if mm system status >/dev/null 2>&1; then
+            ready=1
+            break
+          fi
+          sleep 6
+        done
+        [ -n "$ready" ] || { echo "Mattermost did not answer on its local socket within 10 minutes" >&2; exit 1; }
+        admins=$(mm user list --role system_admin --all 2>/dev/null) || admins=
+        [ -n "$admins" ] && exit 0
+        mm user create --username admin --email "admin@$APP_DOMAIN" \
+          "--password=$MATTERMOST_ADMIN_PASSWORD" \
+          --system-admin --email-verified --disable-welcome-email
+        teams=$(mm team list)
+        grep -qx team <<<"$teams" || mm team create --name team --display-name Team
+        mm team users add team admin
+        check=$(mm user list --role system_admin --team team)
+        grep -q ': admin (' <<<"$check" || { echo "admin is not a system administrator in team 'team'" >&2; exit 1; }
+        # Calls needs a UDP port reachable from the internet, which this listing does
+        # not open: turned off once, at install, so no call button leads nowhere.
+        # The owner can turn it back on in System Console > Plugins. Best effort: the
+        # bundled plugins may still be unpacking right after the first start.
+        for i in $(seq 20); do
+          mm plugin disable com.mattermost.calls >/dev/null 2>&1 && exit 0
+          sleep 6
+        done
+        echo "could not disable the Calls plugin; turn it off in System Console > Plugins" >&2
+
+x-casaos:
+  store_app_id: mattermost
+  title: *title
+  tagline: *tagline
+  description: *description
+  developer: Mattermost, Inc.
+  category: Chat
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  architectures: *architectures
+  tips:
+    before_install: *tips
+  main: mattermost
+  webui_port: 8065
+  index: /
