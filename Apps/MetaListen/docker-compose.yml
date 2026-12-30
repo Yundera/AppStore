@@ -111,7 +111,7 @@ services:
   # Data Layer chain (meta-listen → meta-search → meta-core). libp2p dials out
   # only; no host port.
   metalisten-search:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.14.1
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.15.0
     container_name: metalisten-search
     hostname: metalisten-search
     restart: unless-stopped
