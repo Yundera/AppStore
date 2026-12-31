@@ -1,0 +1,304 @@
+name: yamtrack
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  yamtrack:
+    image: ghcr.io/fuzzygrim/yamtrack:0.27.0
+    container_name: yamtrack
+    restart: unless-stopped
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    # No `user:`: the image starts as root, gives its app folder to PUID:PGID and runs the
+    # web server and the background worker as that user. It touches only the folder below.
+    environment:
+      PUID: $PUID
+      PGID: $PGID
+      TZ: $TZ
+      SECRET: ${YAMTRACK_SECRET}
+      REDIS_URL: redis://yamtrack-redis:6379
+      # Every address the app is served at: trusted origins for forms and sign-in.
+      URLS: "${APP_URLS:-https://yamtrack.${APP_DOMAIN}}"
+      # Language of titles and descriptions (the `settings` step puts it in the Env tab).
+      TMDB_LANG: "${TMDB_LANG:-en}"
+      # Sign-in is the box's single sign-on, through Yamtrack's own OIDC client (registered
+      # by Maison from x-compose-app.oidc). With a client: SSO is the only way in, the login
+      # page goes straight to it, and a box user gets an account on first sign-in. The local
+      # sign-up page does not exist in that mode, so REGISTRATION only concerns SSO.
+      # Without one all four are empty, which Yamtrack reads as off: password login, sign-up
+      # closed, and the account created by the `admin` step below.
+      SOCIAL_PROVIDERS: "${OIDC_CLIENT_ID:+allauth.socialaccount.providers.openid_connect}"
+      SOCIALACCOUNT_ONLY: "${OIDC_CLIENT_ID:+True}"
+      REDIRECT_LOGIN_TO_SSO: "${OIDC_CLIENT_ID:+True}"
+      REGISTRATION: "${OIDC_CLIENT_ID:+True}"
+      # Always valid JSON: unused while SOCIAL_PROVIDERS is empty. `provider_id` is part of
+      # the callback path under x-compose-app.oidc. The box registers its clients for
+      # client_secret_basic; Yamtrack would pick client_secret_post by itself.
+      SOCIALACCOUNT_PROVIDERS: >-
+        {"openid_connect":{"OAUTH_PKCE_ENABLED":true,"APPS":[{"provider_id":"server",
+        "name":"your server account","client_id":"${OIDC_CLIENT_ID:-}","secret":"${OIDC_CLIENT_SECRET:-}",
+        "settings":{"server_url":"${OIDC_DISCOVERY_URL:-}","token_auth_method":"client_secret_basic"}}]}}
+    volumes:
+      # The SQLite database: accounts, tracked media, history, lists.
+      - ${DATA_ROOT:-/DATA}/AppData/yamtrack/db:/yamtrack/db
+    expose:
+      - 8000
+    depends_on:
+      yamtrack-redis:
+        condition: service_healthy
+    networks:
+      - pcs
+      - yamtrack-internal
+
+  # Cache of media information and queue of the background worker.
+  yamtrack-redis:
+    image: redis:8.12.2-alpine
+    container_name: yamtrack-redis
+    restart: unless-stopped
+    user: $PUID:$PGID
+    cpu_shares: 50
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/yamtrack/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - yamtrack-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  # App-private: Redis has no password and is reached only by Yamtrack.
+  yamtrack-internal:
+    driver: bridge
+
+x-compose-app:
+  schema_version: 2
+  version: "0.27.0"
+  id: yamtrack
+  title:
+    en_us: Yamtrack
+  tagline:
+    en_us: Track the series and films you watch, episode by episode, and see what airs next
+    fr_fr: Suivez vos séries et vos films, épisode par épisode, et voyez ce qui sort bientôt
+  description:
+    en_us: |
+      Yamtrack keeps track of what you watch, on your own server. Add a series, tick the episodes as you see them, and always know where you stopped.
+
+      **What you can do**
+      - **Follow your series:** every season and episode, with your progress, status, score and notes.
+      - **See what is coming:** a calendar of upcoming episodes, which you can also subscribe to from your usual calendar app.
+      - **Track more than series:** films, anime, manga, video games, books, comics and board games.
+      - **Bring your history with you:** import from Trakt, Simkl, MyAnimeList, AniList or Kitsu, or from a CSV file. You can export everything to CSV at any time.
+      - **Fill it in automatically:** connect Jellyfin, Plex or Emby and what you watch there is marked as seen.
+      - **Make lists and see statistics** of what you have watched.
+      - **One account per person:** everyone has their own tracking.
+
+      **Good to know**
+      - Yamtrack does not play or download anything: it only keeps track.
+      - The interface is in English, German or Italian. Titles and descriptions can be shown in your language (see the tips).
+      - Posters and descriptions come from public databases such as TMDB, so your server needs internet access.
+    fr_fr: |
+      Yamtrack garde la trace de ce que vous regardez, sur votre propre serveur. Ajoutez une série, cochez les épisodes au fur et à mesure, et sachez toujours où vous en êtes.
+
+      **Ce que vous pouvez faire**
+      - **Suivre vos séries :** chaque saison et chaque épisode, avec votre progression, un statut, une note et vos commentaires.
+      - **Voir ce qui arrive :** un calendrier des prochains épisodes, auquel vous pouvez aussi vous abonner depuis votre agenda habituel.
+      - **Suivre plus que des séries :** films, anime, mangas, jeux vidéo, livres, comics et jeux de société.
+      - **Reprendre votre historique :** import depuis Trakt, Simkl, MyAnimeList, AniList ou Kitsu, ou depuis un fichier CSV. Vous pouvez tout exporter en CSV à tout moment.
+      - **Remplir automatiquement :** reliez Jellyfin, Plex ou Emby, et ce que vous y regardez est marqué comme vu.
+      - **Créer des listes et consulter les statistiques** de ce que vous avez vu.
+      - **Un compte par personne :** chacun a son propre suivi.
+
+      **Bon à savoir**
+      - Yamtrack ne lit et ne télécharge aucune vidéo : il sert uniquement au suivi.
+      - L'interface est en anglais, allemand ou italien. Les titres et descriptions peuvent s'afficher en français (voir les conseils).
+      - Les affiches et descriptions viennent de bases publiques comme TMDB : votre serveur doit avoir accès à internet.
+  developer: FuzzyGrim
+  category: Media
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  architectures: [amd64, arm64]
+  tips:
+    en_us: |
+      **Signing in:** on a server with single sign-on, Yamtrack takes you through your server's sign-in, and your account is created the first time. Anyone with an account on this server can sign in the same way. Without single sign-on, use the login shown under **Credentials** in the tile menu.
+
+      **Adding a series:** choose **TV Shows** in the search bar, search for the title, open it and add it to your tracking. Open a season to tick the episodes you have seen.
+
+      **Importing:** go to **Settings → Import Data**. Simkl works straight away. For Trakt, use the ZIP file exported from the Trakt website: it needs no configuration.
+
+      **Titles in your language:** in the app's settings in Maison, **Env** section, set `TMDB_LANG` to your language code (`fr` for French) and save. Do it before adding your series: titles already saved may stay in the previous language.
+    fr_fr: |
+      **Connexion :** sur un serveur avec authentification unique, Yamtrack passe par la connexion de votre serveur, et votre compte est créé la première fois. Toute personne ayant un compte sur ce serveur peut se connecter de la même façon. Sans authentification unique, utilisez l'identifiant affiché dans **Identifiants**, dans le menu de la tuile.
+
+      **Ajouter une série :** choisissez **TV Shows** dans la barre de recherche, cherchez le titre, ouvrez-le et ajoutez-le à votre suivi. Ouvrez une saison pour cocher les épisodes vus.
+
+      **Importer :** allez dans **Settings → Import Data**. Simkl fonctionne directement. Pour Trakt, utilisez le fichier ZIP exporté depuis le site de Trakt : il ne demande aucune configuration.
+
+      **Titres en français :** dans les réglages de l'app dans Maison, section **Env**, mettez `fr` dans `TMDB_LANG` et enregistrez. Faites-le avant d'ajouter vos séries : les titres déjà enregistrés peuvent rester dans la langue précédente.
+  routes:
+    - { service: yamtrack, name: yamtrack, upstream-port: 8000 }
+  # Yamtrack's own OIDC client at the box's provider: Maison writes OIDC_DISCOVERY_URL,
+  # OIDC_CLIENT_ID and OIDC_CLIENT_SECRET into the .env.
+  oidc:
+    callbacks: [/accounts/oidc/server/login/callback/]
+    scopes: [openid, profile, email]
+  secrets:
+    YAMTRACK_SECRET: hex:32
+    # The login on a box without single sign-on (see the `admin` step).
+    YAMTRACK_ADMIN_PASSWORD: password:24
+  credentials:
+    - label:
+        en_us: Password login (without single sign-on)
+        fr_fr: Connexion par mot de passe (sans authentification unique)
+      username: admin
+      password: ${YAMTRACK_ADMIN_PASSWORD}
+      note:
+        en_us: Only for a server without single sign-on. With single sign-on, use your server account.
+        fr_fr: Uniquement pour un serveur sans authentification unique. Sinon, utilisez le compte de votre serveur.
+      # Useless behind SSO: tile menu only there, shown on first open elsewhere.
+      prompt: false
+      change:
+        apply: script
+        script: |
+          compose exec -u "$PUID:$PGID" -e YAMTRACK_ADMIN_PASSWORD yamtrack python manage.py shell -c '
+          import os
+          from django.contrib.auth import get_user_model
+          user = get_user_model().objects.get(username="admin")
+          user.set_password(os.environ["YAMTRACK_ADMIN_PASSWORD"])
+          user.save()
+          '
+  steps:
+    # Shows TMDB_LANG in the app's Env settings; a value the owner set is kept.
+    - name: settings
+      at: setup
+      run: always
+      script: |
+        echo "TMDB_LANG=en" >> "$MAISON_ENV"
+    # Without SSO nobody can sign up, so the account is created here, the way Yamtrack
+    # documents it (its docs, "Creating a New Admin User"). It is an ordinary account:
+    # Yamtrack's admin site is off. An account that already has a password is left alone.
+    # One made by single sign-on has none: it gets this one when SSO is turned off.
+    - name: admin
+      at: started
+      run: always
+      script: |
+        [ -n "${OIDC_CLIENT_ID:-}" ] && exit 0
+        for i in $(seq 1 60); do
+          if compose exec yamtrack wget -q --spider http://127.0.0.1:8000/health/ 2>/dev/null; then break; fi
+          if [ "$i" = 60 ]; then echo "Yamtrack did not become ready"; exit 1; fi
+          sleep 2
+        done
+        compose exec -u "$PUID:$PGID" -e YAMTRACK_ADMIN_PASSWORD yamtrack python manage.py shell -c '
+        import os
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        password = os.environ["YAMTRACK_ADMIN_PASSWORD"]
+        user = User.objects.filter(username="admin").first()
+        if user is None:
+            User.objects.create_user(username="admin", password=password)
+        elif not user.has_usable_password():
+            user.set_password(password)
+            user.save()
+        '
+  folders:
+    - path: /DATA/AppData/yamtrack/db
+      mode: "0700"
+    - path: /DATA/AppData/yamtrack/redis
+      mode: "0700"
+  backup:
+    exclude:
+      - redis/                  # cache and task queue, rebuilt by the app
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: yamtrack
+  webui_port: 8000
+  index: /
+  store_app_id: yamtrack
+  category: Media
+  developer: FuzzyGrim
+  author: Yundera
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+    - screenshot-2.png
+    - screenshot-3.png
+  title:
+    en_us: Yamtrack
+  tagline:
+    en_us: Track the series and films you watch, episode by episode, and see what airs next
+    fr_fr: Suivez vos séries et vos films, épisode par épisode, et voyez ce qui sort bientôt
+  description:
+    en_us: |
+      Yamtrack keeps track of what you watch, on your own server. Add a series, tick the episodes as you see them, and always know where you stopped.
+
+      **What you can do**
+      - **Follow your series:** every season and episode, with your progress, status, score and notes.
+      - **See what is coming:** a calendar of upcoming episodes, which you can also subscribe to from your usual calendar app.
+      - **Track more than series:** films, anime, manga, video games, books, comics and board games.
+      - **Bring your history with you:** import from Trakt, Simkl, MyAnimeList, AniList or Kitsu, or from a CSV file. You can export everything to CSV at any time.
+      - **Fill it in automatically:** connect Jellyfin, Plex or Emby and what you watch there is marked as seen.
+      - **Make lists and see statistics** of what you have watched.
+      - **One account per person:** everyone has their own tracking.
+
+      **Good to know**
+      - Yamtrack does not play or download anything: it only keeps track.
+      - The interface is in English, German or Italian. Titles and descriptions can be shown in your language (see the tips).
+      - Posters and descriptions come from public databases such as TMDB, so your server needs internet access.
+    fr_fr: |
+      Yamtrack garde la trace de ce que vous regardez, sur votre propre serveur. Ajoutez une série, cochez les épisodes au fur et à mesure, et sachez toujours où vous en êtes.
+
+      **Ce que vous pouvez faire**
+      - **Suivre vos séries :** chaque saison et chaque épisode, avec votre progression, un statut, une note et vos commentaires.
+      - **Voir ce qui arrive :** un calendrier des prochains épisodes, auquel vous pouvez aussi vous abonner depuis votre agenda habituel.
+      - **Suivre plus que des séries :** films, anime, mangas, jeux vidéo, livres, comics et jeux de société.
+      - **Reprendre votre historique :** import depuis Trakt, Simkl, MyAnimeList, AniList ou Kitsu, ou depuis un fichier CSV. Vous pouvez tout exporter en CSV à tout moment.
+      - **Remplir automatiquement :** reliez Jellyfin, Plex ou Emby, et ce que vous y regardez est marqué comme vu.
+      - **Créer des listes et consulter les statistiques** de ce que vous avez vu.
+      - **Un compte par personne :** chacun a son propre suivi.
+
+      **Bon à savoir**
+      - Yamtrack ne lit et ne télécharge aucune vidéo : il sert uniquement au suivi.
+      - L'interface est en anglais, allemand ou italien. Les titres et descriptions peuvent s'afficher en français (voir les conseils).
+      - Les affiches et descriptions viennent de bases publiques comme TMDB : votre serveur doit avoir accès à internet.
+  tips:
+    before_install:
+      en_us: |
+        **Signing in:** on a server with single sign-on, Yamtrack takes you through your server's sign-in, and your account is created the first time. Anyone with an account on this server can sign in the same way. Without single sign-on, use the login shown under **Credentials** in the tile menu.
+
+        **Adding a series:** choose **TV Shows** in the search bar, search for the title, open it and add it to your tracking. Open a season to tick the episodes you have seen.
+
+        **Importing:** go to **Settings → Import Data**. Simkl works straight away. For Trakt, use the ZIP file exported from the Trakt website: it needs no configuration.
+
+        **Titles in your language:** in the app's settings in Maison, **Env** section, set `TMDB_LANG` to your language code (`fr` for French) and save. Do it before adding your series: titles already saved may stay in the previous language.
+      fr_fr: |
+        **Connexion :** sur un serveur avec authentification unique, Yamtrack passe par la connexion de votre serveur, et votre compte est créé la première fois. Toute personne ayant un compte sur ce serveur peut se connecter de la même façon. Sans authentification unique, utilisez l'identifiant affiché dans **Identifiants**, dans le menu de la tuile.
+
+        **Ajouter une série :** choisissez **TV Shows** dans la barre de recherche, cherchez le titre, ouvrez-le et ajoutez-le à votre suivi. Ouvrez une saison pour cocher les épisodes vus.
+
+        **Importer :** allez dans **Settings → Import Data**. Simkl fonctionne directement. Pour Trakt, utilisez le fichier ZIP exporté depuis le site de Trakt : il ne demande aucune configuration.
+
+        **Titres en français :** dans les réglages de l'app dans Maison, section **Env**, mettez `fr` dans `TMDB_LANG` et enregistrez. Faites-le avant d'ajouter vos séries : les titres déjà enregistrés peuvent rester dans la langue précédente.
