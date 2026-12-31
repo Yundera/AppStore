@@ -72,12 +72,24 @@ services:
       PGID: $PGID
       TZ: $TZ
       TITLE: Webtop
+      # Electron apps (VS Code, Obsidian, Discord...) crash at launch in a container:
+      # Docker's default seccomp profile refuses the namespaces of their inner sandbox.
+      # The image starts its own Chrome without that sandbox for the same reason.
+      ELECTRON_DISABLE_SANDBOX: "1"
+      # Installed on top of the image by keep-apps (below), space separated.
+      # gnome-keyring: where desktop apps store their sign-ins.
+      WEBTOP_PACKAGES: "gnome-keyring"
       # CUSTOM_USER / PASSWORD are deliberately not set: they would turn on the
       # image's own basic auth, a second login behind AppShield.
     volumes:
       # The whole home of the desktop user (abc): files, browser profiles,
       # application settings, shell history and the desktop settings.
       - ${DATA_ROOT:-/DATA}/AppData/webtop/config:/config
+    configs:
+      # The image runs what is in /custom-services.d as a service, beside the desktop.
+      - source: keep-apps
+        target: /custom-services.d/keep-apps
+        mode: 0755
     # Selkies web client, plain HTTP (3001 is the same over a self-signed HTTPS
     # and is not used). /dev/dri is not mapped: a GPU only speeds up
     # encoding, and a box without one must still start the app.
@@ -96,10 +108,104 @@ services:
     deploy:
       resources:
         limits:
-          memory: 16G
+          memory: 6G
     networks:
       # App-private: reached only through the gate.
       - webtop-internal
+
+configs:
+  keep-apps:
+    # `$$` is compose's escape for the script's own `$`.
+    content: |
+      #!/usr/bin/with-contenv bash
+      # Keeps the packages the user installs with apt across updates. An update replaces the
+      # container, and with it everything outside /config. This service records the packages,
+      # repositories and signing keys added to the image, and puts them back in a new container.
+      # It runs beside the desktop, which never waits for it.
+      KEEP=/config/.config/webtop-apps      # survives updates
+      STATE=/var/lib/webtop-apps            # dies with the container: "is this container new?"
+      DIRS="etc/apt/sources.list.d etc/apt/keyrings etc/apt/preferences.d etc/apt/trusted.gpg.d usr/share/keyrings"
+      export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+      APT="apt-get -y -qq -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+      log() { echo "$$(date '+%F %T') $$*" | tee -a "$$KEEP/log"; }
+      manual() { apt-mark showmanual | sort -u; }
+      aptfiles() { (cd / && find $$DIRS -maxdepth 1 -type f 2>/dev/null | sort -u); }
+      installed() { [ "$$(dpkg-query -W -f='$${db:Status-Abbrev}' "$$1" 2>/dev/null | cut -c1-2)" = ii ]; }
+
+      mkdir -p "$$KEEP/apt" "$$STATE/done"
+      touch "$$KEEP/packages.txt"
+
+      # First start of this container: note what the image ships, and what must come back.
+      if [ ! -f "$$STATE/ready" ]; then
+        manual > "$$STATE/image-packages"
+        aptfiles > "$$STATE/image-files"
+        { cat "$$KEEP/packages.txt"; printf '%s\n' $$WEBTOP_PACKAGES; } | grep -E '^[a-z0-9][a-z0-9.+:-]*$$' | sort -u > "$$STATE/pending"
+        cp "$$STATE/pending" "$$KEEP/packages.txt"
+        for d in $$DIRS; do
+          for f in "$$KEEP/apt/$$d"/*; do
+            [ -f "$$f" ] && [ ! -e "/$$d/$${f##*/}" ] && install -D -m 644 "$$f" "/$$d/$${f##*/}"
+          done
+        done
+        touch "$$STATE/ready"
+      fi
+
+      settle() { # drop from pending what is installed by now, or was deleted from packages.txt
+        local p
+        while read -r p; do installed "$$p" || grep -xF -- "$$p" "$$KEEP/packages.txt"; done < "$$STATE/pending" > "$$STATE/pending.new"
+        mv "$$STATE/pending.new" "$$STATE/pending"
+      }
+
+      restore() {
+        settle
+        [ -s "$$STATE/pending" ] || return 0
+        log "installing: $$(tr '\n' ' ' < "$$STATE/pending")"
+        $$APT update >/dev/null 2>&1 || log "some package lists could not be refreshed"
+        # All at once; if one package is gone from the repositories, the others one by one.
+        if ! $$APT install --no-install-recommends $$(cat "$$STATE/pending") >/dev/null 2>&1; then
+          local p
+          while read -r p; do
+            $$APT install --no-install-recommends "$$p" </dev/null >/dev/null 2>&1 || log "could not install $$p"
+          done < "$$STATE/pending"
+        fi
+        settle
+        log "done, still missing: $$(tr '\n' ' ' < "$$STATE/pending")"
+      }
+
+      save() { # what is installed on top of the image, plus what could not come back yet
+        { comm -13 "$$STATE/image-packages" <(manual); cat "$$STATE/pending"; } | sort -u > "$$KEEP/.new"
+        cmp -s "$$KEEP/.new" "$$KEEP/packages.txt" && rm -f "$$KEEP/.new" || mv "$$KEEP/.new" "$$KEEP/packages.txt"
+        local f
+        [ -s "$$STATE/pending" ] || rm -rf "$$KEEP/apt"
+        comm -13 "$$STATE/image-files" <(aptfiles) | while read -r f; do
+          install -D -m 644 "/$$f" "$$KEEP/apt/$$f"
+        done
+        chown -R abc:abc "$$KEEP"
+      }
+
+      scripts() { # ~/setup.d/*.sh, for what apt does not cover: as the user, once per container
+        local s
+        for s in /config/setup.d/*.sh; do
+          [ -f "$$s" ] && [ ! -e "$$STATE/done/$${s##*/}" ] || continue
+          log "running setup.d/$${s##*/}"
+          if s6-setuidgid abc env HOME=/config bash "$$s" </dev/null >> "$$KEEP/log" 2>&1; then
+            touch "$$STATE/done/$${s##*/}"
+          else
+            log "setup.d/$${s##*/} failed, will run again at the next start"
+          fi
+        done
+      }
+
+      restore
+      save
+      scripts
+
+      # Watch for changes by apt, a software centre or a hand-added repository.
+      stamp() { stat -c %Y /var/lib/dpkg/status /var/lib/apt/extended_states $$(printf '/%s ' $$DIRS) 2>/dev/null; }
+      last=$$(stamp)
+      while sleep 10; do
+        now=$$(stamp)
+        [ "$$now" = "$$last" ] || { last=$$now; settle; save; }
+      done
 
 networks:
   pcs:
@@ -128,9 +234,9 @@ x-compose-app:
     en_us: |
       Webtop by linuxserver.io is a full Linux desktop that runs on your server and opens in your web browser, on any device. This listing runs the default flavour of Webtop, an Ubuntu desktop streamed with Selkies: windows, a file manager, a terminal and a web browser, with sound and a shared clipboard, plus a side panel to upload files to the desktop and download them back to your device. Use it as a remote workstation, a disposable sandbox for trying software, or a browser that keeps running on your server.
 
-      The desktop user has passwordless sudo inside the container (root in the container only: no host network, no privileged mode, no extra capabilities), so you can install more software with apt. Your home folder (/config: files, settings, browser profiles, history) is kept in the app folder and survives restarts, updates and reinstalls; packages you install with apt live in the container and must be reinstalled after an update. The app sees no other folder of your server.
+      The desktop user has passwordless sudo inside the container (root in the container only: no host network, no privileged mode, no extra capabilities), so you can install more software with apt. Your home folder (/config: files, settings, browser profiles, history) is kept in the app folder and survives restarts, updates and reinstalls; packages you install with apt are reinstalled automatically after an update. The app sees no other folder of your server. Electron apps (VS Code, Obsidian and the like) run without their own inner sandbox, which cannot start in a container: the container is what isolates them from your server.
 
-      Everything runs on the server's CPU; a GPU is not required and would only make the stream smoother. The app is protected by your server's single sign-on. A whole streamed desktop is demanding: it needs at least 4 CPU cores and 8 GB of memory, 8 cores and 16 GB recommended.
+      Everything runs on the server's CPU; a GPU is not required and would only make the stream smoother. The app is protected by your server's single sign-on. A whole streamed desktop is demanding: it needs at least 4 CPU cores and 4 GB of memory, 8 cores and 8 GB recommended.
   developer: linuxserver.io
   category: Utilities
   icon: icon.png
@@ -144,15 +250,15 @@ x-compose-app:
   # A whole desktop streamed to the browser, every frame encoded on the server,
   # plus whatever browsers and applications the user runs in it.
   resources:
-    min: { cpu: 4, memory: 8G }
-    recommended: { cpu: 8, memory: 16G }
+    min: { cpu: 4, memory: 4G }
+    recommended: { cpu: 8, memory: 8G }
   tips:
     en_us: |
       Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-      Keep your work in the home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Anything saved elsewhere in the container, including packages installed with `sudo apt install`, is lost on the next update.
+      Keep your work in the home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Files saved elsewhere in the container are lost on the next update.
 
-      Start applications from the menu at the bottom left of the screen; a terminal (Console), a file manager (Files) and a web browser are included. Add more software with `sudo apt update && sudo apt install <package>` in the terminal.
+      Start applications from the menu at the bottom left of the screen; a terminal (Console), a file manager (Files) and a web browser are included. Add more software with `sudo apt update && sudo apt install <package>` in the terminal. It comes back by itself after an update, a minute or more after the desktop opens; the list is in `~/.config/webtop-apps/packages.txt`. For software that is not installed with apt, put an install script in `~/setup.d/` (`something.sh`): it runs as you after each update.
 
       The Selkies side panel (the handle on the left edge of the screen) lets you upload files to the remote desktop, download files to your device, and share the clipboard. Some shortcuts are taken by your browser; full-screen mode (from the side panel) passes more of them through.
 
@@ -198,9 +304,9 @@ x-casaos:
     en_us: |
       Webtop by linuxserver.io is a full Linux desktop that runs on your server and opens in your web browser, on any device. This listing runs the default flavour of Webtop, an Ubuntu desktop streamed with Selkies: windows, a file manager, a terminal and a web browser, with sound and a shared clipboard, plus a side panel to upload files to the desktop and download them back to your device. Use it as a remote workstation, a disposable sandbox for trying software, or a browser that keeps running on your server.
 
-      The desktop user has passwordless sudo inside the container (root in the container only: no host network, no privileged mode, no extra capabilities), so you can install more software with apt. Your home folder (/config: files, settings, browser profiles, history) is kept in the app folder and survives restarts, updates and reinstalls; packages you install with apt live in the container and must be reinstalled after an update. The app sees no other folder of your server.
+      The desktop user has passwordless sudo inside the container (root in the container only: no host network, no privileged mode, no extra capabilities), so you can install more software with apt. Your home folder (/config: files, settings, browser profiles, history) is kept in the app folder and survives restarts, updates and reinstalls; packages you install with apt are reinstalled automatically after an update. The app sees no other folder of your server. Electron apps (VS Code, Obsidian and the like) run without their own inner sandbox, which cannot start in a container: the container is what isolates them from your server.
 
-      Everything runs on the server's CPU; a GPU is not required and would only make the stream smoother. The app is protected by your server's single sign-on. A whole streamed desktop is demanding: it needs at least 4 CPU cores and 8 GB of memory, 8 cores and 16 GB recommended.
+      Everything runs on the server's CPU; a GPU is not required and would only make the stream smoother. The app is protected by your server's single sign-on. A whole streamed desktop is demanding: it needs at least 4 CPU cores and 4 GB of memory, 8 cores and 8 GB recommended.
   developer: linuxserver.io
   author: Yundera
   category: Utilities
@@ -215,9 +321,9 @@ x-casaos:
       en_us: |
         Sign in with your server account (single sign-on). On a server without single sign-on, use the app password Maison shows on first open (also in the tile menu under **Credentials**).
 
-        Keep your work in the home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Anything saved elsewhere in the container, including packages installed with `sudo apt install`, is lost on the next update.
+        Keep your work in the home folder (/config) or a folder inside it: it is in the app's storage, so it survives updates and reinstalls. Files saved elsewhere in the container are lost on the next update.
 
-        Start applications from the menu at the bottom left of the screen; a terminal (Console), a file manager (Files) and a web browser are included. Add more software with `sudo apt update && sudo apt install <package>` in the terminal.
+        Start applications from the menu at the bottom left of the screen; a terminal (Console), a file manager (Files) and a web browser are included. Add more software with `sudo apt update && sudo apt install <package>` in the terminal. It comes back by itself after an update, a minute or more after the desktop opens; the list is in `~/.config/webtop-apps/packages.txt`. For software that is not installed with apt, put an install script in `~/setup.d/` (`something.sh`): it runs as you after each update.
 
         The Selkies side panel (the handle on the left edge of the screen) lets you upload files to the remote desktop, download files to your device, and share the clipboard. Some shortcuts are taken by your browser; full-screen mode (from the side panel) passes more of them through.
 
