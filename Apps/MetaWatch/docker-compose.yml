@@ -121,7 +121,7 @@ services:
   # identity + User Data Layer chain (meta-watch → meta-search → meta-core).
   # libp2p dials out only; no host port.
   metawatch-search:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.15.2
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.16.1
     container_name: metawatch-search
     hostname: metawatch-search
     restart: unless-stopped
@@ -189,7 +189,7 @@ services:
   # local NZB and vault tiers are not bundled: `off` keeps the hull from
   # looking for the MetaShare app's `metashare-<tier>` hostnames.
   metawatch-share:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.16.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.18.4
     container_name: metawatch-share
     hostname: metawatch-share
     restart: unless-stopped
@@ -336,7 +336,7 @@ services:
   # the old core's Redis data in `metacore/`, which this core cannot read.
   # That folder is left untouched (see the tips), so going back is possible.
   metawatch-core:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.14.3
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.16.1
     container_name: metawatch-core
     hostname: metawatch-core
     restart: unless-stopped

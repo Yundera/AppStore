@@ -111,7 +111,7 @@ services:
   # Data Layer chain (meta-listen → meta-search → meta-core). libp2p dials out
   # only; no host port.
   metalisten-search:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.15.2
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-search:1.16.1
     container_name: metalisten-search
     hostname: metalisten-search
     restart: unless-stopped
@@ -176,7 +176,7 @@ services:
   # local NZB and vault tiers are not bundled: `off` keeps the hull from
   # looking for the MetaShare app's `metashare-<tier>` hostnames.
   metalisten-share:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.16.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-share:2.18.4
     container_name: metalisten-share
     hostname: metalisten-share
     restart: unless-stopped
@@ -314,7 +314,7 @@ services:
   # consumer, not a library indexer, so this core mounts no media and performs
   # no mounts — hence NOT privileged, unlike the standalone MetaCore app.
   metalisten-core:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.14.3
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-core:3.16.1
     container_name: metalisten-core
     hostname: metalisten-core
     restart: unless-stopped
