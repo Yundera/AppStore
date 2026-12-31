@@ -104,8 +104,12 @@ configs:
       }
       // The site is installed by the `install-farmos` step with drush, never through the
       // web installer: until that step has finished, nobody can claim the site from a browser.
-      if (PHP_SAPI !== 'cli' && str_contains($$_SERVER['SCRIPT_NAME'] ?? '', '/core/install.php')) {
-        header('Refresh: 15; url=/');
+      // Every other page waits for the step's marker file too: a request that boots Drupal on a
+      // half-installed database caches an incomplete route table, and the site stays broken.
+      if (PHP_SAPI !== 'cli' && (!is_file($$app_root . '/sites/.farmos-installed')
+          || str_contains($$_SERVER['SCRIPT_NAME'] ?? '', '/core/install.php'))) {
+        header('Cache-Control: no-store');
+        header('Refresh: 15; url=/user/login?destination=/');
         print 'farmOS is finishing its first-time setup. This page reloads by itself in a few seconds.';
         exit;
       }
@@ -236,11 +240,14 @@ x-compose-app:
     # database holds no installed site (no user 1), so a restart, update or restored
     # archive never reinstalls over existing records. It refuses to act while the
     # database cannot be queried, rather than mistaking an outage for an empty site.
+    # Once the site is installed it leaves the marker file settings.php waits for; a site
+    # installed before the marker existed gets it on its next start.
     - name: install-farmos
       at: started
       run: always
       timeout: 20m
       script: |
+        MARKER=/opt/drupal/web/sites/.farmos-installed
         for i in $(seq 60); do
           compose exec farmos-db pg_isready -U farm -d farm >/dev/null 2>&1 && break
           sleep 3
@@ -250,8 +257,12 @@ x-compose-app:
         if [ "$has_users" = "t" ]; then
           admins=$(compose exec farmos-db psql -U farm -d farm -tAc "SELECT count(*) FROM users_field_data WHERE uid = 1")
           admins=$(printf '%s' "$admins" | tr -d '[:space:]')
-          [ "$admins" != "0" ] && exit 0
+          if [ "$admins" != "0" ]; then
+            compose exec farmos touch "$MARKER"
+            exit 0
+          fi
         fi
+        compose exec farmos rm -f "$MARKER"
         SITE_MAIL="${APP_EMAIL:-admin@example.com}"
         export SITE_MAIL
         compose exec -e FARMOS_ADMIN_PASSWORD -e SITE_MAIL farmos sh -c '
@@ -259,3 +270,4 @@ x-compose-app:
             --site-name=farmOS --site-mail="$SITE_MAIL" \
             --account-name=admin --account-mail="$SITE_MAIL" \
             --account-pass="$FARMOS_ADMIN_PASSWORD"'
+        compose exec farmos touch "$MARKER"
