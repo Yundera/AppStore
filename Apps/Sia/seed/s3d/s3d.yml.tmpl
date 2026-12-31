@@ -1,0 +1,14 @@
+# Rendered by Maison on every start from the app's variables. Changes made here are lost.
+apiAddress: ":8000"
+adminAddress: 127.0.0.1:8001
+adminPassword: "${SIA_S3_ADMIN_PASSWORD}"
+directory: /data
+log:
+  stdout: { enabled: true, level: info, format: human, enableANSI: false }
+  file: { enabled: false }
+sia:
+  diskUsageLimit: 10737418240
+  uploadThreads: 1
+  uploadDeadline: 24h
+  dataShards: ${SIA_DATA_SHARDS}
+  parityShards: ${SIA_PARITY_SHARDS}

@@ -1,0 +1,35 @@
+# Rendered by Maison on every start from the app's variables. Changes made here are lost:
+# prices, contracts and apps are set in the web UI and live in the database.
+autoOpenWebUI: false
+directory: /data
+recoveryPhrase: "${SIA_WALLET_PHRASE}"
+adminAPI:
+  address: ":9980"
+  password: "${SIA_ADMIN_PASSWORD}"
+applicationAPI:
+  address: ":9982"
+  advertiseURL: "http://sia:9982" # only the S3 gateway of this app connects here
+syncer:
+  address: ":9981"
+  bootstrap: true
+  enableUPnP: false
+consensus:
+  network: mainnet
+  indexBatchSize: 1000
+  pruneTarget: 1008
+explorer:
+  enabled: true
+  url: https://api.siascan.com
+slabs:
+  migrationWorkers: 2
+  migrations: true
+log:
+  stdout: { enabled: true, level: info, format: human, enableANSI: false }
+  file: { enabled: false }
+database:
+  host: sia-db
+  port: 5432
+  user: indexd
+  password: "${SIA_DB_PASSWORD}"
+  database: indexd
+  sslmode: disable

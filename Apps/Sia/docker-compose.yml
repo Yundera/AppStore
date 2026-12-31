@@ -1,0 +1,288 @@
+name: sia
+
+# Bounded container logs (requirement `log-limits`): json-file never rotates on its own.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # The wallet and indexer: finds storage hosts, pays them, repairs data, serves the web UI.
+  sia:
+    image: ghcr.io/siafoundation/indexd:0.6.6
+    container_name: sia
+    restart: unless-stopped
+    # Starts from a recent checkpoint instead of downloading the whole chain.
+    command: ["-instant"]
+    environment:
+      TZ: $TZ
+      # indexd reads both from indexd.yml. They are here so that a change recreates the container.
+      SIA_ADMIN_PASSWORD: ${SIA_ADMIN_PASSWORD}
+      SIA_WALLET_PHRASE: ${SIA_WALLET_PHRASE:-}
+    expose:
+      - "9980" # web UI and admin API
+      - "9982" # application API, for the S3 gateway
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/indexd:/data
+    depends_on:
+      sia-db:
+        condition: service_healthy
+    healthcheck:
+      # The image has no curl or wget.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9980"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    cpu_shares: 50
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    logging: *logging
+    networks:
+      - pcs
+      - sia-internal
+
+  # The S3 gateway: encrypts, splits and uploads what S3 clients store.
+  sia-s3:
+    # 0.3.0 crashes at start on CPUs without AVX (Celeron, Pentium, Atom: exit 132, illegal
+    # instruction). 0.3.1-beta.0 is the first release that runs there.
+    image: ghcr.io/siafoundation/s3d:0.3.1-beta.0
+    container_name: sia-s3
+    restart: unless-stopped
+    # Without an account the gateway exits, so it waits for scripts/connect.sh to authorize it.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        until [ -e /data/.authorized ]; do sleep 2; done
+        exec s3d -env -api.s3 :8000
+    environment:
+      TZ: $TZ
+      S3D_INDEXER_URL: http://sia:9982
+      S3D_RECOVERY_PHRASE: ${SIA_DATA_PHRASE:-}
+      S3D_PREAUTHORIZED_KEY: ${SIA_PREAUTHORIZED_KEY}
+      # Read from s3d.yml. Here so that a change recreates the container.
+      SIA_DATA_SHARDS: ${SIA_DATA_SHARDS:-}
+      SIA_PARITY_SHARDS: ${SIA_PARITY_SHARDS:-}
+    expose:
+      - "8000" # S3 API (every request is signed with an access key)
+    volumes:
+      # Metadata database, and objects waiting to be uploaded (10 GiB at most).
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/s3d:/data
+    depends_on:
+      sia:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+    cpu_shares: 50
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    logging: *logging
+    networks:
+      - pcs # other apps on the box reach it at http://sia-s3:8000
+      - sia-internal
+
+  sia-db:
+    image: postgres:18.7-trixie
+    container_name: sia-db
+    restart: unless-stopped
+    shm_size: 128mb
+    environment:
+      POSTGRES_USER: indexd
+      POSTGRES_DB: indexd
+      POSTGRES_PASSWORD: ${SIA_DB_PASSWORD}
+    volumes:
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U indexd -d indexd"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    cpu_shares: 50
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+    logging: *logging
+    networks:
+      - sia-internal
+
+networks:
+  pcs:
+    name: ${APP_NET:-pcs}
+    external: true
+  sia-internal:
+    name: sia-internal
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: sia
+  store_app_id: sia
+  webui_port: 9980
+  index: /
+  category: Backup
+  developer: Sia Foundation
+  tags: ["storage", "s3", "backup", "decentralized"]
+  icon: icon.png
+  screenshot_link:
+    - screenshot-1.png
+  title:
+    en_us: Sia
+  tagline:
+    en_us: &tagline Encrypted off-site storage on the Sia network, paid per use
+    fr_fr: &tagline_fr Stockage distant chiffré sur le réseau Sia, payé à l'usage
+  description:
+    en_us: &description |
+      **Off-site storage rented directly from independent hosts**
+
+      Sia is a storage network where hosts around the world rent out disk space at prices they set themselves. This app runs your own indexer and wallet, so you pay the hosts directly, at market price, with no subscription. Files are encrypted on your box, cut into pieces and spread over many hosts: no host can read them, and they survive the loss of many of those hosts.
+
+      **What you can do:**
+      - Send backups to Sia from any program that speaks S3: Duplicati, Kopia, rclone, restic
+      - Set the highest prices you accept, and see your hosts, contracts and spending
+      - Choose how much redundancy to pay for
+
+      **It costs money.** Hosts are paid in Siacoin (SC), which you buy on an exchange and send to this app's wallet. Hosts bill every stored piece, so the default 3x redundancy costs three times the listed price per TB. Nothing is spent until you fund the wallet and turn contracts on.
+
+      The S3 gateway is a beta release. Do not make Sia the only copy of your data.
+    fr_fr: &description_fr |
+      **Un stockage distant loué directement à des hébergeurs indépendants**
+
+      Sia est un réseau où des hébergeurs du monde entier louent de l'espace disque au prix qu'ils fixent eux-mêmes. Cette application fait tourner votre propre indexeur et votre portefeuille : vous payez les hébergeurs directement, au prix du marché, sans abonnement. Les fichiers sont chiffrés chez vous, découpés et répartis sur de nombreux hébergeurs.
+
+      **Ce service est payant.** Les hébergeurs sont payés en Siacoin (SC), à acheter sur une plateforme d'échange puis à envoyer au portefeuille de l'application. Rien n'est dépensé tant que le portefeuille est vide et que les contrats sont désactivés.
+
+      La passerelle S3 est une version bêta. Ne faites pas de Sia la seule copie de vos données.
+  tips:
+    before_install:
+      en_us: &tips |
+        # 1. Save the two recovery phrases
+
+        They are under Credentials in the tile menu. The wallet phrase controls the money, the data phrase decrypts what you stored. Keep both away from this box: without them, losing the box loses the coins and the backup.
+
+        # 2. Fund the wallet
+
+        Sign in with the generated password (Credentials) and wait for the sync to finish, about 15 minutes. Buy Siacoin (SC) on an exchange and send a small test first to the address shown in the wallet page. Contracts are prepaid, so expect to lock several hundred SC per host for about six weeks; what is not used comes back.
+
+        # 3. Turn contracts on
+
+        The Welcome panel walks through it. In Configuration, set the highest prices you accept and a number of wanted contracts above your number of pieces (see 5), then switch the system on. Contracts form over a few blocks of about 10 minutes, and uploads start once there are enough.
+
+        # 4. Connect a backup program
+
+        - From another app on this box: `http://sia-s3:8000`
+        - From elsewhere: `${ROUTE_SIA_S3_URL:-https://sia-s3.${APP_DOMAIN}}`
+
+        Use path-style addressing and the S3 keys from Credentials. Uploads are held on this box for up to 24 hours to group small files.
+
+        # 5. Redundancy
+
+        `SIA_DATA_SHARDS` and `SIA_PARITY_SHARDS` (App settings › Env) are 10 and 20: 30 hosts, any 10 rebuild the file, 3x the price. 30 and 30 use 60 hosts for 2x the price. It applies to new uploads.
+
+        # 6. Back up the file index
+
+        The list of what is stored where lives in this app's folder. Include it in your box's backups.
+
+x-compose-app:
+  schema_version: 2
+  id: sia
+  version: "0.6.6"
+  routes:
+    - { service: sia, name: sia, upstream-port: 9980 }
+    - { service: sia-s3, name: sia-s3, upstream-port: 8000 }
+  title:
+    en_us: Sia
+  tagline:
+    en_us: *tagline
+    fr_fr: *tagline_fr
+  description:
+    en_us: *description
+    fr_fr: *description_fr
+  developer: Sia Foundation
+  category: Backup
+  icon: icon.png
+  screenshots:
+    - screenshot-1.png
+  architectures:
+    - amd64
+    - arm64
+  cost: paid
+  resources:
+    recommended: { cpu: 2, memory: 4G }
+  tips:
+    en_us: *tips
+  links:
+    - name:
+        en_us: Sia documentation
+      url: https://docs.sia.tech/
+  folders:
+    - path: /DATA/AppData/$AppID/db
+      user: "999"
+      group: "999"
+      mode: "0700"
+    - path: /DATA/AppData/$AppID/indexd
+      user: "0"
+      group: "0"
+      mode: "0700"
+    - path: /DATA/AppData/$AppID/s3d
+      user: "0"
+      group: "0"
+      mode: "0700"
+  secrets:
+    SIA_ADMIN_PASSWORD: password:24 # web UI login; indexd reads it on every start
+    SIA_DB_PASSWORD: alnum:32
+    SIA_S3_ADMIN_PASSWORD: alnum:32 # the gateway's admin API, on its own loopback only
+    SIA_PREAUTHORIZED_KEY: hex:32 # connects the gateway to the indexer without a browser
+    SIA_S3_ACCESS_KEY: alnum:20
+    SIA_S3_SECRET_KEY: alnum:40
+  steps:
+    - name: wallet
+      at: setup
+      run: always
+      file: scripts/wallet.sh
+      images: [ghcr.io/siafoundation/indexd:0.6.6]
+    - name: connect
+      at: started
+      run: always
+      file: scripts/connect.sh
+      images: [python:3.14.11-alpine3.25]
+  files:
+    - path: /DATA/AppData/$AppID/indexd/indexd.yml
+      from: indexd/indexd.yml.tmpl
+      ensure: always
+      mode: "0600"
+    - path: /DATA/AppData/$AppID/s3d/s3d.yml
+      from: s3d/s3d.yml.tmpl
+      ensure: always
+      mode: "0600"
+  credentials:
+    - label:
+        en_us: Web UI (password only)
+      username: admin
+      password: ${SIA_ADMIN_PASSWORD}
+      change:
+        apply: env
+    - label:
+        en_us: S3 access key and secret key
+      username: ${SIA_S3_ACCESS_KEY}
+      password: ${SIA_S3_SECRET_KEY}
+    - label:
+        en_us: Wallet recovery phrase (controls the money)
+      username: wallet
+      password: ${SIA_WALLET_PHRASE}
+    - label:
+        en_us: Data recovery phrase (decrypts what you stored)
+      username: data
+      password: ${SIA_DATA_PHRASE}
