@@ -216,3 +216,11 @@ x-compose-app:
     - path: /DATA/AppData/microbin/data
       user: $PUID
       group: $PGID
+  steps:
+    # MicroBin 2.1.4 creates its table in one column order and loads it in another, which
+    # loses attachments, URL redirects and the list on a restart: the script has the details.
+    - name: db-column-order
+      at: setup
+      run: always
+      file: scripts/db-column-order.sh
+      images: [python:3.14.11-alpine3.25]
