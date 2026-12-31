@@ -40,7 +40,8 @@ Two:
 - `n8n` runs as `$PUID:$PGID`, not root.
 - No host ports are published by either service; the web UI is reachable only through Caddy
   over the shared network.
-- Memory and CPU limits on both services (1G/1.0 CPU for n8n, 512M/0.5 for Postgres).
+- Memory limits on both services (2G for n8n, 512M for Postgres) and a CPU limit on Postgres
+  (0.5); n8n's CPU use is weighted by `cpu_shares`.
 - No privileged mode, no Docker socket, no host mounts.
 
 ## Alternatives considered and rejected
