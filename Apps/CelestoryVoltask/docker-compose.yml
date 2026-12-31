@@ -254,6 +254,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # Runs its database migrations before it listens; other services wait on it.
+      start_period: 2m
     networks:
       - celestoryvoltask-net
     cpu_shares: 50
@@ -338,6 +340,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # Runs its database migrations before it listens; other services wait on it.
+      start_period: 2m
     networks:
       - celestoryvoltask-net
     cpu_shares: 50
@@ -427,7 +431,11 @@ services:
       retries: 3
       timeout: 60s
       interval: 10s
-      start_period: 10s
+      # Slow to listen: Deno first loads every plugin and its npm packages file
+      # by file, longer than 40 s on a busy or cold disk. voltask waits for this
+      # check, so a missed window aborts the whole start. The first success ends
+      # the period, so a fast start is not delayed.
+      start_period: 5m
     networks:
       - celestoryvoltask-net
     cpu_shares: 30
