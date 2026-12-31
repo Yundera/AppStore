@@ -13,11 +13,12 @@ services:
     container_name: goaway
     restart: unless-stopped
     # The image runs as root; it only touches its own app folder.
+    # Reached only through goaway-router: some of its API answers without a login.
     networks:
-      - pcs
+      - goaway-net
     expose:
       - "8080" # dashboard and API
-      - "443"  # DNS-over-HTTPS (/dns-query), self-signed; the box's proxy terminates TLS
+      - "443"  # DNS-over-HTTPS (/dns-query), self-signed
     # Plain DNS (53/tcp+udp) is not published: on most boxes the port is taken by the
     # host's own resolver or unreachable behind NAT, and on a public address it would be
     # an open resolver. Devices use DNS-over-HTTPS instead (see tips). To serve plain DNS
@@ -25,6 +26,8 @@ services:
     # ports:
     #   - "192.168.1.10:53:53/udp"   # DNS
     #   - "192.168.1.10:53:53/tcp"   # DNS
+    # Plain DNS does not pass through goaway-router, so GoAway 0.63.17's wrong SERVFAIL
+    # status on cached and custom answers (see the router's doh.js) is not corrected there.
     volumes:
       # settings.yaml (seeded) and the DoH certificate
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/app/config
@@ -41,18 +44,171 @@ services:
     cpu_shares: 80
     logging: *logging
 
+  # The app's own router, for two faults of GoAway 0.63.17 that no setting covers:
+  # parts of its API skip the login (default.conf), and DNS answers from its cache or its
+  # custom records are marked as failed (doh.js).
+  goaway-router:
+    image: nginx:1.31.11-alpine
+    container_name: goaway-router
+    restart: unless-stopped
+    # The image ships the njs module but does not load it.
+    command: ["nginx", "-g", "daemon off; load_module modules/ngx_http_js_module.so;"]
+    cpu_shares: 80
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    expose:
+      - "80"   # dashboard and API
+      - "8053" # DNS-over-HTTPS; the box's proxy terminates TLS
+    configs:
+      - source: goaway-router
+        target: /etc/nginx/conf.d/default.conf
+      - source: goaway-router-doh
+        target: /etc/nginx/njs/doh.js
+    networks:
+      - goaway-net
+      - pcs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/_router/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
 networks:
+  goaway-net:
+    driver: bridge
   pcs:
     name: ${APP_NET:-pcs}
     external: true
+
+configs:
+  goaway-router:
+    # `$$` is compose's escape for nginx's own `$`.
+    content: |
+      # Upstreams are variables so nginx starts before GoAway and follows its IP.
+      resolver 127.0.0.11 valid=10s ipv6=off;
+
+      map $$http_upgrade $$connection_upgrade { default upgrade; "" close; }
+      map $$http_x_forwarded_proto $$fwd_proto { default $$http_x_forwarded_proto; "" $$scheme; }
+      # The LAST X-Forwarded-For entry: the one the proxy in front appended, which a
+      # client cannot forge. GoAway's login rate limit counts by this address.
+      map $$http_x_forwarded_for $$client_ip { "~([^,\s]+)\s*$$" $$1; default $$remote_addr; }
+
+      # Dashboard and API.
+      server {
+        listen 80;
+        absolute_redirect off;
+
+        # Database import and export.
+        client_max_body_size 0;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        # The live query log is a websocket that can stay silent for long.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+        proxy_set_header X-Forwarded-Host $$http_host;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+
+        set $$goaway goaway:8080;
+
+        location = /_router/health { access_log off; return 204; }
+
+        # The login page itself needs these three (the last shows the version).
+        location = /api/login          { proxy_pass http://$$goaway; }
+        location = /api/authentication { proxy_pass http://$$goaway; }
+        location = /api/server         { proxy_pass http://$$goaway; }
+
+        # Everything else needs a session or an API key. GoAway leaves liveQueries,
+        # liveCommunication, topDestinations and dnsMetrics open: they show the DNS log.
+        location /api/ {
+          auth_request /_router/auth;
+          # GoAway renews its 5-minute session cookie on authenticated calls: pass it on.
+          auth_request_set $$session_cookie $$upstream_http_set_cookie;
+          add_header Set-Cookie $$session_cookie;
+          error_page 401 = @unauthorized;
+          proxy_pass http://$$goaway;
+        }
+
+        # Asks GoAway, through a small endpoint it does protect.
+        location = /_router/auth {
+          internal;
+          proxy_method GET;
+          proxy_pass_request_body off;
+          # Setting any header here drops every inherited one, so restate them.
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Real-IP $$client_ip;
+          proxy_set_header X-Forwarded-For $$client_ip;
+          proxy_set_header X-Forwarded-Proto $$fwd_proto;
+          proxy_set_header X-Forwarded-Host $$http_host;
+          proxy_set_header Content-Length "";
+          proxy_set_header Upgrade "";
+          proxy_set_header Connection "";
+          proxy_pass http://$$goaway/api/pause;
+        }
+        # The dashboard expects GoAway's JSON and then opens /login.
+        location @unauthorized {
+          default_type application/json;
+          return 401 '{"error":"Missing or invalid authorization"}';
+        }
+
+        location / { proxy_pass http://$$goaway; }
+      }
+
+      # DNS-over-HTTPS.
+      js_import doh from /etc/nginx/njs/doh.js;
+      server {
+        listen 8053;
+        access_log off;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $$http_host;
+        proxy_set_header X-Real-IP $$client_ip;
+        proxy_set_header X-Forwarded-For $$client_ip;
+        proxy_set_header X-Forwarded-Proto $$fwd_proto;
+
+        set $$dns goaway:443;
+
+        location / {
+          js_body_filter doh.fixStatus buffer_type=buffer;
+          # The self-signed certificate of the `doh-certificate` step.
+          proxy_pass https://$$dns;
+        }
+      }
+  goaway-router-doh:
+    content: |
+      // GoAway 0.63.17 sends answers from its cache and its custom records with the right
+      // address but status 2 (SERVFAIL), so clients reject them. A reply that carries
+      // answers did not fail: set its status to 0 (NOERROR). Real failures have no answer.
+      // DNS header: status = low 4 bits of byte 3, answer count = bytes 6-7.
+      function fixStatus(r, data, flags) {
+        if (data.length >= 12) {
+          if (r.status === 200 && (data[3] & 15) === 2 && (data[6] || data[7])) {
+            data[3] &= 0xf0;
+          }
+          r.sendBuffer(data, flags);
+          r.done(); // the header is in the first chunk; pass the rest untouched
+          return;
+        }
+        r.sendBuffer(data, flags);
+      }
+      export default { fixStatus };
 
 x-casaos:
   architectures:
     - amd64
     - arm64
-  main: goaway
+  main: goaway-router
   store_app_id: goaway
-  webui_port: 8080
+  webui_port: 80
   index: /
   category: Network
   developer: pommee
@@ -94,7 +250,7 @@ x-casaos:
         - Browsers (Firefox, Chrome, Edge) accept that URL directly under *Secure DNS* / *Use secure DNS* with a custom provider.
         - **Android** (Private DNS) and **iOS/macOS** take DNS-over-HTTPS through a profile or an app such as Intra or DNSCloak.
 
-        Queries then appear in the dashboard's **Logs**, and blocked domains are answered with `0.0.0.0`. Every DNS-over-HTTPS client is listed under the box's own proxy (`mesh-router-caddy`), because that is who connects to GoAway.
+        Queries then appear in the dashboard's **Logs**, and blocked domains are answered with `0.0.0.0`. Every DNS-over-HTTPS client is listed under the app's own router (`goaway-router`), because that is who connects to GoAway.
 
         Plain DNS on port 53 is not published by default (see the comment in the compose file to serve it on your LAN).
 
@@ -102,14 +258,10 @@ x-compose-app:
   schema_version: 2
   version: "0.63.17"
   routes:
-    - { service: goaway, name: goaway, upstream-port: 8080 }
-    # DNS-over-HTTPS. GoAway only serves it over TLS, so the proxy talks HTTPS to the
+    - { service: goaway-router, name: goaway, upstream-port: 80 }
+    # DNS-over-HTTPS. GoAway only serves it over TLS, so the router talks HTTPS to the
     # self-signed certificate the `doh-certificate` step generates.
-    - service: goaway
-      name: goaway-dns
-      upstream-port: 443
-      upstream-scheme: https
-      insecure-upstream: true
+    - { service: goaway-router, name: goaway-dns, upstream-port: 8053 }
   id: goaway
   title:
     en_us: GoAway
