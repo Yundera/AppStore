@@ -53,7 +53,7 @@ services:
   # default-deny gate. See rationale.md. Holds no libp2p identity of its own —
   # it brokers to the peers below.
   metalisten-app:
-    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-listen:1.15.0
+    image: ipcr-metastar.nsl.sh/ipns/metadec.eth/metadec.eth/meta-listen:1.15.1
     container_name: metalisten-app
     hostname: metalisten-app
     restart: unless-stopped
