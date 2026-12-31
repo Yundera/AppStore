@@ -143,7 +143,7 @@ x-compose-app:
     en_us: |
       **Signing in:** on a server with single sign-on, Yamtrack takes you through your server's sign-in, and your account is created the first time. Anyone with an account on this server can sign in the same way. Without single sign-on, use the login shown under **Credentials** in the tile menu.
 
-      **Adding a series:** choose **TV Shows** in the search bar, search for the title, open it and add it to your tracking. Open a season to tick the episodes you have seen.
+      **Adding a series:** choose **TV Shows** in the search bar, search for the title, open it and click **Add to tracker**. Set **Status** to **In Progress** or **Planning**: the default, **Completed**, marks every episode as seen and keeps the series off the home page. Open a season to tick the episodes you have seen.
 
       **Importing:** go to **Settings → Import Data**. Simkl works straight away. For Trakt, use the ZIP file exported from the Trakt website: it needs no configuration.
 
@@ -151,7 +151,7 @@ x-compose-app:
     fr_fr: |
       **Connexion :** sur un serveur avec authentification unique, Yamtrack passe par la connexion de votre serveur, et votre compte est créé la première fois. Toute personne ayant un compte sur ce serveur peut se connecter de la même façon. Sans authentification unique, utilisez l'identifiant affiché dans **Identifiants**, dans le menu de la tuile.
 
-      **Ajouter une série :** choisissez **TV Shows** dans la barre de recherche, cherchez le titre, ouvrez-le et ajoutez-le à votre suivi. Ouvrez une saison pour cocher les épisodes vus.
+      **Ajouter une série :** choisissez **TV Shows** dans la barre de recherche, cherchez le titre, ouvrez-le et cliquez sur **Add to tracker**. Mettez **Status** sur **In Progress** (en cours) ou **Planning** (à voir) : le choix par défaut, **Completed**, marque tous les épisodes comme vus et la série n'apparaît pas sur l'accueil. Ouvrez une saison pour cocher les épisodes vus.
 
       **Importer :** allez dans **Settings → Import Data**. Simkl fonctionne directement. Pour Trakt, utilisez le fichier ZIP exporté depuis le site de Trakt : il ne demande aucune configuration.
 
@@ -289,7 +289,7 @@ x-casaos:
       en_us: |
         **Signing in:** on a server with single sign-on, Yamtrack takes you through your server's sign-in, and your account is created the first time. Anyone with an account on this server can sign in the same way. Without single sign-on, use the login shown under **Credentials** in the tile menu.
 
-        **Adding a series:** choose **TV Shows** in the search bar, search for the title, open it and add it to your tracking. Open a season to tick the episodes you have seen.
+        **Adding a series:** choose **TV Shows** in the search bar, search for the title, open it and click **Add to tracker**. Set **Status** to **In Progress** or **Planning**: the default, **Completed**, marks every episode as seen and keeps the series off the home page. Open a season to tick the episodes you have seen.
 
         **Importing:** go to **Settings → Import Data**. Simkl works straight away. For Trakt, use the ZIP file exported from the Trakt website: it needs no configuration.
 
@@ -297,7 +297,7 @@ x-casaos:
       fr_fr: |
         **Connexion :** sur un serveur avec authentification unique, Yamtrack passe par la connexion de votre serveur, et votre compte est créé la première fois. Toute personne ayant un compte sur ce serveur peut se connecter de la même façon. Sans authentification unique, utilisez l'identifiant affiché dans **Identifiants**, dans le menu de la tuile.
 
-        **Ajouter une série :** choisissez **TV Shows** dans la barre de recherche, cherchez le titre, ouvrez-le et ajoutez-le à votre suivi. Ouvrez une saison pour cocher les épisodes vus.
+        **Ajouter une série :** choisissez **TV Shows** dans la barre de recherche, cherchez le titre, ouvrez-le et cliquez sur **Add to tracker**. Mettez **Status** sur **In Progress** (en cours) ou **Planning** (à voir) : le choix par défaut, **Completed**, marque tous les épisodes comme vus et la série n'apparaît pas sur l'accueil. Ouvrez une saison pour cocher les épisodes vus.
 
         **Importer :** allez dans **Settings → Import Data**. Simkl fonctionne directement. Pour Trakt, utilisez le fichier ZIP exporté depuis le site de Trakt : il ne demande aucune configuration.
 
