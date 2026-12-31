@@ -9,10 +9,9 @@
 2. **One service sits on the shared `pcs` network without a route:**
    `metawatch-share-ipfs`.
 3. **The app fetches third-party content** from a public peer-to-peer network.
-4. **Three route names do not start with the app id:** `core-metawatch`,
-   `search-metawatch` and `share-metawatch`, the dashboards of the app's own
-   meta-core, meta-search and meta-share, gated by their own sign-in rather
-   than AppShield.
+4. **Three dashboard routes without AppShield:** `metawatch-core`,
+   `metawatch-search` and `metawatch-share`, the dashboards of the app's own
+   meta-core, meta-search and meta-share, gated by their own sign-in.
 
 Not an exception, but a change a reviewer will notice: **there is no AppShield
 gate.** `auth-default` passes on the app's own mandatory sign-in (the onboarding
@@ -83,11 +82,9 @@ plugins. Without a public address there was no way to reach any of them, and
 the in-app menu linked all three to Docker-internal hostnames a browser cannot
 open.
 
-They are named `<role>-metawatch`, not `metawatch-<role>`, at the owner's
-request. `metacore-`, `metasearch-` and `metashare-` hosts belong to the
-standalone MetaCore, MetaSearch and MetaShare apps of the MetaMesh store, and a `metawatch-core` host would
-read as the same app with a suffix. The names start with neither, so neither
-can take another app's host.
+They are named `metawatch-<role>`, so they start with the app id and cannot
+take the hosts of the standalone MetaCore, MetaSearch and MetaShare apps of the
+MetaMesh store (`metacore`, `metasearch`, `metashare`).
 
 All three gate themselves (`AUTH_GATE=enforce`, meta-core ≥ 3.4 /
 meta-search ≥ 1.9 / meta-share ≥ 2.15): any request that arrives through a
@@ -151,3 +148,4 @@ ungated.
 - **All images are version-pinned**; none uses `:latest`.
 - **The cache is bounded to one directory** (`share-data`), disclosed in
   `tips.before_install` so the owner knows what grows and where to clear it.
+

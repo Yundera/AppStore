@@ -21,8 +21,8 @@ name: metawatch
 #                             dashboard routes
 #
 # FOUR ROUTES. The app itself, plus the dashboards of its core
-# (core-metawatch.<domain>), its discovery peer (search-metawatch.<domain>) and
-# its transport hull (share-metawatch.<domain>): the Reports inbox, accounts
+# (metawatch-core.<domain>), its discovery peer (metawatch-search.<domain>) and
+# its transport hull (metawatch-share.<domain>): the Reports inbox, accounts
 # and roles live on the core's, the cache and plugins on the hull's. None needs
 # AppShield: all three run AUTH_GATE=enforce, which signs in with the same
 # MetaMesh key as the app and refuses every app-internal route to a proxied
@@ -86,11 +86,12 @@ services:
       # The core's sign-in pages (platform-auth.md §14, required since
       # meta-watch 1.6): every sign-in, sign-up and sign-out happens there, so
       # one sign-in covers every app of the box.
-      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}"
+      META_CORE_PUBLIC_URL: "${ROUTE_METAWATCH_CORE_URL:-https://metawatch-core.${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-app.key"
       # Optional: a MyAnimeList API Client ID (myanimelist.net/apiconfig) for the
       # MAL score pill on anime title pages. Empty → MAL scores come from Jikan,
-      # a free mirror that is often down. AniList needs no key.
+      # a free mirror that is often down. AniList needs no key. Asked for at
+      # install (x-compose-app.inputs).
       META_WATCH_MAL_CLIENT_ID: "${META_WATCH_MAL_CLIENT_ID:-}"
       TZ: "$TZ"
     depends_on:
@@ -156,9 +157,9 @@ services:
       AUTH_GATE: "enforce"
       BASE_URL: "http://metawatch-search:3000"
       INTERNAL_BASE_URL: "http://metawatch-search:3000"
-      # Its dashboard's public address (the search-metawatch route): only the
+      # Its dashboard's public address (the metawatch-search route): only the
       # menu link other services show for it. Peers keep INTERNAL_BASE_URL.
-      META_SEARCH_PUBLIC_URL: "${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch.${APP_DOMAIN}}"
+      META_SEARCH_PUBLIC_URL: "${ROUTE_METAWATCH_SEARCH_URL:-https://metawatch-search.${APP_DOMAIN}}"
       METAMESH_SIGNING_KEY_FILE: "/keys/metawatch-search.key"
       TZ: "$TZ"
     depends_on:
@@ -214,9 +215,9 @@ services:
       META_CORE_URL: "http://metawatch-core:9000"
       BASE_URL: "http://metawatch-share:3000"
       INTERNAL_BASE_URL: "http://metawatch-share:3000"
-      # Its dashboard's public address (the share-metawatch route, through
+      # Its dashboard's public address (the metawatch-share route, through
       # metawatch-edge): only the menu link. Peers keep INTERNAL_BASE_URL.
-      META_SHARE_PUBLIC_URL: "${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch.${APP_DOMAIN}}"
+      META_SHARE_PUBLIC_URL: "${ROUTE_METAWATCH_SHARE_URL:-https://metawatch-share.${APP_DOMAIN}}"
       # A request that came through a proxy (X-Forwarded-For) needs an ADMIN
       # sign-in, except the peer surface (bytes by CID); siblings and the
       # plugins on metawatch-internal are never gated. meta-share >= 2.15.
@@ -354,9 +355,9 @@ services:
       # The address its siblings use. Stays internal: it is also the baseUrl
       # in the core's /urls, which they read.
       BASE_URL: "http://metawatch-core:9000"
-      # Its dashboard's public address (the core-metawatch route, through
+      # Its dashboard's public address (the metawatch-core route, through
       # metawatch-edge): the menu link, and an allowed sign-in return host.
-      META_CORE_PUBLIC_URL: "${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}"
+      META_CORE_PUBLIC_URL: "${ROUTE_METAWATCH_CORE_URL:-https://metawatch-core.${APP_DOMAIN}}"
       # A request that came through a proxy (X-Forwarded-For) must sign in, and
       # app-internal routes (sign-claims, aead-key, kv, webdav) refuse it
       # outright. Siblings on metawatch-internal send no such header and are
@@ -380,8 +381,8 @@ services:
       - metawatch-internal
 
   # ── The public edge of the core and the hull ───────────────────────
-  # Routes the core's dashboard (core-metawatch, :80) and the hull's
-  # (share-metawatch, :81). Both stay off `pcs` on purpose: each advertises
+  # Routes the core's dashboard (metawatch-core, :80) and the hull's
+  # (metawatch-share, :81). Both stay off `pcs` on purpose: each advertises
   # itself over beacon multicast on every network it is attached to, and
   # MetaMesh apps that find their core / transport that way (most feeders,
   # the standalone apps' plugins) would then find and use THESE. So the proxy
@@ -445,7 +446,7 @@ configs:
       proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
       proxy_set_header X-Forwarded-Proto $$fwd_proto;
       proxy_set_header X-Forwarded-Host $$http_host;
-      # core-metawatch
+      # metawatch-core
       server {
         listen 80;
         absolute_redirect off;
@@ -456,7 +457,7 @@ configs:
           proxy_pass $$core;
         }
       }
-      # share-metawatch
+      # metawatch-share
       server {
         listen 81;
         absolute_redirect off;
@@ -578,11 +579,11 @@ x-casaos:
 
         **Dashboards**
         - The core's dashboard (Reports inbox, accounts, roles) is at
-          `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}`, and
+          `${ROUTE_METAWATCH_CORE_URL:-https://metawatch-core.${APP_DOMAIN}}`, and
           the search peer's at
-          `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch.${APP_DOMAIN}}`,
+          `${ROUTE_METAWATCH_SEARCH_URL:-https://metawatch-search.${APP_DOMAIN}}`,
           and the transport's (cache, seeds, plugins) at
-          `${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch.${APP_DOMAIN}}`.
+          `${ROUTE_METAWATCH_SHARE_URL:-https://metawatch-share.${APP_DOMAIN}}`.
           All three are in the app's menu. Sign in with your MetaMesh secret
           key; admin pages, and all of the transport's, need the admin profile
           (the first one created).
@@ -599,10 +600,10 @@ x-casaos:
 
         **Anime scores (optional).** Anime title pages show the AniList score
         out of the box. For the MyAnimeList score too, create a free MAL API
-        client (myanimelist.net/apiconfig, App Type *other*), put its **Client
-        ID** (never the secret) in `META_WATCH_MAL_CLIENT_ID` (the box's `.env`
-        or a `docker-compose.override.yml`), and restart `metawatch-app`. Without
-        it MAL scores come from Jikan, a free mirror that is often down.
+        client (myanimelist.net/apiconfig, App Type *other*) and give its **Client
+        ID** (never the secret) when you install MetaWatch, or later from the
+        tile's menu, **Set up…**. Without it MAL scores come from Jikan, a free
+        mirror that is often down.
 
         **An empty wall on a fresh install is normal.** MetaWatch is a client:
         until it discovers gateways on the network that publish records, there
@@ -624,12 +625,11 @@ x-compose-app:
   # reads back as APP_* (the first) or ROUTE_<NAME>_* (the others).
   routes:
     - { service: metawatch-app, name: metawatch, upstream-port: 3000 }
-    # The two dashboards (see the header). Named <role>-metawatch so neither
-    # can take another app's host: metacore-/metasearch-/metashare- belong
-    # to the standalone MetaMesh apps.
-    - { service: metawatch-edge, name: core-metawatch, upstream-port: 80 }
-    - { service: metawatch-search, name: search-metawatch, upstream-port: 3000 }
-    - { service: metawatch-edge, name: share-metawatch, upstream-port: 81 }
+    # The three dashboards (see the header), named metawatch-<role>:
+    # metacore/metasearch/metashare belong to the standalone MetaMesh apps.
+    - { service: metawatch-edge, name: metawatch-core, upstream-port: 80 }
+    - { service: metawatch-search, name: metawatch-search, upstream-port: 3000 }
+    - { service: metawatch-edge, name: metawatch-share, upstream-port: 81 }
   # The store card and the tile. Maison reads x-compose-app only: x-casaos is
   # kept for CasaOS and for Maison builds that predate this, and must match.
   id: metawatch
@@ -735,11 +735,11 @@ x-compose-app:
 
       **Dashboards**
       - The core's dashboard (Reports inbox, accounts, roles) is at
-        `${ROUTE_CORE_METAWATCH_URL:-https://core-metawatch.${APP_DOMAIN}}`, and
+        `${ROUTE_METAWATCH_CORE_URL:-https://metawatch-core.${APP_DOMAIN}}`, and
         the search peer's at
-        `${ROUTE_SEARCH_METAWATCH_URL:-https://search-metawatch.${APP_DOMAIN}}`,
+        `${ROUTE_METAWATCH_SEARCH_URL:-https://metawatch-search.${APP_DOMAIN}}`,
         and the transport's (cache, seeds, plugins) at
-        `${ROUTE_SHARE_METAWATCH_URL:-https://share-metawatch.${APP_DOMAIN}}`.
+        `${ROUTE_METAWATCH_SHARE_URL:-https://metawatch-share.${APP_DOMAIN}}`.
         All three are in the app's menu. Sign in with your MetaMesh secret
         key; admin pages, and all of the transport's, need the admin profile
         (the first one created).
@@ -756,10 +756,10 @@ x-compose-app:
 
       **Anime scores (optional).** Anime title pages show the AniList score
       out of the box. For the MyAnimeList score too, create a free MAL API
-      client (myanimelist.net/apiconfig, App Type *other*), put its **Client
-      ID** (never the secret) in `META_WATCH_MAL_CLIENT_ID` (the box's `.env`
-      or a `docker-compose.override.yml`), and restart `metawatch-app`. Without
-      it MAL scores come from Jikan, a free mirror that is often down.
+      client (myanimelist.net/apiconfig, App Type *other*) and give its **Client
+      ID** (never the secret) when you install MetaWatch, or later from the
+      tile's menu, **Set up…**. Without it MAL scores come from Jikan, a free
+      mirror that is often down.
 
       **An empty wall on a fresh install is normal.** MetaWatch is a client:
       until it discovers gateways on the network that publish records, there
@@ -772,6 +772,17 @@ x-compose-app:
       My List and progress start over. The old database is kept, untouched, in
       `/DATA/AppData/metawatch/metacore`; delete that folder once you are
       happy with the new version.
+  # Optional: the app works without it (see META_WATCH_MAL_CLIENT_ID above).
+  inputs:
+    - env: META_WATCH_MAL_CLIENT_ID
+      label:
+        en_us: MyAnimeList Client ID (optional)
+        fr_fr: Client ID MyAnimeList (facultatif)
+      description:
+        en_us: "Adds the MyAnimeList score to anime pages. Create a free API client at myanimelist.net/apiconfig (App Type: other) and paste its Client ID, not the secret. Leave empty to skip."
+        fr_fr: "Ajoute la note MyAnimeList aux pages d'anime. Créez un client API gratuit sur myanimelist.net/apiconfig (App Type : other) et collez son Client ID, pas le secret. Laissez vide pour ignorer."
+      secret: true
+      required: false
   # Directories Maison creates (and chowns where a service drops privileges)
   # before any image is pulled or container starts.
   folders:
@@ -799,3 +810,4 @@ x-compose-app:
   backup:
     exclude:
       - core/db-cache/
+
