@@ -109,6 +109,11 @@ services:
       - 8443
     volumes:
       - ${DATA_ROOT:-/DATA}/AppData/financialfreedom/sessions:/var/www/html/storage/framework/sessions
+    configs:
+      # Two upstream CSV-import bugs, fixed at start (see `configs` below). The
+      # image runs every script in this folder before it starts the app.
+      - source: financialfreedom-import-fix
+        target: /etc/entrypoint.d/20-import-fix.sh
     depends_on:
       financialfreedom-db:
         condition: service_healthy
@@ -187,6 +192,22 @@ networks:
     driver: bridge
 
 configs:
+  # Edits two files of the pinned build, in the container only; no user data is
+  # touched, and running it again changes nothing. Drop each line once upstream
+  # has the fix (check when the digest above is bumped: the names carry a hash).
+  financialfreedom-import-fix:
+    content: |
+      # A transaction imported without a category (optional in the form) made the
+      # whole Transactions page blank: the page reads category.color of null.
+      # Laravel's withDefault() gives it a gray "Uncategorized" label instead;
+      # nothing is stored, and a category can still be set later.
+      sed -i "s/belongsTo(Category::class);/belongsTo(Category::class)->withDefault(['name' => 'Uncategorized', 'color' => 'gray']);/" \
+        /var/www/html/Modules/Transaction/app/Models/Transaction.php
+      # The Map Fields step previews three rows and failed on a shorter CSV file:
+      # stop at the last row.
+      sed -i 's/e<3;e++/e<3\&\&v.value[e];e++/g' \
+        /var/www/html/public/build/assets/MapFields-8GuvdmWf.js
+
   financialfreedom-router:
     # `$$` is compose's escape for nginx's own `$`.
     content: |
