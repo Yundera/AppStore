@@ -7,8 +7,9 @@
    full control of the host's Docker daemon.
 2. **The image starts as root** (its Dockerfile sets `USER 0:0`) only to prepare its runtime:
    with `PUID`/`PGID` set, Arcane maps the Docker socket's group for that user and then runs as
-   `$PUID:$PGID`. Everything it writes is in its own app folder (`/DATA/AppData/arcane/data`
-   and `/DATA/AppData/arcane/projects`); the one thing it touches outside `/DATA` is the socket.
+   `$PUID:$PGID`. Everything it writes is in its own app folder (`/DATA/AppData/arcane/data`,
+   `/DATA/AppData/arcane/projects` and `/DATA/AppData/arcane/builds`); the one thing it
+   touches outside `/DATA` is the socket.
 
 No `privileged`, no `cap_add`, no host network or PID namespace, and no published port. The
 reference (Umbrel) deployment runs a privileged Docker-in-Docker daemon on the host network;
@@ -56,8 +57,9 @@ to the same folder when the host's daemon reads them.
 ## Data protection
 
 All of Arcane's state is under `/DATA/AppData/arcane/`: `data/` (SQLite database with users,
-settings, environments and encrypted credentials, templates, Git working copies) and
+settings, environments and encrypted credentials, templates, Git working copies),
 `projects/` (one folder per project with its compose file, `.env` and, through relative bind
-mounts, its data). All of it is in the app's archive on uninstall. Named volumes that a
+mounts, its data) and `builds/` (the image build workspace, `/builds` in the container).
+All of it is in the app's archive on uninstall. Named volumes that a
 project or Arcane's volume-backup feature creates are Docker's, as for any container on the
 box. The app does not mount user folders.

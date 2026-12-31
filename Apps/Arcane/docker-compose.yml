@@ -39,6 +39,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock                    # manages the box's containers and projects
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data            # database: users, settings, environments, templates
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/projects:${DATA_ROOT:-/DATA}/AppData/$AppID/projects  # one folder per project: compose.yaml, .env, its data
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/builds:/builds            # build workspace: the files of Images > Builds
     expose:
       - 3552
     healthcheck:
@@ -165,5 +166,8 @@ x-compose-app:
       user: $PUID
       group: $PGID
     - path: /DATA/AppData/$AppID/projects
+      user: $PUID
+      group: $PGID
+    - path: /DATA/AppData/$AppID/builds
       user: $PUID
       group: $PGID
