@@ -74,11 +74,19 @@ services:
     # (the entrypoint repeats it, as a no-op), and the password is set only while it
     # is still the default, so a later choice is never overwritten.
     # Exit code 3 of the check means "still the default"; any other failure aborts.
+    #
+    # The same check gives the admin the body weight category every other account
+    # gets on creation. 2.7.0 loads the admin from a fixture, which skips the signal
+    # that adds it, and the Body weight page never loads without one. Fixed upstream
+    # after 2.7.0 (wger commit 7f79d781e8): drop this part with the image that has it.
+    # `migrate` runs first because the category needs the current schema; the
+    # entrypoint repeats it, as a no-op.
     command:
       - bash
       - -euc
       - |
         wger bootstrap --no-process-static
+        python3 manage.py migrate --no-input
         rc=0
         python3 - <<'PY' || rc=$$?
         import os
@@ -89,8 +97,14 @@ services:
 
         from django.contrib.auth.models import User
 
+        from wger.measurements.models import Category
+
         admin = User.objects.filter(username='admin').first()
-        if admin is None or not admin.check_password('adminadmin'):
+        if admin is None:
+            raise SystemExit(0)
+        if not Category.objects.filter(user=admin, metric_type='body_weight').exists():
+            Category.get_or_create_body_weight(admin, unit=admin.userprofile.weight_unit)
+        if not admin.check_password('adminadmin'):
             raise SystemExit(0)
         if not admin.email and os.environ['WGER_ADMIN_EMAIL']:
             admin.email = os.environ['WGER_ADMIN_EMAIL']

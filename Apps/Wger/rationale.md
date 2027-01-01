@@ -102,7 +102,10 @@ slot resumes from where it stopped; deleting the slot is both lossier and needs
   any part fails the container exits rather than serving with it. It acts only when the
   password is still that default, so it cannot overwrite a password the owner has since
   chosen, and it compares the stored hash rather than attempting a login, so it never
-  contributes to a `django-axes` lockout.
+  contributes to a `django-axes` lockout. The same block gives that admin its body
+  weight category when it has none, through the app's own
+  `Category.get_or_create_body_weight`: 2.7.0's fixture skips it, which breaks the Body
+  weight page (fixed upstream after 2.7.0, commit `7f79d781e8`).
 - Both nginx mounts (`static`, `media`) are read-only, and nothing outside
   `/DATA/AppData/wger` is mounted into any container.
 - Resource limits are set on all seven services (64M … 1G, ~3.1G in total).
