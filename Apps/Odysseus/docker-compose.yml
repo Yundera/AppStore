@@ -123,6 +123,9 @@ services:
   # console as a failed request. For exactly those two GETs, and only while the
   # request has no `odysseus_session` cookie, the router gives the answer that is
   # true in this mode: 2FA is off, and there are no app accounts to manage.
+  # It also adds crossorigin="use-credentials" to the page's manifest link:
+  # without it the browser fetches the manifest with no cookie, and the gate sends
+  # that request to the SSO (see rationale.md).
   # Everything else, and both paths for a browser that does hold a session, goes
   # to the backend untouched. On the app's own network only: the gate is the
   # one way in.
@@ -249,6 +252,12 @@ configs:
       # 1 for a GET from a browser holding no Odysseus session (every request,
       # with AUTH_ENABLED=false).
       map "$$request_method:$$cookie_odysseus_session" $$nosession_get { "GET:" 1; default 0; }
+      # The app's HTML pages are asked for uncompressed, so sub_filter below can
+      # edit them; scripts and styles keep the backend's gzip.
+      map $$uri $$page_encoding {
+        default $$http_accept_encoding;
+        "~^/(calendar|notes|cookbook|email|memory|gallery|tasks|library)?$$" "";
+      }
 
       server {
         listen 80;
@@ -269,6 +278,7 @@ configs:
         proxy_set_header X-Forwarded-Host $$http_x_forwarded_host;
         proxy_set_header Upgrade $$http_upgrade;
         proxy_set_header Connection $$connection_upgrade;
+        proxy_set_header Accept-Encoding $$page_encoding;
 
         set $$backend odysseus-backend:7000;
 
@@ -287,7 +297,11 @@ configs:
           proxy_pass http://$$backend;
         }
 
-        location / { proxy_pass http://$$backend; }
+        # sub_filter edits text/html only, and only this exact tag.
+        location / {
+          sub_filter '<link rel="manifest" href' '<link rel="manifest" crossorigin="use-credentials" href';
+          proxy_pass http://$$backend;
+        }
       }
 
 x-casaos:

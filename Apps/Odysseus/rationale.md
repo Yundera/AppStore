@@ -160,6 +160,20 @@ that does hold a session, reaches the backend unchanged, as does every other
 request. The router sits behind the gate (the `Apps/qBittorrent` shape), so nothing
 reaches it without passing AppShield first.
 
+## `odysseus-router`: the manifest link is fetched with the session cookie
+
+The page declares `<link rel="manifest" href="/static/manifest.json">`. Browsers fetch
+a manifest without cookies unless the link says otherwise, so AppShield saw a request
+with no session and redirected it to the SSO host, and the page's own CSP
+(`default-src 'self'`) blocked that: a console error each time the app was opened.
+
+The router adds `crossorigin="use-credentials"` to that one tag in the app's HTML
+pages. The manifest request then carries the AppShield session like every other
+request of the page, and the gate lets it through. No path is opened in front of the
+gate. nginx can only edit an uncompressed body, so the router asks the backend for
+those pages without gzip; everything else stays compressed. If an upstream release
+changes the tag, the edit stops matching and the page is served as it is.
+
 ## `user: "0:0"` on the main service
 
 The image has no `USER` directive on purpose: its entrypoint starts as root,
