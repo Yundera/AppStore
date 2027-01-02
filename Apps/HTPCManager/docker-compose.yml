@@ -41,8 +41,10 @@ services:
     volumes:
       # The gate's sessions: without it every restart signs everyone out.
       - ${DATA_ROOT:-/DATA}/AppData/htpcmanager/gate:/data
+    # HTPC Manager takes a few seconds to listen; a gate started first answers 502.
     depends_on:
-      - htpcmanager-app
+      htpcmanager-app:
+        condition: service_healthy
     cpu_shares: 80
     logging: *logging
     deploy:
@@ -70,6 +72,17 @@ services:
       # Everything HTPC Manager keeps: database.db (every setting, the configured
       # apps and their API keys), logs and its cache.
       - ${DATA_ROOT:-/DATA}/AppData/htpcmanager/config:/config
+    configs:
+      - source: htpcmanager-page-fixes
+        target: /custom-cont-init.d/10-page-fixes
+        mode: 0555
+    # The port test the image's own init uses: it also holds with HTPC Manager's login on.
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 8085"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
     expose:
       - 8085
     cpu_shares: 50
@@ -89,6 +102,20 @@ networks:
   # App-private link between the gate and HTPC Manager.
   htpcmanager-internal:
     driver: bridge
+
+configs:
+  # LinuxServer's init runs this before HTPC Manager starts. See rationale.md.
+  htpcmanager-page-fixes:
+    content: |
+      #!/bin/bash
+      cd /app/htpcmanager || exit 1
+      # The vnStat module only reads vnStat 1.x output and the image ships 2.12, so its page
+      # is always blank with a script error: don't load it, and Settings no longer offers it.
+      sed -i '/modules\.vnstat import Vnstat/d; /htpc\.ROOT\.vnstat = Vnstat()/d' Htpc.py
+      # Every page loads js/<page>.js and css/<page>.css, but these four don't exist, and
+      # the app answers with an error text the browser rejects: give it empty ones.
+      touch interfaces/default/js/about.js \
+        interfaces/default/css/{newznab,transmission,formlogin}.css
 
 x-casaos:
   main: htpcmanager
@@ -127,7 +154,9 @@ x-casaos:
 
         **Leave Settings → General as it is** (IP `0.0.0.0`, port `8085`, webdir `/`): the sign-in gate in front reaches HTPC Manager there.
 
-        **System Info:** that module needs the `psutil` library, which LinuxServer's image does not include, so it shows "Could not import psutil". Every other module works.
+        **System Info:** that module needs the `psutil` library, which LinuxServer's image does not include, so it shows "Could not import psutil".
+
+        **vnStat:** this listing leaves that module out: it cannot read the output of current vnStat versions.
 
         **Updates:** if HTPC Manager offers to update itself, ignore it; updates come with the store listing.
 
