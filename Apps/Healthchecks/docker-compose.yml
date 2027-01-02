@@ -34,14 +34,32 @@ services:
       # Django signing key; set here so the image does not have to generate one.
       SECRET_KEY: ${HEALTHCHECKS_SECRET_KEY}
       # Created on every start if no account with this email exists yet.
-      SUPERUSER_EMAIL: admin@healthchecks.local
+      # The owner's own address on a new install (see the admin-email step): alerts and the
+      # codes Healthchecks asks for before a password change are mailed to it.
+      SUPERUSER_EMAIL: ${HEALTHCHECKS_ADMIN_EMAIL:-admin@healthchecks.local}
       SUPERUSER_PASSWORD: ${HEALTHCHECKS_ADMIN_PASSWORD}
       # Upstream defaults both to True: no public sign-up, no debug pages.
       REGISTRATION_OPEN: "False"
       DEBUG: "False"
+      # Outgoing mail through the PCS-bundled SMTP relay: port 587, no auth, no TLS. Every new
+      # project starts with an email integration, and with no mail server it raises an error
+      # that also stops the check's other alerts. EMAIL_PORT stays unset: 587 is the default,
+      # and the image would also start its inbound mail listener on it.
+      EMAIL_HOST: smtp
+      EMAIL_USE_TLS: "False"
+      DEFAULT_FROM_EMAIL: healthchecks@${APP_DOMAIN}
       # The image defaults to an IPv6 listener; the shared network is IPv4.
       LISTEN_IPV6: "false"
       GUNICORN_WORKERS: "2"
+    # Ready only once Healthchecks answers, so Maison shows its starting page until then
+    # instead of a proxy 502. /api/v3/status/ is upstream's own health endpoint (it queries
+    # the database). The first success ends the start period; its length only allows for a slow box.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/api/v3/status/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
     deploy:
       resources:
         limits:
@@ -82,14 +100,14 @@ x-casaos:
       - Create checks with a simple period or a cron expression, plus a grace time
       - Ping from scripts with one HTTP request (`curl https://<your healthchecks address>/ping/<uuid>`), including start and failure signals and log output
       - See each check's status, ping history and timing in the dashboard
-      - Get notified through webhooks, ntfy, Gotify, Telegram, Discord, Slack, Matrix, Apprise and many more integrations
+      - Get notified by email, webhooks, ntfy, Gotify, Slack, Mattermost, Microsoft Teams, PagerDuty and more
       - Organise checks into projects and use the REST API to manage them
   tips:
     before_install:
       en_us: &tips |
         # Sign in
 
-        Sign in with the email `admin@healthchecks.local` and the password shown when you open the app (tile menu → Credentials). Public sign-up is turned off. The account is created on the first start; if you change its password in Healthchecks (**Account** → **Account Settings**), the Credentials dialog keeps showing the original one.
+        Sign in with the email and password shown when you open the app (tile menu → Credentials). Public sign-up is turned off. The account is created on the first start; if you change its password in Healthchecks (**Account** → **Account Settings**), the Credentials dialog keeps showing the original one.
 
         # Your first check
 
@@ -98,7 +116,7 @@ x-casaos:
 
            `0 3 * * * /usr/local/bin/backup.sh && curl -fsS -m 10 --retry 5 -o /dev/null <ping URL>`
 
-        3. Add a notification method under **Integrations** (email alerts need an SMTP server, which this listing does not configure; webhook, ntfy, Gotify, Telegram and similar integrations work without one).
+        3. Choose where alerts go under **Integrations**. Email works out of the box through the server's built-in mail relay and is already set to your account's address; edit it to use another one, which then gets a confirmation link to click. You can add webhooks, ntfy, Gotify, Slack and others next to it.
 
 x-compose-app:
   schema_version: 2
@@ -127,6 +145,17 @@ x-compose-app:
       user: $PUID
       group: $PGID
       mode: "0755"
+  steps:
+    # Settles the admin account's email once (lower-cased, as the sign-in form does). $MAISON_ENV only adds a key the .env lacks.
+    # An install that already has a database keeps the address it was created with: the
+    # image would otherwise create a second, empty admin account next to it.
+    - name: admin-email
+      at: setup
+      run: always
+      script: |
+        email=$(printf '%s' "$APP_EMAIL" | tr 'A-Z' 'a-z')
+        if [ -e "$APP_DIR/config/hc.sqlite" ]; then email=admin@healthchecks.local; fi
+        echo "HEALTHCHECKS_ADMIN_EMAIL=$email" >> "$MAISON_ENV"
   secrets:
     # Read by the image's init to create the admin account (first start only).
     # alnum: the image splices the value into a quoted Python string.
@@ -136,5 +165,5 @@ x-compose-app:
   credentials:
     - label:
         en_us: Administrator
-      username: admin@healthchecks.local
+      username: ${HEALTHCHECKS_ADMIN_EMAIL}
       password: ${HEALTHCHECKS_ADMIN_PASSWORD}
