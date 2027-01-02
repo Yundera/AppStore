@@ -14,6 +14,9 @@ services:
     restart: unless-stopped
     # Root (the image sets no USER) with the Docker socket: DiscoPanel runs every
     # Minecraft server as a container of its own. See rationale.md.
+    # On stop it stops its servers and add-on modules one after another, up to 5s each.
+    # Docker's default 10s would kill it midway and leave the rest running, ports open.
+    stop_grace_period: 2m
     cpu_shares: 80
     logging: *logging
     deploy:
@@ -23,23 +26,22 @@ services:
     expose:
       - 8080
     environment:
-      DISCOPANEL_DATA_DIR: /app/data
-      # The host path of the /app/data bind below. DiscoPanel hands it to the
-      # Minecraft containers it creates, which bind-mount their world from it.
-      DISCOPANEL_HOST_DATA_PATH: ${DATA_ROOT:-/DATA}/AppData/$AppID/data
+      # Path translation only (data stays in /app/data): DiscoPanel rewrites the first
+      # path to the second in the bind mounts of the containers it creates. One level
+      # above data/, so the MC Backup module's /app/backups lands in the bind below too;
+      # upstream's /app/data would send it to /app/backups on the host, outside /DATA.
+      DISCOPANEL_DATA_DIR: /app
+      DISCOPANEL_HOST_DATA_PATH: ${DATA_ROOT:-/DATA}/AppData/$AppID
       # Upstream's defaults, stated: a login is required, and once the first
       # visitor has created the admin account nobody else can sign up.
       DISCOPANEL_AUTH_LOCAL_ENABLED: "true"
       DISCOPANEL_AUTH_LOCAL_ALLOW_REGISTRATION: "false"
       DISCOPANEL_AUTH_ANONYMOUS_ACCESS: "false"
-      # Modules (map viewers and the like) are extra containers that publish
-      # their own web ports on the host, outside the platform's router and login.
-      DISCOPANEL_MODULE_ENABLED: "false"
       TZ: $TZ
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock                  # creates and runs the Minecraft server containers
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/data:/app/data          # database, settings, every server's world
-      - ${DATA_ROOT:-/DATA}/AppData/$AppID/backups:/app/backups    # server backups
+      - ${DATA_ROOT:-/DATA}/AppData/$AppID/backups:/app/backups    # scheduled backups and the MC Backup module's
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/tmp:/app/tmp            # uploads and modpack downloads in progress
     # Upstream's compose: lets the panel reach the game ports its servers publish on the host.
     extra_hosts:
@@ -76,10 +78,11 @@ x-casaos:
     en_us: &description |
       DiscoPanel is a web panel for creating and managing Minecraft servers. Pick a
       version and a loader (Vanilla, Paper, Fabric, Forge, NeoForge and more), or install
-      a modpack from Modrinth or CurseForge, and DiscoPanel downloads it and runs it as
-      its own Docker container. It gives you a live console, file editing, per-server
-      settings and memory limits, scheduled backups, and users with admin, editor and
-      viewer roles.
+      a modpack from Modrinth or (with your own CurseForge API key) CurseForge, and
+      DiscoPanel downloads it and runs it as its own Docker container. It gives you a
+      live console, file editing, per-server settings and memory limits, scheduled
+      backups, and user accounts with roles: admin and user are built in, and an admin
+      can define more.
 
       **How it runs here:** DiscoPanel is given the Docker socket, which lets it create
       containers on this PCS: that is how each Minecraft server runs, and it amounts to
@@ -99,13 +102,19 @@ x-casaos:
         behind CGNAT or without the port forwarded, players outside your network cannot
         connect.
 
-        **Stopping and uninstalling.** When DiscoPanel stops, it stops its servers (except
-        those in Detached Mode). Their containers stay on this PCS, stopped, so a restore
-        of DiscoPanel's archive finds them again. If you are removing DiscoPanel for good,
-        delete your servers in DiscoPanel first.
+        **Stopping and uninstalling.** When DiscoPanel stops, it stops its servers and
+        their modules (except those in Detached Mode, or a server still starting up).
+        Their containers stay on this PCS, stopped, so a restore of DiscoPanel's archive
+        finds them again. If you are removing DiscoPanel for good, delete your servers
+        in DiscoPanel first: that removes their modules too.
 
-        DiscoPanel's add-on modules (map viewers and similar) are turned off in this
-        listing: each would publish its own web port with no login in front.
+        **Add-on modules are not behind DiscoPanel's login.** None is installed until you
+        add one from a server's **Modules** tab (map viewer, status page, RCON console and
+        similar). If you then bind its port directly (**switch to direct TCP binding**),
+        anyone can open it over plain HTTP at your PCS's public address and that port. Most
+        modules have no login of their own, and **RCON Web Admin** is preset to the password
+        `admin`: change it before you open its port. Extra ports you add to a server are
+        public in the same way.
 
 x-compose-app:
   schema_version: 2
@@ -135,8 +144,8 @@ x-compose-app:
   # Players dial the game ports of the servers DiscoPanel creates.
   requires: [public-ip]
   audience: technical
-  # The panel is small; the Minecraft servers it starts are not (1G each by default,
-  # outside this compose).
+  # The panel is small; the Minecraft servers it starts are not (2G each by default,
+  # 4G for a modpack, outside this compose).
   resources:
     recommended: { cpu: 2, memory: 4G }
   tips:
