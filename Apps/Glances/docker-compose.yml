@@ -43,7 +43,9 @@ services:
       # The gate's own state (sessions.json): without it every restart signs everyone out.
       - ${DATA_ROOT:-/DATA}/AppData/glances/gate:/data
     depends_on:
-      - glances-backend
+      # Glances takes a while to listen: started earlier, the gate answers 502.
+      glances-backend:
+        condition: service_healthy
     cpu_shares: 80
     logging: *logging
     deploy:
@@ -82,6 +84,14 @@ services:
       # Read-only Docker socket, for the containers plugin (upstream's documented
       # mount). See rationale.md.
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    # /api/4/status is upstream's health endpoint. The long start period only keeps a
+    # slow box from failing the start; the first success ends it.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:61208/api/4/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 300s
     cpu_shares: 50
     logging: *logging
     deploy:
