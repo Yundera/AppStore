@@ -31,6 +31,13 @@ services:
       # default admin with this account.
       BOOKSTACK_ADMIN_EMAIL: admin@bookstack.local
       BOOKSTACK_ADMIN_PASSWORD: "${BOOKSTACK_ADMIN_PASSWORD}"
+      # Optional SMTP server for invitation and password-reset emails, asked for by
+      # Maison (inputs below). The defaults are BookStack's own: no mail is sent.
+      MAIL_HOST: "${MAIL_HOST:-localhost}"
+      MAIL_PORT: "${MAIL_PORT:-587}"
+      MAIL_USERNAME: "${MAIL_USERNAME:-}"
+      MAIL_PASSWORD: "${MAIL_PASSWORD:-}"
+      MAIL_FROM: "${MAIL_FROM:-bookstack@example.com}"
     expose:
       - 80
     volumes:
@@ -44,6 +51,16 @@ services:
       - source: bookstack-admin
         target: /custom-cont-init.d/10-initial-admin
         mode: 0755
+    healthcheck:
+      # The image migrates the database and replaces the default admin before nginx
+      # starts, so a first boot answers nothing for a minute or so. /status is
+      # BookStack's own check (database, cache, sessions): healthy means it can be opened.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+      start_interval: 5s
     depends_on:
       bookstack-db:
         condition: service_healthy
@@ -168,8 +185,9 @@ x-casaos:
         (top-right menu → **My Account**); the Credentials dialog keeps showing the initial
         password. Public sign-up is off by default; add users from **Settings → Users**.
 
-        **Email:** no mail server is configured, so invitation and password-reset emails are
-        not sent until you set BookStack's `MAIL_*` variables in the app's settings.
+        **Email (optional):** invitation and password-reset emails are only sent if you give
+        BookStack a mail server: fill the optional **SMTP** fields Maison asks for at install,
+        or later through **Set up…** in the tile menu.
 
 x-compose-app:
   schema_version: 2
@@ -221,8 +239,43 @@ x-compose-app:
       (top-right menu → **My Account**); the Credentials dialog keeps showing the initial
       password. Public sign-up is off by default; add users from **Settings → Users**.
 
-      **Email:** no mail server is configured, so invitation and password-reset emails are
-      not sent until you set BookStack's `MAIL_*` variables in the app's settings.
+      **Email (optional):** invitation and password-reset emails are only sent if you give
+      BookStack a mail server: fill the optional **SMTP** fields Maison asks for at install,
+      or later through **Set up…** in the tile menu.
+  # What only the user can give: an SMTP server for invitation and password-reset
+  # emails. All optional, the app works without it.
+  inputs:
+    - env: MAIL_HOST
+      label:
+        en_us: SMTP server (optional)
+      description:
+        en_us: "Host name of the mail server BookStack sends through, e.g. smtp.example.com. Leave empty to send no email."
+      required: false
+    - env: MAIL_PORT
+      label:
+        en_us: SMTP port (optional)
+      description:
+        en_us: "587 (STARTTLS) when left empty; 465 for TLS from the start."
+      required: false
+    - env: MAIL_USERNAME
+      label:
+        en_us: SMTP username (optional)
+      description:
+        en_us: "The account BookStack signs in to the mail server with."
+      required: false
+    - env: MAIL_PASSWORD
+      label:
+        en_us: SMTP password (optional)
+      description:
+        en_us: "The password, or app password, of that account."
+      secret: true
+      required: false
+    - env: MAIL_FROM
+      label:
+        en_us: Sender address (optional)
+      description:
+        en_us: "The address emails are sent from; most mail servers only accept one of your own, e.g. wiki@example.com."
+      required: false
   credentials:
     - label:
         en_us: Administrator
