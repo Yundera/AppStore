@@ -42,7 +42,11 @@ services:
       # The gate's own state (sessions.json): without it every restart signs everyone out.
       - ${DATA_ROOT:-/DATA}/AppData/dillinger/gate:/data
     depends_on:
-      - dillinger-router
+      dillinger-router:
+        condition: service_started
+      # Dillinger takes a few seconds to listen: opened before that, the app is a 502.
+      dillinger-backend:
+        condition: service_healthy
     cpu_shares: 80
     logging: *logging
     deploy:
@@ -78,6 +82,17 @@ services:
       # Dillinger's only server-side state: its plugin configuration
       # (/config/configs). Documents themselves are kept in the browser.
       - ${DATA_ROOT:-/DATA}/AppData/dillinger/config:/config
+    configs:
+      # LinuxServer images run the scripts in this folder on every start, before the app.
+      - source: dillinger-pdf-fix
+        target: /custom-cont-init.d/10-pdf-export-fix
+    healthcheck:
+      # Same readiness test as the image's own service script.
+      test: ["CMD-SHELL", "nc -z localhost 8080"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
     cpu_shares: 80
     logging: *logging
     deploy:
@@ -127,6 +142,19 @@ networks:
     driver: bridge
 
 configs:
+  # Two upstream bugs in Dillinger 3.39.1's export code end in an uncaught error, so
+  # Node exits and the app answers 502 until it is back. Each start corrects them
+  # (a line already corrected no longer matches). See rationale.md.
+  #  1. Every PDF: res.send(content) is followed by res.end(...) on the finished response.
+  #  2. "Preview as" with a title outside Latin-1: the raw title goes into a header.
+  dillinger-pdf-fix:
+    content: |
+      #!/bin/bash
+      sed -i -E \
+        -e "/^ *res\.end\('The PDF file was sent'\)$$/d" \
+        -e "s/inline; filename=.[$$][{](name|filename)[}]./inline; filename*=UTF-8''\$${encodeURIComponent(\1)}/" \
+        /app/dillinger/plugins/core/server.js
+
   dillinger-router:
     # `$$` is compose's escape for nginx's own `$`.
     content: |

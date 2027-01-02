@@ -13,8 +13,28 @@ run on its own. It is upstream behaviour, not something the listing causes.
 proxies every request to Dillinger unchanged, except that one exact path. It answers that
 path with a one-line Ace module that defines `ace/theme/github` as the built-in textmate
 theme. The editor therefore looks exactly as it did before, and the 404 and console error
-are gone. No application code or image is changed, and the response is fixed text, so no
+are gone. This needs no change to application code or image, and the response is fixed text, so no
 other path can reach it.
+
+## Dillinger's export code is corrected at start (PDF export crash)
+
+Two bugs in Dillinger 3.39.1's `plugins/core/server.js` raise an error that nothing catches.
+Node then exits, and every request is a 502 for a few seconds while the server restarts:
+
+1. **Every PDF.** `fetchPdf` sends the PDF with `res.send(content)`, then calls
+   `res.end('The PDF file was sent')` on the finished response
+   (`ERR_STREAM_WRITE_AFTER_END`).
+2. **Preview as > PDF with a title outside Latin-1** (Chinese, Cyrillic, ...). The title is
+   written unencoded into the `Content-Disposition` header, which Node refuses. The HTML and
+   Markdown previews have the same line and answer 500.
+
+3.39.1 is the last release LinuxServer packaged, so there is no fixed image to move to. The
+listing mounts a short script in `/custom-cont-init.d`, the folder LinuxServer images provide
+for start-up customisation. Before Dillinger starts, it edits the container's copy of that
+file: it deletes the redundant `res.end(...)` line and encodes the title in the header
+(`filename*=UTF-8''...`). The PDF itself is unchanged, because `res.send` already sends it in
+full. The script matches those exact lines only, so it changes nothing on a restart or on a
+build that no longer has them, and it touches no user data.
 
 ## Documents are kept in the browser
 
