@@ -85,6 +85,13 @@ services:
       # users, settings), uploaded icons and backgrounds, its .env with the
       # app key, and the nginx/PHP configuration and logs.
       - ${DATA_ROOT:-/DATA}/AppData/$AppID/config:/config
+    configs:
+      # LinuxServer's init runs every script in /custom-cont-init.d on each
+      # start, after Heimdall is unpacked and before PHP and nginx come up. It
+      # skips a file that is not executable, hence the mode.
+      - source: heimdall-console-fixes
+        target: /custom-cont-init.d/10-console-fixes
+        mode: 0555
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:80/"]
       interval: 30s
@@ -108,6 +115,26 @@ networks:
     external: true
   heimdall-internal:
     driver: bridge
+
+# Three browser console errors in Heimdall 2.8.5, corrected in the container's
+# own copy of the files (requirement `clean-boot`). Each line is safe to rerun and
+# does nothing once upstream has changed the text it looks for: drop it then.
+configs:
+  heimdall-console-fixes:
+    content: |
+      #!/bin/bash
+      # New tile with a configurable app type: there is no saved config yet, and
+      # Object.keys(null) throws. Read a missing config as an empty one.
+      sed -i 's/JSON\.parse(data\.appvalue)/JSON.parse(data.appvalue || null) || {}/' \
+        /app/www/resources/views/items/scripts.blade.php
+      # Settings page, import/export icons: two-path icons, which the bundled Font
+      # Awesome joins into one invalid path. Keep the first, the one browsers draw.
+      sed -i '/"file-arrow-\(up\|down\)"/s/\["M\([^"]*\)", "[^"]*"\]/"M\1"/' \
+        /app/www/public/js/fontawesome.js
+      # Switch User page: browsers fetch a manifest without cookies, so the gate
+      # redirects it to the sign-in host and CORS blocks it. Send the cookies.
+      sed -i 's/<link rel="manifest" href/<link rel="manifest" crossorigin="use-credentials" href/' \
+        /app/www/resources/views/layouts/users.blade.php
 
 x-casaos:
   architectures:
